@@ -2,22 +2,21 @@
 // Versi stabil: cache-first untuk aset, network-first untuk HTML
 // Naikkan VERSION setiap deploy agar SW baru ter-install.
 
-const VERSION = 'v4';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v5';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
     './index.html',
     './script.js',
+    './oleo-density.js',
     './style.css',
     './manifest.json',
-    './icon.svg',
     './icon-192.png',
     './icon-512.png'
 ];
+// Catatan: Jika file icon.svg benar-benar ada di folder project, Anda boleh menambahkannya ke PRECACHE.
 
 /* ==================== INSTALL ==================== */
-// Isi cache baru DULU. Cache lama TIDAK dihapus di sini
-// agar kalau install gagal, app tetap jalan dari cache lama.
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_NAME)
@@ -27,8 +26,6 @@ self.addEventListener('install', event => {
 });
 
 /* ==================== ACTIVATE ==================== */
-// Hapus cache LAMA milik app ini saja (prefix precision-calc-).
-// Cache SW lain di origin yang sama tidak disentuh.
 self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys()
@@ -55,8 +52,10 @@ self.addEventListener('fetch', event => {
         event.respondWith(
             fetch(req)
                 .then(resp => {
-                    const clone = resp.clone();
-                    caches.open(CACHE_NAME).then(c => c.put('./index.html', clone));
+                    if (resp && resp.ok) {
+                        const clone = resp.clone();
+                        caches.open(CACHE_NAME).then(c => c.put('./index.html', clone));
+                    }
                     return resp;
                 })
                 .catch(() => caches.match('./index.html'))
@@ -64,12 +63,11 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // 2) Aset same-origin → cache-first (CEPAT) + revalidate di background
+    // 2) Aset same-origin → cache-first + revalidate di background
     if (url.origin === location.origin) {
         event.respondWith(
             caches.match(req).then(cached => {
                 if (cached) {
-                    // refresh cache di background
                     fetch(req).then(resp => {
                         if (resp && resp.status === 200) {
                             caches.open(CACHE_NAME).then(c => c.put(req, resp));
@@ -89,7 +87,7 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // 3) Third-party → network biasa (jangan cache)
+    // 3) Third-party → network biasa
     event.respondWith(fetch(req).catch(() => caches.match(req)));
 });
 

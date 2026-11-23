@@ -6,7 +6,7 @@
     <meta name="author" content="RANGGA.A">
     <title>Signal Converter & Verification Log</title>
 
-    <meta name="theme-color" content="#0d0d0d">
+    <meta name="theme-color" content="#0c0d10">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Signal Converter">
@@ -17,6 +17,8 @@
     <meta name="twitter:card" content="summary">
     <meta name="description" content="Professional Signal Converter & Calibration Logger.">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121212'/%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='none' stroke='%23c9a830' stroke-width='1.5'/%3E%3Cpath d='M17.5 6L9.5 17.5H15.5L14 26L22.5 14H16.5L17.5 6Z' fill='%23c9a830'/%3E%3C/svg%3E">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" href="./icon-192.png">
 
     <link rel="stylesheet" href="./style.css">
 </head>
@@ -296,8 +298,7 @@
                     <div class="calc-btn-grid" id="btnGrid"></div>
                 </section>
             </div>
-
-            <!-- RIGHT COLUMN (Compensation, Reference & Tools) -->
+<!-- RIGHT COLUMN (Compensation, Reference & Tools) -->
             <div class="calc-col-side">
                 <!-- 4. FLOW COMPENSATION -->
                 <section class="ui-card">
@@ -609,8 +610,7 @@
             </div>
         </div>
     </div>
-
-    <!-- ==================== TAB LOG ==================== -->
+<!-- ==================== TAB LOG ==================== -->
     <div class="tab-content" id="tab-log">
         <div class="log-layout">
             <!-- LEFT COLUMN (Setup & Data Entry) -->
@@ -914,6 +914,26 @@
             <div class="modal-footer-note">All calculations based on international standards</div>
         </div>
     </div>
+</div>
+
+<!-- PWA Install Bubble -->
+<div id="installPWA" class="pwa-install-bubble" role="dialog" aria-label="Install Application">
+    <div class="pwa-install-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor" stroke="none"/>
+        </svg>
+    </div>
+    <div class="pwa-install-text">
+        <div class="pwa-install-title">Install Signal Converter</div>
+        <div class="pwa-install-sub" id="installPwaSub">Akses cepat &amp; mode offline di perangkat</div>
+    </div>
+    <button type="button" id="installPwaBtn" class="pwa-install-btn">INSTALL</button>
+    <button type="button" id="installPwaClose" class="pwa-install-close" aria-label="Tutup">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+    </button>
 </div>
 
 <script type="module" src="/src/pdfBridge.ts"></script>

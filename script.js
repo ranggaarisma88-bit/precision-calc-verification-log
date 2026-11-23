@@ -2318,7 +2318,9 @@ function logSavePdf() {
     log_drawChart();
     setTimeout(() => { window.print(); }, 100);
     setTimeout(() => { window._printing = false; logDrawChart(); }, 1000);
-}/* ==================== PRO FIELD UX ENHANCEMENTS ==================== */
+}
+
+/* ==================== PRO FIELD UX ENHANCEMENTS ==================== */
 (function initFieldEnhancements() {
     const st = document.createElement('style');
     st.textContent = `
@@ -2550,3 +2552,90 @@ window.addEventListener('beforeunload', () => {
     logSaveSettings();
     logSaveLogs();
 });
+
+/* ==================== PWA SERVICE WORKER & INSTALL BUBBLE ==================== */
+(function initPWA() {
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').then(reg => {
+                reg.addEventListener('updatefound', () => {
+                    const nw = reg.installing;
+                    if (!nw) return;
+                    nw.addEventListener('statechange', () => {
+                        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                            showToast('App updated! Reload for latest version');
+                        }
+                    });
+                });
+            }).catch(() => {});
+        });
+    }
+
+    const bubble = document.getElementById('installPWA');
+    const installBtn = document.getElementById('installPwaBtn');
+    const closeBtn = document.getElementById('installPwaClose');
+    const subText = document.getElementById('installPwaSub');
+    if (!bubble || !installBtn || !closeBtn) return;
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) return;
+
+    const DISMISS_KEY = 'pwa_install_dismissed_at';
+    try {
+        const lastDismiss = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
+        if (Date.now() - lastDismiss < 24 * 60 * 60 * 1000) return;
+    } catch (e) {}
+
+    let deferredPrompt = null;
+
+    function showBubble() {
+        bubble.classList.add('show');
+    }
+    function hideBubble(saveDismiss) {
+        bubble.classList.remove('show');
+        if (saveDismiss) {
+            try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
+        }
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (subText) subText.textContent = 'Akses cepat & mode offline di perangkat';
+        installBtn.style.display = '';
+        setTimeout(showBubble, 800);
+    });
+
+    installBtn.addEventListener('click', async () => {
+        vibrate(15);
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        const choice = await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        if (choice && choice.outcome === 'accepted') {
+            hideBubble(false);
+            showToast('Installing app...');
+        } else {
+            hideBubble(true);
+        }
+    });
+
+    closeBtn.addEventListener('click', () => {
+        vibrate(10);
+        hideBubble(true);
+    });
+
+    window.addEventListener('appinstalled', () => {
+        deferredPrompt = null;
+        hideBubble(false);
+        showToast('App installed!');
+    });
+
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+    if (isIOS && isSafari) {
+        installBtn.style.display = 'none';
+        if (subText) subText.textContent = 'Tap Share (↑) lalu "Add to Home Screen"';
+        setTimeout(showBubble, 1200);
+    }
+})();
