@@ -133,7 +133,6 @@
                         <option value="pt">RTD PT100 IEC 60751</option>
                         <option value="tk">TC TYPE K NIST</option>
                         <option value="ts">TC TYPE S NIST</option>
-                        <option value="tj">TC TYPE J NIST</option>
                     </select>
 
                     <div id="cjcBox" class="sensor-sub-box" style="display:none;">
@@ -298,7 +297,8 @@
                     <div class="calc-btn-grid" id="btnGrid"></div>
                 </section>
             </div>
-<!-- RIGHT COLUMN (Compensation, Reference & Tools) -->
+
+            <!-- RIGHT COLUMN (Compensation, Reference & Tools) -->
             <div class="calc-col-side">
                 <!-- 4. FLOW COMPENSATION -->
                 <section class="ui-card">
@@ -610,7 +610,8 @@
             </div>
         </div>
     </div>
-<!-- ==================== TAB LOG ==================== -->
+
+    <!-- ==================== TAB LOG ==================== -->
     <div class="tab-content" id="tab-log">
         <div class="log-layout">
             <!-- LEFT COLUMN (Setup & Data Entry) -->
@@ -644,16 +645,15 @@
                         <option value="pt">RTD PT100 (CVD IEC 60751)</option>
                         <option value="tk">TC TYPE K (NIST ITS-90)</option>
                         <option value="ts">TC TYPE S (NIST ITS-90)</option>
-                        <option value="tj">TC TYPE J (NIST ITS-90)</option>
                     </select>
                     <div class="log-row">
                         <div class="log-col">
                             <label class="log-label" for="log-lrv">LRV</label>
-                            <input type="number" inputmode="decimal" id="log-lrv" autocomplete="off" oninput="logUpd();logDrawChart();logSaveSettings()" class="log-input">
+                            <input type="number" inputmode="decimal" id="log-lrv" autocomplete="off" oninput="logUpd();logRecalcAllRows();logDrawChart();logSaveSettings()" class="log-input">
                         </div>
                         <div class="log-col">
                             <label class="log-label" for="log-urv">URV</label>
-                            <input type="number" inputmode="decimal" id="log-urv" autocomplete="off" oninput="logUpd();logDrawChart();logSaveSettings()" class="log-input">
+                            <input type="number" inputmode="decimal" id="log-urv" autocomplete="off" oninput="logUpd();logRecalcAllRows();logDrawChart();logSaveSettings()" class="log-input">
                         </div>
                         <div class="log-col">
                             <label class="log-label" for="log-unit">UNIT</label>
@@ -663,13 +663,13 @@
                     <div class="log-row" id="log-cjRow" style="display:none;">
                         <div class="log-col">
                             <label class="log-label log-label--orange" for="log-coldJunction">COLD JUNCTION °C</label>
-                            <input type="number" inputmode="decimal" id="log-coldJunction" value="" step="0.1" autocomplete="off" oninput="logUpd();logSaveSettings()" class="log-input log-input--orange" placeholder="25.0">
+                            <input type="number" inputmode="decimal" id="log-coldJunction" value="" step="0.1" autocomplete="off" oninput="logUpd();logRecalcAllRows();logSaveSettings()" class="log-input log-input--orange" placeholder="25.0">
                         </div>
                     </div>
                     <div class="log-row" id="log-leadRow" style="display:none;">
                         <div class="log-col">
                             <label class="log-label log-label--blue" for="log-leadOhm">LEAD RESISTANCE (Ω)</label>
-                            <input type="number" inputmode="decimal" id="log-leadOhm" value="0" step="0.01" autocomplete="off" oninput="logUpd();logSaveSettings()" class="log-input log-input--blue" placeholder="0.0">
+                            <input type="number" inputmode="decimal" id="log-leadOhm" value="0" step="0.01" autocomplete="off" oninput="logUpd();logRecalcAllRows();logSaveSettings()" class="log-input log-input--blue" placeholder="0.0">
                         </div>
                     </div>
                     <div id="log-validationMsg" class="log-validation-msg">LRV &amp; URV required and URV must be greater than LRV</div>
@@ -734,6 +734,14 @@
                             <span>SAVE DATA POINT</span>
                         </button>
                         <button class="log-btn-auto" id="log-btnAuto" onclick="logAutoStep()">AUTO STEP (0%–100%)</button>
+                        <button type="button" class="log-btn-import-ref" id="log-btnImportRef" onclick="logImportRefTable()">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                <polyline points="7 10 12 15 17 10"/>
+                                <line x1="12" y1="15" x2="12" y2="3"/>
+                            </svg>
+                            <span>IMPORT REF TABLE TO LOG</span>
+                        </button>
                     </div>
                 </section>
             </div>
@@ -795,6 +803,7 @@
                         </table>
                     </div>
 
+                    <div id="log-tableWarn" class="log-validation-msg log-meas-warn"></div>
                     <div id="log-liveMetrics" class="log-metrics-bar" style="display:none;"></div>
 
                     <div id="log-print-summary" style="display:none;">
@@ -873,8 +882,8 @@
             <div class="spec-item-sub">A = 3.9083×10⁻³, B = -5.775×10⁻⁷, C = -4.183×10⁻¹²</div>
             <div class="spec-item-sub">R ≥ 100Ω: Quadratic; R &lt; 100Ω: Newton-Raphson (50 cycles)</div>
             <div class="spec-item-sub">Range: -200°C to +850°C</div>
-            <div class="spec-section">TC Type K / S / J (NIST ITS-90)</div>
-            <div class="spec-item">Type K (-270 to +1372°C) · Type S (-50 to +1768°C) · Type J (-210 to +1200°C)</div>
+            <div class="spec-section">TC Type K / S (NIST ITS-90)</div>
+            <div class="spec-item">Type K (-270 to +1372°C) · Type S (-50 to +1768°C)</div>
             <div class="spec-item">Cold Junction Compensation (CJC) on all TC types</div>
             <div class="spec-formula">V_meas = E(T_hot) - E(T_cjc)</div>
             <div class="spec-section">Flow Compensation (ISO 5167 / AGA-3 / API MPMS)</div>

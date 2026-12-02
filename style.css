@@ -304,6 +304,12 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .log-btn-auto { background:var(--surface-alt); border:1px solid var(--border2); font-size:10.5px; margin-top:7px; color:var(--text1); }
 .log-btn-auto:hover { border-color:var(--gold-soft); background:var(--gold-tint); color:var(--gold); }
 .log-btn-auto.running { background:var(--orange) !important; border-color:var(--orange) !important; color:#0b0c0e !important; animation:pulse 1.5s infinite; }
+.log-btn-import-ref { width:100%; padding:11px; background:var(--gold-tint); border:1px dashed var(--gold); border-radius:10px; color:var(--gold); font-family:var(--font-sans); font-size:10.5px; font-weight:700; margin-top:7px; cursor:pointer; letter-spacing:0.8px; transition:all 0.2s; text-transform:uppercase; display:inline-flex; align-items:center; justify-content:center; gap:7px; }
+.log-btn-import-ref:hover { background:var(--gold); color:var(--active-text); border-style:solid; }
+.log-cell-meas { width:68px; min-width:60px; padding:5px 3px; border-radius:6px; border:1.5px solid var(--blue-border); background:var(--input); color:var(--blue); font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:10.5px; font-weight:700; text-align:center; outline:none; transition:border-color 0.2s,box-shadow 0.2s; }
+.log-cell-meas:focus { border-color:var(--blue); box-shadow:0 0 0 2px rgba(0,212,255,0.18); }
+.log-cell-meas.warn { border-color:var(--orange); color:var(--orange); }
+.log-cell-meas-print { display:none; }
 
 .log-error-chart-container { background:var(--card); border:1px solid var(--border2); border-radius:14px; padding:12px; }
 .log-error-chart-container canvas { width:100%; height:auto; display:block; border-radius:8px; }
@@ -456,26 +462,33 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 }
 
 @media print {
-    @page { size:A4; margin:10mm; }
+    @page { size:A4; margin:8mm; }
+    html, body { height:auto !important; min-height:0 !important; }
     body { background:#fff !important; color:#000 !important; padding:0 !important; font-size:10px !important; display:block !important; }
-    .app-container { overflow:visible !important; border:none !important; box-shadow:none !important; width:100% !important; background:#fff !important; max-width:100% !important; border-radius:0 !important; }
-    .shared-header,.tab-nav,#tab-calc,.log-col-main,.log-section-title,.log-work-zone,.log-btn-add,.log-btn-auto,.log-btn-print,.log-btn-clear,.log-btn-reset-all,.log-input,.log-select,.log-label,.log-btn-del-box,.log-no-print,.log-direction-row,.log-state-row,.log-error-legend,.log-tol-selector-row,.log-tol-input-row,.calc-section-title,.calc-reset,.shared-signature,.theme-divider-btn,.theme-popup,#log-liveMetrics { display:none !important; }
+    .app-container { overflow:visible !important; border:none !important; box-shadow:none !important; width:100% !important; background:#fff !important; max-width:100% !important; border-radius:0 !important; padding-bottom:0 !important; margin:0 !important; }
+    .shared-header,.tab-nav,#tab-calc,.log-col-main,.log-section-title,.log-work-zone,.log-btn-add,.log-btn-auto,.log-btn-import-ref,.log-btn-print,.log-btn-clear,.log-btn-reset-all,.log-input,.log-select,.log-label,.log-btn-del-box,.log-no-print,.log-direction-row,.log-state-row,.log-error-legend,.log-tol-selector-row,.log-tol-input-row,.calc-section-title,.calc-reset,.shared-signature,.theme-divider-btn,.theme-popup,#specModal,#log-liveMetrics,#log-tableWarn { display:none !important; }
+    .log-cell-meas { display:none !important; }
+    .log-cell-meas-print { display:inline !important; }
     .tab-content { padding:0 !important; }
     #tab-log,.log-layout,.log-col-side { display:block !important; }
     .ui-card { background:#fff !important; border:none !important; box-shadow:none !important; padding:0 !important; }
-    .log-error-chart-container { display:block !important; background:#fff !important; border:1px solid #000 !important; page-break-inside:avoid; padding:8px !important; margin-bottom:14px !important; border-radius:0 !important; }
-    .log-error-chart-container canvas { width:100% !important; height:auto !important; background:#fff !important; }
-    .log-table-scroll { overflow:visible !important; width:100% !important; border:none !important; background:#fff !important; border-radius:0 !important; }
-    .log-table { width:100% !important; border:1px solid #000 !important; margin-top:8px; border-collapse:collapse; min-width:auto !important; font-size:9px !important; }
-    .log-th { background:#e8e8e8 !important; color:#000 !important; border:1px solid #000 !important; padding:6px 3px; font-size:8px; -webkit-print-color-adjust:exact; print-color-adjust:exact; font-weight:700; }
-    .log-td { border:1px solid #000 !important; padding:6px 3px; font-size:9px; color:#000 !important; }
+    .log-error-chart-container { display:block !important; background:#fff !important; border:1px solid #000 !important; page-break-inside:avoid; padding:6px !important; margin-bottom:8px !important; border-radius:0 !important; }
+    .log-error-chart-container canvas { width:100% !important; max-height:76mm !important; height:auto !important; background:#fff !important; }
+    .log-table-scroll { overflow:visible !important; width:100% !important; border:none !important; background:#fff !important; border-radius:0 !important; margin-top:6px !important; }
+    .log-table { width:100% !important; border:1px solid #000 !important; margin-top:0 !important; border-collapse:collapse; min-width:auto !important; font-size:9px !important; }
+    .log-th { background:#e8e8e8 !important; color:#000 !important; border:1px solid #000 !important; padding:5px 3px !important; font-size:8px; -webkit-print-color-adjust:exact; print-color-adjust:exact; font-weight:700; }
+    .log-td { border:1px solid #000 !important; padding:4px 3px !important; font-size:9px; color:#000 !important; }
     .log-td.pass{color:#006600 !important;font-weight:700} .log-td.fail{color:#cc0000 !important;font-weight:700}
-    #log-print-header { display:block !important; width:100%; margin-bottom:14px; }
-    #log-print-summary { display:block !important; background:#fafafa; border:1px solid #000; padding:8px; margin-top:14px; text-align:center; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-    #log-print-summary .summary-title { font-size:9px; font-weight:700; color:#000; text-transform:uppercase; margin-bottom:4px; }
-    #log-print-summary .summary-result { font-size:13px; font-weight:900; }
-    #log-print-summary .summary-detail { font-size:8px; color:#333; margin-top:3px; }
+    #log-print-header { display:block !important; width:100%; margin-bottom:8px !important; }
+    .print-banner { padding:8px 10px !important; margin-bottom:6px !important; }
+    .pdf-report-title { margin:5px 0 8px !important; }
+    .print-meta-grid { padding-bottom:6px !important; margin-bottom:8px !important; }
+    .print-tol-box { padding:5px 8px !important; margin-bottom:8px !important; }
+    #log-print-summary { display:block !important; background:#fafafa; border:1px solid #000; padding:6px 8px !important; margin-top:8px !important; text-align:center; page-break-inside:avoid; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    #log-print-summary .summary-title { font-size:9px; font-weight:700; color:#000; text-transform:uppercase; margin-bottom:2px; }
+    #log-print-summary .summary-result { font-size:12px; font-weight:900; }
+    #log-print-summary .summary-detail { font-size:8px; color:#333; margin-top:2px; }
     .summary-pass{color:#006600 !important} .summary-fail{color:#cc0000 !important} .summary-neutral{color:#333 !important}
-    #log-print-footer { display:block !important; margin-top:20px; text-align:right; font-size:8px; font-style:italic; border-top:1px solid #ccc; padding-top:6px; color:#000 !important; font-weight:700; }
+    #log-print-footer { display:block !important; margin-top:10px !important; text-align:right; font-size:8px; font-style:italic; border-top:1px solid #ccc; padding-top:4px !important; color:#000 !important; font-weight:700; }
     #installPWA { display:none !important; }
 }
