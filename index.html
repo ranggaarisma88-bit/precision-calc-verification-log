@@ -217,7 +217,7 @@
                         </div>
                         <div class="calc-col">
                             <label class="calc-label" for="unit">UNIT</label>
-                            <input type="text" id="unit" class="calc-input calc-dot-bg" oninput="calcOnParamChange()" placeholder="°C" maxlength="8">
+                            <input type="text" id="unit" list="unitOptions" class="calc-input calc-dot-bg" oninput="calcOnParamChange()" placeholder="°C" maxlength="8" autocomplete="off">
                         </div>
                     </div>
                     <div id="rangeError" class="calc-error-msg">LRV must be less than URV!</div>
@@ -322,7 +322,7 @@
                                 </div>
                                 <div class="calc-col">
                                     <label class="calc-label" for="dpUnit">DP Unit</label>
-                                    <input type="text" id="dpUnit" placeholder="mbar" maxlength="8" oninput="calcOnParamChange()" class="calc-input">
+                                    <input type="text" id="dpUnit" list="dpUnitOptions" placeholder="mbar" maxlength="8" oninput="calcOnParamChange()" autocomplete="off" class="calc-input">
                                 </div>
                             </div>
                             <div class="calc-row">
@@ -657,7 +657,7 @@
                         </div>
                         <div class="log-col">
                             <label class="log-label" for="log-unit">UNIT</label>
-                            <input type="text" id="log-unit" placeholder="bar" autocomplete="off" oninput="logUpd();logUpdateTolUnit();logSaveSettings()" class="log-input">
+                            <input type="text" id="log-unit" list="unitOptions" placeholder="bar" autocomplete="off" oninput="logUpd();logUpdateTolUnit();logSaveSettings()" class="log-input">
                         </div>
                     </div>
                     <div class="log-row" id="log-cjRow" style="display:none;">
@@ -830,8 +830,8 @@
     </div>
 
     <footer class="shared-signature">
-        <span class="shared-sig-support">Made by</span>
-        <span class="shared-sig-name">RANGGA.A</span>
+        <span class="shared-sig-support">Developed by</span>
+        <span class="shared-sig-name">E&amp;I CAL TEAM</span>
     </footer>
 </div>
 
@@ -944,6 +944,48 @@
         </svg>
     </button>
 </div>
+
+<!-- Unit Options Datalist -->
+<datalist id="unitOptions">
+    <option value="°C">
+    <option value="°F">
+    <option value="K">
+    <option value="bar">
+    <option value="mbar">
+    <option value="kPa">
+    <option value="MPa">
+    <option value="psi">
+    <option value="kg/cm²">
+    <option value="mmH₂O">
+    <option value="inH₂O">
+    <option value="mmHg">
+    <option value="m³/h">
+    <option value="Nm³/h">
+    <option value="L/min">
+    <option value="L/h">
+    <option value="kg/h">
+    <option value="t/h">
+    <option value="GPM">
+    <option value="%">
+    <option value="mm">
+    <option value="cm">
+    <option value="m">
+    <option value="pH">
+    <option value="ppm">
+    <option value="μS/cm">
+    <option value="Hz">
+    <option value="RPM">
+</datalist>
+
+<datalist id="dpUnitOptions">
+    <option value="mbar">
+    <option value="bar">
+    <option value="kPa">
+    <option value="Pa">
+    <option value="mmH₂O">
+    <option value="inH₂O">
+    <option value="psi">
+</datalist>
 
 <script type="module" src="/src/pdfBridge.ts"></script>
 <script src="./script.js"></script>
