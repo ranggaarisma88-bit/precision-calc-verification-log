@@ -2032,7 +2032,7 @@ function logSyncConfigFromConverter(silent) {
     }
     if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
     if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
-    logChgMode();
+    logChgMode(true);
     if (!silent) showToast('Synced config from Converter');
     return true;
 }
@@ -2161,17 +2161,18 @@ function logGetSpan() {
     if (isNaN(lrv) || isNaN(urv)) return NaN;
     return urv - lrv;
 }
-function logChgMode() {
+function logChgMode(preserveUnit) {
     vibrate(15);
     const m = log$('log-vMode').value;
     log$('log-cjRow').style.display = (m === 'tk' || m === 'ts') ? 'flex' : 'none';
     if (log$('log-leadRow')) log$('log-leadRow').style.display = (m === 'pt') ? 'flex' : 'none';
     const unitInput = log$('log-unit');
+    const wasLocked = unitInput.disabled;
     if (m === 'ma' || m === 'dp-flow') {
         unitInput.disabled = false;
         unitInput.style.background = 'var(--input)';
         unitInput.style.borderColor = 'var(--border2)';
-        if (unitInput.value === '°C' || unitInput.value === 'Ω' || unitInput.value === 'mV') {
+        if (!preserveUnit && wasLocked && (unitInput.value === '°C' || unitInput.value === 'Ω' || unitInput.value === 'mV')) {
             unitInput.value = '';
         }
     } else {
@@ -2817,7 +2818,7 @@ function logSavePdf() {
             }
             if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
             if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
-            logChgMode();
+            logChgMode(true);
             showToast('Synced config from Converter');
         };
         logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
