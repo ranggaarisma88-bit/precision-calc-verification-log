@@ -9,7 +9,8 @@ function setTheme(themeName) {
         industrial: '#0c0d10',
         oled: '#000000',
         light: '#eef1f6',
-        blue: '#070b14'
+        blue: '#070b14',
+       carbon: '#000000'
     };
     if (metaTheme) metaTheme.content = themeColors[themeName] || '#0c0d10';
 
