@@ -618,3 +618,37 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
     .tab-nav { gap:6px; padding:10px; }
     .tab-btn { padding:10px 4px; font-size:10px; letter-spacing:0.2px; gap:4px; }
 }
+#pr {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    margin-bottom: 4px;
+}
+
+#pr .plc-reg-val {
+    line-height: 1.05;
+}
+
+#pr .plc-reg-pct {
+    display: inline-block;
+    font-size: 10px;      /* lebih kecil (bisa coba 9px - 11px) */
+    font-weight: 700;
+    line-height: 1.15;
+    padding: 1px 7px;     /* kapsul lebih ramping */
+    border-radius: 999px;
+    color: var(--gold);
+    background: var(--gold-tint);
+    border: 1px solid var(--gold);
+    letter-spacing: 0.4px;
+}
+.plc-flow-steps {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border2);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1.45;
+    color: var(--text3);
+}

@@ -795,13 +795,27 @@ function updateSensorRangeDisplay(mode) {
 }
 
 function updateADCDisplay(rawValue, targetValue) {
+    const ADC_MAX = 16777215; // 2^24 - 1
+    const DAC_MAX = 65535;    // 2^16 - 1
+
     const adcEl = document.getElementById('adcValueDisplay');
     const mcuEl = document.getElementById('mcuValueDisplay');
     const mcuSubEl = document.getElementById('mcuSubDisplay');
     const dacEl = document.getElementById('dacValueDisplay');
     const dacMaEl = document.getElementById('dacMaDisplay');
+    const adcBox = document.getElementById('adcDacInfoBox');
 
     if (!adcEl || !dacEl || !dacMaEl) return;
+
+    let flowEl = document.getElementById('adcDacFlowDisplay');
+    if (!flowEl && adcBox) {
+        flowEl = document.createElement('div');
+        flowEl.id = 'adcDacFlowDisplay';
+        flowEl.className = 'plc-flow-steps';
+        flowEl.style.textAlign = 'center';
+        adcBox.appendChild(flowEl);
+    }
+
     const mode = calc$('sm').value;
 
     if (isNaN(rawValue) || !mode || mode === 'ma' || mode === 'ma-rev' || isNaN(targetValue)) {
@@ -810,32 +824,68 @@ function updateADCDisplay(rawValue, targetValue) {
         if (mcuSubEl) mcuSubEl.innerText = 'Linear+Scale';
         dacEl.innerText = '---';
         dacMaEl.innerText = '---';
+        if (flowEl) flowEl.innerText = '';
         return;
     }
 
     const lim = CALC_SENSOR_LIMITS[mode];
-    const pct = Math.max(0, Math.min(1, (rawValue - lim.minRaw) / (lim.maxRaw - lim.minRaw)));
-    const adcValue = Math.round(pct * 16777215);
+    const cjcRaw = calcToNum(calc$('cjcTemp')?.value);
+    const cjcVal = isNaN(cjcRaw) ? 0 : cjcRaw;
+    const leadRaw = calc$('leadOhm') ? calcToNum(calc$('leadOhm').value) : NaN;
+    const leadVal = isNaN(leadRaw) ? 0 : leadRaw;
 
-    adcEl.innerText = adcValue.toLocaleString();
-    if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(1) + ' °C';
+    // Nilai fisik efektif sensor (sudah kompensasi lead PT100 / CJC Thermocouple)
+    let effRaw = rawValue;
+    if (mode === 'pt') {
+        effRaw = rawValue - leadVal;
+    } else if (mode === 'tk') {
+        effRaw = rawValue + calcTcK_TtoV(cjcVal);
+    } else if (mode === 'ts') {
+        effRaw = rawValue + calcTcS_TtoV(cjcVal);
+    }
+
+    const minExact = calcSensorTempToRaw(mode, lim.minT, 0, 0);
+    const maxExact = calcSensorTempToRaw(mode, lim.maxT, 0, 0);
+    const adcRatioRaw = (effRaw - minExact) / (maxExact - minExact);
+    const adcPctClamped = calcClamp(adcRatioRaw, 0, 1);
+    const adcValue = Math.round(adcPctClamped * ADC_MAX);
+    const adcPctText = (adcPctClamped * 100).toFixed(2) + '%';
+    const adcClampTag = (adcRatioRaw < 0 || adcRatioRaw > 1) ? ' (clamp)' : '';
+
+    adcEl.innerHTML = `${adcValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${adcPctText}</span>`;
+    if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(2) + ' °C';
+
+    const adcFlowLine = `ADC: ${adcValue.toLocaleString()} ÷ ${ADC_MAX.toLocaleString()} = ${adcPctText}${adcClampTag} (${effRaw.toFixed(3)} ${lim.unit})`;
 
     const lrv = calcToNum(calc$('lrv').value);
     const urv = calcToNum(calc$('urv').value);
     if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
         const fmMode = calc$('fm').value;
         const dacMa = calcInvertPVtoMA(targetValue, lrv, urv, fmMode);
-        const spanPct = ((dacMa - CALC_MA_MIN) / CALC_MA_SPAN) * 100;
-        const dacPctClamped = Math.max(0, Math.min(1, (dacMa - CALC_MA_MIN) / CALC_MA_SPAN));
-        const dacValue = Math.round(dacPctClamped * 65535);
+        const spanRatio = isNaN(dacMa) ? NaN : (dacMa - CALC_MA_MIN) / CALC_MA_SPAN;
+        const spanPct = isNaN(spanRatio) ? NaN : spanRatio * 100;
+        const dacPctClamped = isNaN(spanRatio) ? NaN : calcClamp(spanRatio, 0, 1);
+        const dacValue = isNaN(dacPctClamped) ? NaN : Math.round(dacPctClamped * DAC_MAX);
+        const dacPctText = isNaN(dacPctClamped) ? '---' : (dacPctClamped * 100).toFixed(2) + '%';
+        const dacClampTag = (!isNaN(spanRatio) && (spanRatio < 0 || spanRatio > 1)) ? ' (clamp)' : '';
 
-        if (mcuEl) mcuEl.innerText = isNaN(spanPct) ? '---' : spanPct.toFixed(1) + '%';
-        dacEl.innerText = isNaN(dacValue) ? '---' : dacValue.toLocaleString();
+        if (mcuEl) mcuEl.innerText = isNaN(spanPct) ? '---' : spanPct.toFixed(2) + '%';
+        dacEl.innerHTML = isNaN(dacValue)
+            ? '---'
+            : `${dacValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${dacPctText}</span>`;
         dacMaEl.innerText = isNaN(dacMa) ? '---' : dacMa.toFixed(3) + ' mA';
+
+        if (flowEl) {
+            const dacFlowLine = isNaN(dacValue)
+                ? 'DAC: ---'
+                : `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag} → ${dacMa.toFixed(3)} mA`;
+            flowEl.innerHTML = `${adcFlowLine}<br>${dacFlowLine}`;
+        }
     } else {
         if (mcuEl) mcuEl.innerText = '---';
         dacEl.innerText = '---';
         dacMaEl.innerText = 'Set range';
+        if (flowEl) flowEl.innerHTML = `${adcFlowLine}<br>DAC: Set LRV & URV`;
     }
 }
 
@@ -1279,19 +1329,43 @@ function calcUpdatePLCRegister(pctElecUncapped) {
     if (pbVal !== 'hi') {
         let reg;
         let rangeText = '';
+        let step1 = '';
+        const clampedPct = calcClamp(pctElecUncapped, 0, 1);
+        const pctText = (clampedPct * 100).toFixed(1) + '%';
+        const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
+        const isClamped = pctElecUncapped < 0 || pctElecUncapped > 1;
+        const clampTag = isClamped ? ' (clamp)' : '';
 
         if (pbVal === 'abraw') {
-            reg = Math.round(CALC_AB_RAW_LOW + calcClamp(pctElecUncapped, 0, 1) * (CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW));
+            const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
+            reg = Math.round(CALC_AB_RAW_LOW + clampedPct * spanRaw);
             rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
+            step1 = `(${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
         } else {
             const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
             const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
-            reg = Math.round(calcClamp(pctElecUncapped, 0, 1) * maxReg);
+            reg = Math.round(clampedPct * maxReg);
             rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
+            step1 = `${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
         }
 
-        calcEl.pr.innerText = reg.toLocaleString();
-        if (plcRangeEl) plcRangeEl.innerText = rangeText;
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        const unit = calc$('unit').value || 'Unit';
+        const fmMode = calc$('fm').value;
+        let pvText = '';
+        if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
+            const pvData = calcComputePV(mAVal, lrv, urv, fmMode);
+            if (pvData.valid && !isNaN(pvData.result)) {
+                pvText = ` → ${pvData.result.toFixed(2)} ${escapeHtml(unit)}`;
+            }
+        }
+
+        const step2 = `${pctText} → ${mAVal.toFixed(3)} mA${pvText}`;
+        calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
+        if (plcRangeEl) {
+            plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${step1}<br>${step2}</div>`;
+        }
     }
 }
 function calcUpdateTable(lrv, urv, unit, fmMode) {
@@ -1348,7 +1422,9 @@ function calcUpd() {
         calcEl.pvUnit.innerText = '';
         calcEl.pctDisplay.innerText = '0.0%';
         calcEl.tb.innerHTML = '';
-        calcEl.pr.innerText = '0';
+        calcEl.pr.innerHTML = '0 <span style="font-size:0.4em;opacity:0.8;">0.0%</span>';
+        const plcRangeEl = document.getElementById('plcRangeDisplay');
+        if (plcRangeEl) plcRangeEl.innerText = '';
         calcSetLED('fault');
         if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
         return;
@@ -2976,4 +3052,122 @@ window.addEventListener('beforeunload', () => {
         if (subText) subText.textContent = 'Tap Share (↑) lalu "Add to Home Screen"';
         setTimeout(showBubble, 1200);
     }
+})();
+/* ==================== TOGGLE SWITCH ALUR RUMUS (PLC & ADC/DAC) ==================== */
+(function initFlowStepsSwitch() {
+    const STORAGE_KEY = 'show_flow_steps';
+    let isOn = true;
+    try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved !== null) isOn = (saved === '1');
+    } catch (e) {}
+
+    const st = document.createElement('style');
+    st.textContent = `
+        body.hide-flow-steps .plc-flow-steps { display: none !important; }
+        .plc-flow-steps:empty { display: none !important; }
+        .flow-switch-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 8px;
+            padding-top: 7px;
+            border-top: 1px solid var(--border2);
+        }
+        .flow-switch-lbl {
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            color: var(--text3);
+            text-transform: uppercase;
+        }
+        .flow-switch-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: none;
+            border: none;
+            padding: 0;
+            cursor: pointer;
+            color: var(--text3);
+            font-size: 10px;
+            font-weight: 700;
+        }
+        .flow-switch-track {
+            position: relative;
+            width: 34px;
+            height: 18px;
+            border-radius: 999px;
+            background: var(--border2);
+            transition: background 0.2s ease;
+            display: inline-block;
+        }
+        .flow-switch-knob {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #ffffff;
+            transition: transform 0.2s ease;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+        }
+        .flow-switch-btn.on { color: var(--green); }
+        .flow-switch-btn.on .flow-switch-track { background: var(--green); }
+        .flow-switch-btn.on .flow-switch-knob { transform: translateX(16px); }
+    `;
+    document.head.appendChild(st);
+
+    const buttons = [];
+    function applyState() {
+        document.body.classList.toggle('hide-flow-steps', !isOn);
+        buttons.forEach(btn => {
+            btn.classList.toggle('on', isOn);
+            const txt = btn.querySelector('.flow-switch-txt');
+            if (txt) txt.textContent = isOn ? 'ON' : 'OFF';
+        });
+    }
+
+    function createSwitchRow() {
+        const row = document.createElement('div');
+        row.className = 'flow-switch-row';
+        row.innerHTML = `
+            <span class="flow-switch-lbl">ALUR KONVERSI</span>
+            <button type="button" class="flow-switch-btn">
+                <span class="flow-switch-track"><span class="flow-switch-knob"></span></span>
+                <span class="flow-switch-txt">ON</span>
+            </button>
+        `;
+        const btn = row.querySelector('.flow-switch-btn');
+        btn.addEventListener('click', () => {
+            vibrate(15);
+            isOn = !isOn;
+            try { localStorage.setItem(STORAGE_KEY, isOn ? '1' : '0'); } catch (e) {}
+            applyState();
+        });
+        buttons.push(btn);
+        return row;
+    }
+
+    const ppBox = document.getElementById('pp');
+    if (ppBox && !ppBox.querySelector('.flow-switch-row')) {
+        ppBox.appendChild(createSwitchRow());
+    }
+
+    const adcBox = document.getElementById('adcDacInfoBox');
+    if (adcBox) {
+        if (!document.getElementById('adcDacFlowDisplay')) {
+            const flowEl = document.createElement('div');
+            flowEl.id = 'adcDacFlowDisplay';
+            flowEl.className = 'plc-flow-steps';
+            flowEl.style.textAlign = 'center';
+            adcBox.appendChild(flowEl);
+        }
+        if (!adcBox.querySelector('.flow-switch-row')) {
+            adcBox.appendChild(createSwitchRow());
+        }
+    }
+
+    applyState();
 })();
