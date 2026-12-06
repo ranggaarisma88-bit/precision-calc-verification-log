@@ -5,12 +5,13 @@ function setTheme(themeName) {
     document.documentElement.setAttribute('data-theme', themeName);
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    const themeColors = {
+        const themeColors = {
         industrial: '#0c0d10',
         oled: '#000000',
         light: '#eef1f6',
         blue: '#070b14',
-       carbon: '#000000'
+        carbon: '#000000',
+        premium: '#06060a'
     };
     if (metaTheme) metaTheme.content = themeColors[themeName] || '#0c0d10';
 

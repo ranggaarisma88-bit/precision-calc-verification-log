@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap');
 
 /* ==================== THEME SYSTEM ==================== */
 :root, [data-theme="industrial"] {
@@ -542,4 +542,79 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
     .summary-pass{color:#006600 !important} .summary-fail{color:#cc0000 !important} .summary-neutral{color:#333 !important}
     #log-print-footer { display:block !important; margin-top:10px !important; text-align:right; font-size:8px; font-style:italic; border-top:1px solid #ccc; padding-top:4px !important; color:#000 !important; font-weight:700; }
     #installPWA { display:none !important; }
+}
+
+/* ==================== PREMIUM CLASS THEME ==================== */
+/* Obsidian + champagne gold + ivory. Seluruh blok ini boleh dihapus tanpa memengaruhi tema lain. */
+[data-theme="premium"] {
+    color-scheme:dark;
+    --bg:#06060a; --card:#0e0f15; --surface:#14151d; --surface-alt:#1c1d27; --input:#0a0b10;
+    --gold:#dcc08a; --gold-soft:#b3915a; --gold-tint:rgba(220,192,138,0.13); --active-text:#17120a;
+    --green:#5fe0a8; --blue:#8cc4ff; --red:#ff7a7f; --orange:#f2a65a; --yellow:#f6dc7a;
+    --border1:rgba(220,192,138,0.13); --border2:#2f2d33; --text1:#f6f1e6; --text3:#a29d93;
+    --res-bg:radial-gradient(120% 140% at 50% 0%,#221d14 0%,#0e0e13 55%,#0a0a0e 100%);
+    --res-border:rgba(220,192,138,0.7); --res-shadow:0 12px 34px rgba(0,0,0,0.5),0 0 28px rgba(220,192,138,0.1);
+    --blue-border:rgba(140,196,255,0.3); --orange-border:rgba(242,166,90,0.36); --green-border:rgba(95,224,168,0.28);
+    --danger-bg:rgba(255,122,127,0.09); --danger-bg-hover:rgba(255,122,127,0.17); --danger-border:rgba(255,122,127,0.36);
+    --success-bg:rgba(95,224,168,0.08); --success-bg-hover:rgba(95,224,168,0.15); --success-border:rgba(95,224,168,0.32); --success-text:#5fe0a8;
+    --locked-bg:rgba(220,192,138,0.17);
+    --shadow-app:0 30px 80px rgba(0,0,0,0.7),0 0 0 1px rgba(220,192,138,0.08);
+    --shadow-card:0 10px 26px rgba(0,0,0,0.32),inset 0 1px 0 rgba(255,244,220,0.04);
+    --foil:linear-gradient(135deg,#f6e7c1 0%,#dcc08a 42%,#b3915a 78%,#d8bd88 100%);
+    --hairline:linear-gradient(90deg,transparent,#b3915a 18%,#f6e7c1 50%,#b3915a 82%,transparent);
+    --font-display:'Cinzel','Cormorant Garamond',Georgia,'Times New Roman',serif;
+}
+.theme-dot--premium { background:linear-gradient(135deg,#0e0f15 48%,#f6e7c1 52%,#b3915a 100%); border-color:#b3915a; }
+
+/* Hanya untuk layar, supaya laporan cetak/PDF tetap hitam-putih seperti semula */
+@media screen {
+    html[data-theme="premium"] body, body[data-theme="premium"] { background:radial-gradient(90% 55% at 50% 0%,rgba(220,192,138,0.11),transparent 70%) fixed,var(--bg); }
+    [data-theme="premium"] .app-container { border-color:rgba(220,192,138,0.28); }
+
+    /* Header */
+    [data-theme="premium"] .shared-header { background:radial-gradient(80% 130% at 50% 0%,rgba(220,192,138,0.13),transparent 70%),linear-gradient(180deg,#181922,#0e0f15); border-bottom:1px solid transparent; border-image:var(--hairline) 1; }
+    [data-theme="premium"] .shared-header .brand { font-family:var(--font-display); font-weight:700; letter-spacing:1.2px; color:#f6e7c1; background:var(--foil); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+    [data-theme="premium"] .shared-header .sub-brand { background:transparent; border-color:rgba(220,192,138,0.45); letter-spacing:3.2px; text-indent:3.2px; }
+    [data-theme="premium"] .shared-header .lightning { animation:none; filter:drop-shadow(0 0 7px rgba(220,192,138,0.45)); }
+
+    /* Kartu & judul seksi */
+    [data-theme="premium"] .ui-card { background:linear-gradient(180deg,#171821 0%,#111219 100%); }
+    [data-theme="premium"] .ui-card-hero { border-color:rgba(220,192,138,0.28); }
+    [data-theme="premium"] .calc-section-title,
+    [data-theme="premium"] .log-section-title { letter-spacing:2px; }
+    [data-theme="premium"] .calc-section-title::before,
+    [data-theme="premium"] .log-section-title::before { width:6px; height:6px; border-radius:1px; background:var(--foil); transform:rotate(45deg); }
+    [data-theme="premium"] .modal-header { border-bottom:1px solid transparent; border-image:var(--hairline) 1; }
+    [data-theme="premium"] .modal-title { font-family:var(--font-display); color:var(--gold); }
+    [data-theme="premium"] .modal-content,
+    [data-theme="premium"] .theme-popup { border-color:rgba(220,192,138,0.3); }
+
+    /* Layar pembacaan utama: bingkai ganda */
+    [data-theme="premium"] .calc-res-box { color:var(--text1); border-width:1px; box-shadow:var(--res-shadow),inset 0 0 0 4px #0c0c11,inset 0 0 0 5px rgba(220,192,138,0.22); padding:15px 16px; }
+    [data-theme="premium"] .calc-pv-readout { text-shadow:0 0 22px rgba(246,231,193,0.18); }
+
+    /* Tombol aktif berlapis emas */
+    [data-theme="premium"] .tab-btn.active,
+    [data-theme="premium"] .ref-mode-btn.active,
+    [data-theme="premium"] .log-tol-mode-btn.active,
+    [data-theme="premium"] .log-dir-btn.active,
+    [data-theme="premium"] .log-state-btn.active:not(.found-active),
+    [data-theme="premium"] .calc-btn-pct.active,
+    [data-theme="premium"] .theme-badge,
+    [data-theme="premium"] .pwa-install-btn { background:var(--foil); color:var(--active-text); border-color:transparent; box-shadow:0 4px 16px rgba(220,192,138,0.2),inset 0 1px 0 rgba(255,255,255,0.45); }
+    [data-theme="premium"] .log-btn-add { background:var(--foil); color:var(--active-text); font-weight:800; box-shadow:0 6px 18px rgba(220,192,138,0.18),inset 0 1px 0 rgba(255,255,255,0.45); }
+    [data-theme="premium"] .log-btn-add:hover { filter:brightness(1.07); box-shadow:0 8px 24px rgba(220,192,138,0.3),inset 0 1px 0 rgba(255,255,255,0.45); }
+
+    [data-theme="premium"] .shared-sig-name { font-family:var(--font-display); letter-spacing:3px; }
+}
+
+/* Premium: judul header tetap satu baris di layar HP */
+@media screen and (max-width:899px) {
+    [data-theme="premium"] .shared-header .brand { font-size:clamp(11.5px,3.3vw,14.5px); letter-spacing:0.6px; }
+}
+
+/* Perbaikan untuk semua tema: teks tab tidak terpotong di HP sempit */
+@media screen and (max-width:400px) {
+    .tab-nav { gap:6px; padding:10px; }
+    .tab-btn { padding:10px 4px; font-size:10px; letter-spacing:0.2px; gap:4px; }
 }
