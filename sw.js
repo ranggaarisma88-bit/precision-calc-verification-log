@@ -2,7 +2,7 @@
 // Versi stabil: cache-first untuk aset, network-first untuk HTML
 // Naikkan VERSION setiap deploy agar SW baru ter-install.
 
-const VERSION = 'v1';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v2';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
