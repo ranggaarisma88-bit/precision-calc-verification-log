@@ -876,10 +876,36 @@ function updateADCDisplay(rawValue, targetValue) {
         dacMaEl.innerText = isNaN(dacMa) ? '---' : dacMa.toFixed(3) + ' mA';
 
         if (flowEl) {
-            const dacFlowLine = isNaN(dacValue)
-                ? 'DAC: ---'
-                : `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag} → ${dacMa.toFixed(3)} mA`;
-            flowEl.innerHTML = `${adcFlowLine}<br>${dacFlowLine}`;
+            let mcuFlowLine = 'MCU: ---';
+            let dacFlowLine = 'DAC: ---';
+            if (!isNaN(dacValue) && !isNaN(dacMa)) {
+                const span = urv - lrv;
+                const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
+                const maPctText = spanPct.toFixed(2) + '%';
+
+                if (fmMode === 'ln') {
+                    const rawSpanPct = ((targetValue - lrv) / span) * 100;
+                    const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
+                    mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+                } else {
+                    const comp = calcGetFlowCompensation(fmMode);
+                    const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
+                    const flowRatio = (baseFlow - lrv) / span;
+                    const rawSpanPct = (flowRatio >= 0 ? 1 : -1) * flowRatio * flowRatio * 100;
+                    const signStr = flowRatio < 0 ? '-' : '';
+                    const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
+                    mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+                }
+
+                const maSpanVal = dacMa - CALC_MA_MIN;
+                const maSpanExpr = maSpanVal >= -0.0005
+                    ? `+ ${Math.abs(maSpanVal).toFixed(3)}`
+                    : `- ${Math.abs(maSpanVal).toFixed(3)}`;
+                dacFlowLine =
+                    `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
+                    `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${dacMa.toFixed(3)} mA`;
+            }
+            flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
         }
     } else {
         if (mcuEl) mcuEl.innerText = '---';
@@ -1331,7 +1357,8 @@ function calcUpdatePLCRegister(pctElecUncapped) {
         let rangeText = '';
         let step1 = '';
         const clampedPct = calcClamp(pctElecUncapped, 0, 1);
-        const pctText = (clampedPct * 100).toFixed(1) + '%';
+        const pctText = (clampedPct * 100).toFixed(2) + '%';
+        const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
         const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
         const isClamped = pctElecUncapped < 0 || pctElecUncapped > 1;
         const clampTag = isClamped ? ' (clamp)' : '';
@@ -1340,31 +1367,61 @@ function calcUpdatePLCRegister(pctElecUncapped) {
             const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
             reg = Math.round(CALC_AB_RAW_LOW + clampedPct * spanRaw);
             rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
-            step1 = `(${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
+            step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
         } else {
             const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
             const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
             reg = Math.round(clampedPct * maxReg);
             rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
-            step1 = `${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
+            step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
         }
 
+        const maSpanVal = mAVal - CALC_MA_MIN;
+        const maSpanExpr = maSpanVal >= -0.0005
+            ? `+ ${Math.abs(maSpanVal).toFixed(3)}`
+            : `- ${Math.abs(maSpanVal).toFixed(3)}`;
+        const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${mAVal.toFixed(3)} mA`;
+
+        let step3 = '';
         const lrv = calcToNum(calc$('lrv').value);
         const urv = calcToNum(calc$('urv').value);
         const unit = calc$('unit').value || 'Unit';
         const fmMode = calc$('fm').value;
-        let pvText = '';
         if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
             const pvData = calcComputePV(mAVal, lrv, urv, fmMode);
             if (pvData.valid && !isNaN(pvData.result)) {
-                pvText = ` → ${pvData.result.toFixed(2)} ${escapeHtml(unit)}`;
+                const span = urv - lrv;
+                const unitSafe = escapeHtml(unit);
+                const pvPrefix = calc$('sm').value === 'ma-rev' ? 'PV (Rev):' : 'PV:';
+                if (fmMode === 'ln') {
+                    const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
+                    const pvDelta = pvData.dpPct * span;
+                    if (lrv === 0) {
+                        step3 = `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                    } else {
+                        const pvDeltaExpr = pvDelta >= -0.005 ? `+ ${Math.abs(pvDelta).toFixed(2)}` : `- ${Math.abs(pvDelta).toFixed(2)}`;
+                        step3 = `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                    }
+                } else {
+                    const dpPctStr = (Math.max(0, pvData.dpPct) * 100).toFixed(2) + '%';
+                    const pvDelta = pvData.flowPct * span;
+                    const hasCf = Math.abs(pvData.cf - 1) > 1e-4;
+                    if (hasCf) {
+                        step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                    } else if (lrv === 0) {
+                        step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                    } else {
+                        const pvDeltaExpr = pvDelta >= -0.005 ? `+ ${Math.abs(pvDelta).toFixed(2)}` : `- ${Math.abs(pvDelta).toFixed(2)}`;
+                        step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                    }
+                }
             }
         }
 
-        const step2 = `${pctText} → ${mAVal.toFixed(3)} mA${pvText}`;
+        const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
         calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
         if (plcRangeEl) {
-            plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${step1}<br>${step2}</div>`;
+            plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
         }
     }
 }
