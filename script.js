@@ -14,6 +14,9 @@
    ATURAN SAAT UPGRADE
    - Semua kode ada di dalam satu fungsi pembungkus (tidak bocor ke global).
    - Ubah fungsi di tempat aslinya. JANGAN menimpa ulang di akhir file.
+   - Damping (termasuk tombol ON/OFF) hanya diubah di bagian 9.
+   - File lain yang perlu ikut RESET ALL DATA: dengarkan event 'app:reset'.
+     JANGAN membungkus atau menimpa calcClr.
    - Fungsi baru yang dipanggil dari HTML: daftarkan di PUBLIC_API (bagian 23).
    - Fitur di file JS terpisah: bungkus juga, lalu pakai window.InstrumentApp.
    - Kunci localStorage lama dipertahankan agar data pengguna tidak hilang.
@@ -27,7 +30,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.0.0';
+    const APP_VERSION = '2.0.2';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -92,16 +95,12 @@
 
 
     /* ====================================================================
-       2. STATE (semua variabel yang bisa berubah ada di sini)
+       2. STATE (variabel yang berubah; state damping ada di bagian 9)
        ==================================================================== */
     // Kalkulator
     let calcRefMode = 'custom';
     let calibMode = 'target';
     const calcState = { locked1: false, lockVal1: CALC_MA_MIN, locked2: false, lockVal2: 0 };
-    let calcDampingTimer = null;
-    let calcDampingActive = false;
-    let calcDampingLastTime = 0;
-    let calcDampedValue = CALC_MA_MIN;
     let calcUpdatePending = false;
     let calcSaveTimer = null;
     let calcClrArmed = false;
@@ -190,6 +189,14 @@
         return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
     }
 
+    // Buka/tutup panel ber-tombol ON/OFF
+    function setPanelOpen(contentId, toggleId, labelId, isOpen) {
+        const content = calc$(contentId), toggle = calc$(toggleId), label = calc$(labelId);
+        if (content) content.style.display = isOpen ? '' : 'none';
+        if (toggle) toggle.classList.toggle('calc-toggle-off', !isOpen);
+        if (label) label.textContent = isOpen ? 'ON' : 'OFF';
+    }
+
     function vibrate(ms) {
         // Browser menolak getar sebelum halaman pernah disentuh (mis. saat init)
         if (!navigator.vibrate || (navigator.userActivation && !navigator.userActivation.hasBeenActive)) return;
@@ -244,7 +251,10 @@
 
         document.querySelectorAll('.theme-option').forEach(btn => {
             btn.classList.remove('active');
-            btn.querySelector('.theme-badge')?.remove();
+            // hanya badge DEFAULT buatan tema; badge lain di HTML (mis. OLED PRO) dibiarkan
+        btn.querySelectorAll('.theme-badge').forEach(badge => {
+            if (badge.textContent === 'DEFAULT') badge.remove();
+        });
         });
         const activeBtn = document.querySelector(`[data-theme-btn="${themeName}"]`);
         if (activeBtn) {
@@ -557,8 +567,7 @@
             if (data.unit !== undefined) calc$('unit').value = data.unit;
             if (data.mi !== undefined) {
                 calc$('mi').value = data.mi;
-                const loadedMa = calcToNum(data.mi);
-                if (!isNaN(loadedMa)) calcDampedValue = loadedMa;
+                calcDamping.seed(calcToNum(data.mi));
             }
             if (data.actualPV !== undefined) calc$('actualPV').value = data.actualPV;
             if (data.damping !== undefined) calc$('damping').value = data.damping;
@@ -722,88 +731,120 @@
 
 
     /* ====================================================================
-       9. KALKULATOR - DAMPING (berlaku di semua mode sensor)
+       9. KALKULATOR - DAMPING (satu-satunya tempat, berlaku di semua mode sensor)
        ==================================================================== */
-    function calcStartDampingLoop() {
-        calcStopDampingLoop();
-        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-        const tau = calcToNum(calc$('damping').value);
-        if (isNaN(rawmA) || isNaN(tau) || tau <= 0) {
-            if (!isNaN(rawmA)) calcDampedValue = rawmA;
+    // Filter low-pass orde satu:  output += (1 - e^(-dt/tau)) * (input - output)
+    // Semua logika damping ada di sini. Variabelnya tertutup, bagian lain
+    // cukup memanggil calcDamping.<fungsi>.
+    //   refresh()    setelah mA / parameter berubah
+    //   applyMode()  setelah ON/OFF atau mode sensor berubah (panel ikut disamakan)
+    //   current()    mA yang ditampilkan
+    //   seed(mA)     nilai awal tanpa animasi (saat memuat data)
+    //   reset()      kembali ke bawaan (RESET ALL DATA)
+    // Bila #dampingMode diubah lewat kode, panggil calcResetDamping() sesudahnya.
+    const calcDamping = (() => {
+        const SETTLED_MA = 0.0005;  // selisih sekecil ini dianggap sudah sampai
+        const MAX_STEP_SEC = 0.1;   // batas dt, mis. setelah tab lama tidak aktif
+
+        let value = CALC_MA_MIN;    // keluaran filter (mA)
+        let frame = null;           // requestAnimationFrame yang sedang berjalan
+        let lastTime = 0;
+
+        const readInput = () => calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+        const readTau = () => calcToNum(calc$('damping').value);
+        const isEnabled = () => calc$('dampingMode').value === 'on';
+
+        function stop() {
+            if (frame !== null) cancelAnimationFrame(frame);
+            frame = null;
+        }
+
+        // Akhiri filter: samakan output dengan input (bila valid), lalu gambar ulang
+        function settle(target) {
+            stop();
+            if (!isNaN(target)) value = target;
             calcEl.dampedDisplay.textContent = '';
             calcScheduleUpdate();
-            return;
         }
-        if (Math.abs(rawmA - calcDampedValue) < 0.0005) {
-            calcDampedValue = rawmA;
+
+        // true bila tidak ada yang perlu dianimasikan
+        function isDone(target, tau) {
+            return isNaN(target) || !(tau > 0) || Math.abs(target - value) < SETTLED_MA;
+        }
+
+        function step(now) {
+            const target = readInput();
+            const tau = readTau();
+            if (isNaN(target) || !(tau > 0)) return settle(target);
+
+            const dt = Math.min((now - lastTime) / 1000, MAX_STEP_SEC);
+            lastTime = now;
+            value += (1 - Math.exp(-dt / tau)) * (target - value);
+            if (isDone(target, tau)) return settle(target);
+
+            calcEl.dampedDisplay.textContent = `Damped: ${value.toFixed(3)} → ${target.toFixed(3)} mA`;
+            calcScheduleUpdate();
+            frame = requestAnimationFrame(step);
+        }
+
+        function start() {
+            stop();
+            const target = readInput();
+            if (isDone(target, readTau())) return settle(target);
+            lastTime = performance.now();
+            frame = requestAnimationFrame(step);
+        }
+
+        function refresh() {
+            if (isEnabled()) start();
+            else calcScheduleUpdate();
+        }
+
+        // Tampilan panel selalu mengikuti nilai #dampingMode
+        function syncPanel() {
+            setPanelOpen('dampingContent', 'dampingToggle', 'dampingToggleLabel', isEnabled());
+        }
+
+        function applyMode() {
+            syncPanel();
+            if (isEnabled()) start();
+            else settle(readInput());
+        }
+
+        function current() {
+            const input = readInput();
+            if (isNaN(input)) return NaN;
+            if (!isEnabled() || !(readTau() > 0)) value = input;
+            return value;
+        }
+
+        function seed(mA) {
+            if (!isNaN(mA)) value = mA;
+        }
+
+        function reset() {
+            stop();
+            value = CALC_MA_MIN;
+            calc$('damping').value = '0';
+            calc$('dampingMode').value = 'off';
             calcEl.dampedDisplay.textContent = '';
-            calcScheduleUpdate();
-            return;
+            syncPanel();
         }
-        calcDampingActive = true;
-        calcDampingLastTime = performance.now();
-        function loop(now) {
-            if (!calcDampingActive) return;
-            const target = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-            const curTau = calcToNum(calc$('damping').value);
-            if (isNaN(target) || isNaN(curTau) || curTau <= 0) {
-                if (!isNaN(target)) calcDampedValue = target;
-                calcEl.dampedDisplay.textContent = '';
-                calcDampingActive = false;
-                calcDampingTimer = null;
-                calcScheduleUpdate();
-                return;
-            }
-            const dt = Math.min((now - calcDampingLastTime) / 1000, 0.1);
-            calcDampingLastTime = now;
-            const alpha = 1 - Math.exp(-dt / curTau);
-            calcDampedValue += alpha * (target - calcDampedValue);
-            if (Math.abs(target - calcDampedValue) < 0.0005) {
-                calcDampedValue = target;
-                calcEl.dampedDisplay.textContent = '';
-                calcDampingActive = false;
-                calcDampingTimer = null;
-                calcScheduleUpdate();
-                return;
-            }
-            calcEl.dampedDisplay.textContent = `Damped: ${calcDampedValue.toFixed(3)} → ${target.toFixed(3)} mA`;
-            calcScheduleUpdate();
-            calcDampingTimer = requestAnimationFrame(loop);
-        }
-        calcDampingTimer = requestAnimationFrame(loop);
-    }
 
-    function calcStopDampingLoop() {
-        calcDampingActive = false;
-        if (calcDampingTimer) {
-            cancelAnimationFrame(calcDampingTimer);
-            calcDampingTimer = null;
-        }
-    }
+        return Object.freeze({ start, stop, refresh, applyMode, current, seed, reset });
+    })();
 
-    function calcResetDamping() {
-        const modeOn = calc$('dampingMode').value === 'on';
-        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-        if (!modeOn) {
-            if (!isNaN(rawmA)) calcDampedValue = rawmA;
-            calcEl.dampedDisplay.textContent = '';
-            calcStopDampingLoop();
-            calcScheduleUpdate();
-        } else {
-            if (isNaN(calcDampedValue)) calcDampedValue = !isNaN(rawmA) ? rawmA : CALC_MA_MIN;
-            calcStartDampingLoop();
-        }
-    }
+    // Nama yang dipakai index.html / script lain
+    function calcStartDampingLoop() { calcDamping.start(); }
+    function calcStopDampingLoop() { calcDamping.stop(); }
+    function calcResetDamping() { calcDamping.applyMode(); }
 
-    function calcGetCurrentmA() {
-        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-        if (isNaN(rawmA)) return NaN;
-        const dampingOn = calc$('dampingMode').value === 'on' && calcToNum(calc$('damping').value) > 0;
-        if (!dampingOn) {
-            calcDampedValue = rawmA;
-            return rawmA;
-        }
-        return calcDampedValue;
+    function toggleDampingPanel() {
+        vibrate(15);
+        const mode = calc$('dampingMode');
+        mode.value = mode.value === 'on' ? 'off' : 'on';
+        calcDamping.applyMode();
+        calcSaveStateDebounced();
     }
 
 
@@ -1081,7 +1122,7 @@
     }
 
     function calcUpd() {
-        const mA = calcGetCurrentmA(),
+        const mA = calcDamping.current(),
               lrv = calcToNum(calc$('lrv').value),
               urv = calcToNum(calc$('urv').value),
               unit = calc$('unit').value || 'Unit',
@@ -1225,8 +1266,7 @@
         calcEl.mi.value = ma.toFixed(3);
         calcState.lockVal1 = ma;
         calcClearActualPV();
-        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-        else calcScheduleUpdate();
+        calcDamping.refresh();
     }
 
     function calcOnMiInput() {
@@ -1238,8 +1278,7 @@
         calcClearPctButtons();
         calcState.lockVal1 = v;
         calcClearActualPV();
-        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-        else calcScheduleUpdate();
+        calcDamping.refresh();
     }
 
     function calcActualToMA() {
@@ -1261,11 +1300,7 @@
         calcEl.mi.value = maTarget.toFixed(3);
         calcState.lockVal1 = maTarget;
         calcClearPctButtons();
-        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-        else {
-            calcDampedValue = maTarget;
-            calcScheduleUpdate();
-        }
+        calcDamping.refresh();
     }
 
     function calcTglF() {
@@ -1302,8 +1337,7 @@
         } else {
             calcUpdateCalibUnitLabel();
         }
-        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-        else calcScheduleUpdate();
+        calcDamping.refresh();
     }
 
     function calcToggleRefTable() {
@@ -1612,7 +1646,7 @@
     function calcApplyCalib() {
         vibrate(20);
         calcWriteCalibToInput();
-        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+        calcDamping.refresh();
     }
 
     function calcWriteCalibToInput() {
@@ -1838,11 +1872,13 @@
         }
         disarm();
         calcResetAllData();
+        // file lain (mis. oleo-density.js) ikut reset setelah dikonfirmasi
+        document.dispatchEvent(new CustomEvent('app:reset'));
     }
 
     function calcResetAllData() {
         vibrate(50);
-        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'actualPV', 'damping', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
+        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'actualPV', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
             const e = calc$(id);
             if (e) e.value = '';
         });
@@ -1860,14 +1896,9 @@
         calc$('cjcTemp').value = '25';
         calc$('unit').value = '';
         calc$('ffm').value = 'off';
-        calc$('damping').value = '0';
-        calc$('dampingMode').value = 'off';
         calc$('dpShowMode').value = 'off';
         if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        calcDampingActive = false;
-        calcDampedValue = CALC_MA_MIN;
-        calcStopDampingLoop();
-        calcEl.dampedDisplay.textContent = '';
+        calcDamping.reset();
         calcClearPctButtons();
         calc$('pp').style.display = 'none';
         calc$('pb').value = 'hi';
@@ -3184,7 +3215,7 @@
             return;
         }
         const pvTxt = (calcEl.pvVal?.innerText || '0.00') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : '');
-        const mA = calcGetCurrentmA();
+        const mA = calcDamping.current();
         const maTxt = isNaN(mA) ? '--- mA' : mA.toFixed(3) + ' mA';
         const pctTxt = calcEl.pctDisplay?.innerText || '0.0%';
         document.getElementById('hudPv').textContent = pvTxt;
@@ -3409,7 +3440,7 @@
         // kalkulator
         calcSp, calcOnMiInput, calcActualToMA, calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
-        calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
+        toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
         calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
         calcSetCalibMode, calcCalibToRaw, calcMvToTarget, calcApplyCalib,
         calcToggleRefTable, calcSetRefMode, calcBuildCustomInputs, calcApplyCustomPoints,

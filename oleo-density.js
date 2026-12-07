@@ -1,5 +1,12 @@
-/* ==================== OLEOCHEMICAL DENSITY & PANEL TOGGLES ==================== */
+/* ==================== OLEOCHEMICAL DENSITY & PANEL TOGGLES ====================
+   Dimuat SETELAH script.js (versi 2.0.2 atau lebih baru).
+   - Isi: panel PLC, Pressure, Oleo, dan perhitungan densitas oleo.
+   - Panel & logika damping ada di script.js bagian 9.
+   - Ikut RESET ALL DATA lewat event 'app:reset' (tidak menimpa calcClr).
+   ============================================================================ */
 (function () {
+    'use strict';
+
     const STORAGE_KEY = 'oleo_density_state';
 
     const oleoPresets = {
@@ -43,12 +50,6 @@
         if (label) label.textContent = isOpen ? 'ON' : 'OFF';
     }
 
-    function syncDampingUI() {
-        const dm = $('dampingMode');
-        const isOpen = dm ? dm.value === 'on' : false;
-        applyPanelUI('dampingContent', 'dampingToggle', 'dampingToggleLabel', isOpen);
-    }
-
     function syncPlcUI() {
         const pb = $('pb');
         const isOpen = pb ? pb.value !== 'hi' : false;
@@ -57,20 +58,9 @@
     }
 
     function applyAllPanelsUI() {
-        syncDampingUI();
         syncPlcUI();
         applyPanelUI('convContent', 'convToggle', 'convToggleLabel', convOpen);
         applyPanelUI('oleoContent', 'oleoToggle', 'oleoToggleLabel', oleoOpen);
-    }
-
-    function toggleDampingPanel() {
-        buzz(15);
-        const dm = $('dampingMode');
-        if (!dm) return;
-        dm.value = (dm.value === 'on') ? 'off' : 'on';
-        syncDampingUI();
-        if (typeof window.calcResetDamping === 'function') window.calcResetDamping();
-        if (typeof window.calcSaveStateDebounced === 'function') window.calcSaveStateDebounced();
     }
 
     function togglePlcPanel() {
@@ -188,12 +178,12 @@
         const tRef = toNum(tRefEl?.value);
         const tAct = toNum(tActEl?.value);
         const cefRaw = toNum(cefEl?.value);
-        const cef = isNaN(cefRaw) ? 0 : cefRaw;
 
         let rhoAct = rhoVal;
         let tempTag = 'REF';
-        if (!isNaN(tRef) && !isNaN(tAct)) {
-            rhoAct = rhoVal - cef * (tAct - tRef);
+        // tanpa CEF tidak ada koreksi suhu, jadi hasil tetap berlabel REF
+        if (!isNaN(tRef) && !isNaN(tAct) && !isNaN(cefRaw)) {
+            rhoAct = rhoVal - cefRaw * (tAct - tRef);
             tempTag = `@ ${tAct.toFixed(1)}°C`;
         }
 
@@ -236,16 +226,11 @@
         try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
     }
 
-    // Hook otomatis ke tombol RESET ALL DATA (calcClr) di script.js
-    const origCalcClr = window.calcClr;
-    window.calcClr = function () {
-        if (typeof origCalcClr === 'function') origCalcClr();
-        resetOleoDensity();
-    };
+    // script.js mengirim 'app:reset' setelah RESET ALL DATA dikonfirmasi (tap kedua)
+    document.addEventListener('app:reset', resetOleoDensity);
 
     window.applyOleoPreset = applyOleoPreset;
     window.convertOleoDensity = convertOleoDensity;
-    window.toggleDampingPanel = toggleDampingPanel;
     window.togglePlcPanel = togglePlcPanel;
     window.onPlcSelectChange = onPlcSelectChange;
     window.togglePressurePanel = togglePressurePanel;
