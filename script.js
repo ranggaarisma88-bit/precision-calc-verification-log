@@ -1,11 +1,35 @@
-/* ==================== THEME SYSTEM ==================== */
-function setTheme(themeName) {
-    vibrate(15);
-    try { localStorage.setItem('app_theme', themeName); } catch(e) {}
-    document.documentElement.setAttribute('data-theme', themeName);
+/* ====================================================================
+   script.js - Signal Converter & Verification Log
 
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-        const themeColors = {
+   PETA ISI
+     1 Konstanta          9 Damping              17 Log: tabel & ringkasan
+     2 State             10 Tampilan hasil       18 Log: import & auto step
+     3 Utilitas          11 Mode, input, kunci   19 Log: grafik
+     4 Tema & modal      12 Kalibrasi sensor     20 Log: cetak / PDF
+     5 Konverter tekanan 13 Tabel referensi      21 UI tambahan
+     6 Matematika sensor 14 Reset                22 PWA
+     7 Simpan & muat     15 Log: pengaturan      23 API publik
+     8 Skala & flow      16 Log: range & PV      24 Init
+
+   ATURAN SAAT UPGRADE
+   - Semua kode ada di dalam satu fungsi pembungkus (tidak bocor ke global).
+   - Ubah fungsi di tempat aslinya. JANGAN menimpa ulang di akhir file.
+   - Fungsi baru yang dipanggil dari HTML: daftarkan di PUBLIC_API (bagian 23).
+   - Fitur di file JS terpisah: bungkus juga, lalu pakai window.InstrumentApp.
+   - Kunci localStorage lama dipertahankan agar data pengguna tidak hilang.
+   - Naikkan APP_VERSION (dan versi cache di sw.js) setiap rilis.
+   ==================================================================== */
+(function () {
+    'use strict';
+
+    if (window.InstrumentApp) return; // cegah script termuat dua kali
+
+    /* ====================================================================
+       1. KONSTANTA
+       ==================================================================== */
+    const APP_VERSION = '2.0.0';
+    const DEFAULT_THEME = 'industrial';
+    const THEME_COLORS = {
         industrial: '#0c0d10',
         oled: '#000000',
         light: '#eef1f6',
@@ -13,2022 +37,2298 @@ function setTheme(themeName) {
         carbon: '#000000',
         premium: '#06060a'
     };
-    if (metaTheme) metaTheme.content = themeColors[themeName] || '#0c0d10';
 
-    document.querySelectorAll('.theme-option').forEach(btn => {
-        btn.classList.remove('active');
-        const badge = btn.querySelector('.theme-badge');
-        if (badge) badge.remove();
-    });
-
-    const activeBtn = document.querySelector(`[data-theme-btn="${themeName}"]`);
-    if (activeBtn) {
-        activeBtn.classList.add('active');
-        if (themeName === 'industrial') {
-            activeBtn.innerHTML += '<span class="theme-badge">DEFAULT</span>';
-        }
-    }
-
-    setTimeout(() => {
-        const popup = document.getElementById('themePopup');
-        if (popup) popup.classList.remove('show');
-    }, 280);
-
-    logDrawChart();
-    showToast('Theme: ' + themeName);
-}
-
-function toggleThemeMenu() {
-    vibrate(10);
-    const popup = document.getElementById('themePopup');
-    if (popup) popup.classList.toggle('show');
-}
-
-function loadTheme() {
-    let saved = 'industrial';
-    try { saved = localStorage.getItem('app_theme') || 'industrial'; } catch(e) {}
-    document.documentElement.setAttribute('data-theme', saved);
-
-    document.querySelectorAll('.theme-option').forEach(btn => {
-        btn.classList.remove('active');
-        const badge = btn.querySelector('.theme-badge');
-        if (badge) badge.remove();
-    });
-
-    const activeBtn = document.querySelector(`[data-theme-btn="${saved}"]`);
-    if (activeBtn) {
-        activeBtn.classList.add('active');
-        if (saved === 'industrial') {
-            activeBtn.innerHTML += '<span class="theme-badge">DEFAULT</span>';
-        }
-    }
-
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    const themeColors = {
-        industrial: '#0c0d10',
-        oled: '#000000',
-        light: '#eef1f6',
-        blue: '#070b14'
+    const pressureToBar = {
+        bar: 1,
+        mbar: 0.001,
+        kPa: 0.01,
+        Pa: 0.00001,
+        MPa: 10,
+        psi: 0.0689475729,
+        mmHg: 0.00133322387,
+        mmH2O: 0.0000980665,
+        inH2O: 0.0024908891,
+        kgcm2: 0.980665,
+        atm: 1.01325
     };
-    if (metaTheme) metaTheme.content = themeColors[saved] || '#0c0d10';
-}
 
-function showToast(msg) {
-    const existingToast = document.querySelector('.theme-toast');
-    if (existingToast) existingToast.remove();
+    const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
+    const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
+    const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16383;
+    const CALC_NAMUR = { faultLow: 3.6, low: 3.8, high: 20.5, faultHigh: 21.0 };
+    const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
+    const CALC_TC_S_LOW = [0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8, 3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17, -1.25068871393e-20, 2.71443176145e-24];
+    // NIST ITS-90 Type S: semua rentang memakai pangkat T (bukan T - 1064.18)
+    const CALC_TC_S_MID = [1.32900444085, 3.34509311344e-3, 6.54805192818e-6, -1.64856259209e-9, 1.29989605174e-14];     // 1064.18 .. 1664.5
+    const CALC_TC_S_HIGH = [1.46628232636e2, -2.58430516752e-1, 1.63693574641e-4, -3.30439046987e-8, -9.43223690612e-15]; // 1664.5 .. 1768
+    const CALC_TC_K_LOW = [0.0, 3.94501280250e-2, 2.36223735980e-5, -3.28589067840e-7, -4.99048287770e-9, -6.75090591730e-11, -5.74103274280e-13, -3.10888728940e-15, -1.04516093650e-17, -1.98892668780e-20, -1.63226974860e-23];
+    const CALC_TC_K_HIGH = [-1.76004136860e-2, 3.89212049750e-2, 1.85587700320e-5, -9.94575928740e-8, 3.18409457190e-10, -5.60728448890e-13, 5.60750590590e-16, -3.20207200030e-19, 9.71511471520e-23, -1.21047212750e-26];
+    const CALC_TC_K_HIGH_A = [1.18597600000e-1, -1.18343200000e-4, 1.26968600000e2];
+    const CALC_TC_K_INV_LOW = [0.0, 2.5173462e1, -1.1662878, -1.0833638, -8.9773540e-1, -3.7342377e-1, -8.6632643e-2, -1.0450598e-2, -5.1920577e-4];
+    const CALC_TC_K_INV_MID = [0.0, 2.508355e1, 7.860106e-2, -2.503131e-1, 8.315270e-2, -1.228034e-2, 9.804036e-4, -4.413030e-5, 1.057734e-6, -1.052755e-8];
+    const CALC_TC_K_INV_HIGH = [-1.318058e2, 4.830222e1, -1.646031, 5.464731e-2, -9.650715e-4, 8.802193e-6, -3.110810e-8];
 
-    const toast = document.createElement('div');
-    toast.className = 'theme-toast';
-    toast.style.cssText = `
-        position: fixed;
-        bottom: 76px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: var(--gold);
-        color: var(--active-text, #000);
-        padding: 9px 18px;
-        border-radius: 20px;
-        font-size: 11px;
-        font-weight: 800;
-        z-index: 99999;
-        animation: slideUp 0.25s ease;
-        letter-spacing: 0.8px;
-        box-shadow: 0 6px 22px rgba(0,0,0,0.35);
-        white-space: nowrap;
-        max-width: 90vw;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    `;
-    toast.textContent = msg;
-    document.body.appendChild(toast);
+    const CALC_SENSOR_LIMITS = {
+        pt: { minT: -200, maxT: 850, minRaw: 18.52, maxRaw: 390.48, unit: 'Ω' },
+        tk: { minT: -270, maxT: 1372, minRaw: -6.458, maxRaw: 54.886, unit: 'mV' },
+        ts: { minT: -50, maxT: 1768, minRaw: -0.236, maxRaw: 18.693, unit: 'mV' }
+    };
 
-    setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.25s';
-        setTimeout(() => toast.remove(), 250);
-    }, 1900);
-}
+    const logClampMap = {
+        ma: { min: 3.6, max: 21.0, unit: 'mA' },
+        'dp-flow': { min: 3.6, max: 21.0, unit: 'mA' },
+        pt: { min: 18.52, max: 390.48, unit: 'Ω' },
+        tk: { min: -6.458, max: 54.886, unit: 'mV' },
+        ts: { min: -0.236, max: 18.693, unit: 'mV' }
+    };
 
-/* ==================== VIBRATION ==================== */
-function vibrate(ms) {
-    if (navigator.vibrate) {
+    const LOG_STEPS_UP = [0, 25, 50, 75, 100];
+    const LOG_STEPS_DOWN = [100, 75, 50, 25, 0];
+
+    const CALC_PCT_BUTTONS = {
+        linear: [[0, '0%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']],
+        flow: [[0, 'F0%'], [6.25, 'F25%'], [25, 'F50%'], [56.25, 'F75%'], [100, 'F100%']]
+    };
+
+
+    /* ====================================================================
+       2. STATE (semua variabel yang bisa berubah ada di sini)
+       ==================================================================== */
+    // Kalkulator
+    let calcRefMode = 'custom';
+    let calibMode = 'target';
+    const calcState = { locked1: false, lockVal1: CALC_MA_MIN, locked2: false, lockVal2: 0 };
+    let calcDampingTimer = null;
+    let calcDampingActive = false;
+    let calcDampingLastTime = 0;
+    let calcDampedValue = CALC_MA_MIN;
+    let calcUpdatePending = false;
+    let calcSaveTimer = null;
+    let calcClrArmed = false;
+    let calcClrTimer = null;
+
+    // Log verifikasi
+    let logData = [];
+    let logCurrentDir = 'up';
+    let logCurrentState = 'found';
+    let logTolMode = 'none';
+    let logConfirmTimer = null;
+    let logConfirmState = null;
+    let logAutoStepIdx = -1;
+    let logAutoStepActive = false;
+    let logActiveSteps = LOG_STEPS_UP;
+    let logChartRaf = null;
+    let logIsPrinting = false;
+
+    // HUD melayang
+    let hudElement = null;
+    let hudResultOutOfView = false;
+
+
+    /* ====================================================================
+       3. UTILITAS UMUM
+       ==================================================================== */
+    function calc$(id) { return document.getElementById(id); }
+    const log$ = calc$;
+
+    // Elemen yang sering dipakai (script harus dimuat di akhir <body>)
+    const calcEl = {
+        mi: calc$('mi'), pvVal: calc$('pv_val'), pvUnit: calc$('pv_unit'), tb: calc$('tb'),
+        pr: calc$('pr'), pctDisplay: calc$('pct_display'), rangeError: calc$('rangeError'),
+        dampedDisplay: calc$('dampedDisplay'), namurLed: calc$('namurLed'),
+        actualPVbox: calc$('actualPVbox'), actualPV: calc$('actualPV'), actualUnitLbl: calc$('actualUnitLbl'),
+        lockBtn1: calc$('lockBtn1'), lockBtn2: calc$('lockBtn2'), btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
+    };
+
+    const isMaMode = mode => mode === 'ma' || mode === 'ma-rev';
+    const isTcMode = mode => mode === 'tk' || mode === 'ts';
+    const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs';
+
+    function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
+    function calcToNum(s) {
+        if (typeof s !== 'string') s = String(s ?? '');
+        s = s.trim();
+        if (s === '' || s === '-' || s === '.' || s === '-.') return NaN;
+        s = s.replace(/,/g, '.');
+        const v = parseFloat(s);
+        return isNaN(v) ? NaN : v;
+    }
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, ch => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[ch]));
+    }
+
+    function calcSanitizeInput(el) {
+        let v = el.value;
+        v = v.replace(/,/g, '.');
+        v = v.replace(/[^0-9.\-]/g, '');
+        if (v.includes('-')) {
+            v = (v[0] === '-' ? '-' : '') + v.replace(/-/g, '');
+        }
+        const parts = v.split('.');
+        if (parts.length > 2) {
+            v = parts[0] + '.' + parts.slice(1).join('');
+        }
+        el.value = v;
+    }
+
+    // Buang sisa pembulatan float (0.19999999999999998 -> 0.2) untuk teks rumus
+    function fmtNum(n) { return Number(n.toPrecision(12)); }
+    function fmtSignedTerm(value, digits) {
+        const sign = value >= -0.5 * Math.pow(10, -digits) ? '+' : '-';
+        return `${sign} ${Math.abs(value).toFixed(digits)}`;
+    }
+
+    function todayISO() {
+        const t = new Date();
+        return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    }
+
+    function vibrate(ms) {
+        // Browser menolak getar sebelum halaman pernah disentuh (mis. saat init)
+        if (!navigator.vibrate || (navigator.userActivation && !navigator.userActivation.hasBeenActive)) return;
         try { navigator.vibrate(ms); } catch(e) {}
     }
-}
 
-/* ==================== TAB SWITCHING ==================== */
-function switchTab(tab) {
-    vibrate(10);
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-    if (tab === 'calc') {
-        document.querySelectorAll('.tab-btn')[0].classList.add('active');
-        document.getElementById('tab-calc').classList.add('active');
-        calcScheduleUpdate();
-    } else {
-        document.querySelectorAll('.tab-btn')[1].classList.add('active');
-        document.getElementById('tab-log').classList.add('active');
-        setTimeout(() => { logDrawChart(); }, 60);
-    }
-    const popup = document.getElementById('themePopup');
-    if (popup) popup.classList.remove('show');
-    if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
-}
+    function showToast(msg) {
+        const existingToast = document.querySelector('.theme-toast');
+        if (existingToast) existingToast.remove();
 
-/* ==================== MODAL ==================== */
-function openSpecModal() {
-    vibrate(15);
-    document.getElementById('specModal').classList.add('active');
-}
-function closeSpecModal(event) {
-    if (event && event.target !== event.currentTarget) return;
-    vibrate(15);
-    document.getElementById('specModal').classList.remove('active');
-}
-document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') {
-        document.getElementById('specModal').classList.remove('active');
-        const popup = document.getElementById('themePopup');
-        if (popup) popup.classList.remove('show');
-    }
-});
-document.addEventListener('click', function(e) {
-    const popup = document.getElementById('themePopup');
-    const themeBtn = document.querySelector('.theme-divider-btn');
-    if (popup && popup.classList.contains('show') &&
-        !popup.contains(e.target) &&
-        themeBtn && !themeBtn.contains(e.target)) {
-        popup.classList.remove('show');
-    }
-});
+        const toast = document.createElement('div');
+        toast.className = 'theme-toast';
+        toast.style.cssText = `
+            position: fixed;
+            bottom: 76px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--gold);
+            color: var(--active-text, #000);
+            padding: 9px 18px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 800;
+            z-index: 99999;
+            animation: slideUp 0.25s ease;
+            letter-spacing: 0.8px;
+            box-shadow: 0 6px 22px rgba(0,0,0,0.35);
+            white-space: nowrap;
+            max-width: 90vw;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        `;
+        toast.textContent = msg;
+        document.body.appendChild(toast);
 
-/* ==================== PRESSURE CONVERTER ==================== */
-const pressureToBar = {
-    bar: 1,
-    mbar: 0.001,
-    kPa: 0.01,
-    Pa: 0.00001,
-    MPa: 10,
-    psi: 0.0689475729,
-    mmHg: 0.00133322387,
-    mmH2O: 0.0000980665,
-    inH2O: 0.0024908891,
-    kgcm2: 0.980665,
-    atm: 1.01325
-};
-function convertUnit() {
-    const i = document.getElementById('convInput'),
-          f = document.getElementById('convFrom'),
-          t = document.getElementById('convTo'),
-          r = document.getElementById('convResult'),
-          u = document.getElementById('convToUnit'),
-          box = document.getElementById('convResultBox');
-    if (!i || !f || !t) return;
-    const v = parseFloat(i.value.replace(/,/g, '.'));
-    if (isNaN(v)) {
-        r.innerText = '0.00';
-        u.innerText = t.value;
-        box.classList.remove('active');
-        return;
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transition = 'opacity 0.25s';
+            setTimeout(() => toast.remove(), 250);
+        }, 1900);
     }
-    const fu = f.value, tu = t.value;
-    const inBar = v * (pressureToBar[fu] || 1);
-    const result = inBar / (pressureToBar[tu] || 1);
-    if (Math.abs(result) < 0.0001 && result !== 0) r.innerText = result.toExponential(4);
-    else if (Math.abs(result) >= 1000000) r.innerText = result.toExponential(4);
-    else r.innerText = parseFloat(result.toFixed(4)).toString();
-    u.innerText = tu;
-    box.classList.add('active');
-    calcSaveStateDebounced();
-}
-function swapConvUnit() {
-    vibrate(15);
-    const f = document.getElementById('convFrom'),
-          t = document.getElementById('convTo');
-    if (!f || !t) return;
-    const tmp = f.value;
-    f.value = t.value;
-    t.value = tmp;
-    convertUnit();
-}
 
-/* ==================== CALC ENGINE & SENSOR MATH ==================== */
-const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
-let CALC_TABLE_POINTS = [0, 25, 50, 75, 100], calcRefMode = 'custom', calibMode = 'target';
-const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16383;
-const CALC_NAMUR = { faultLow: 3.6, low: 3.8, high: 20.5, faultHigh: 21.0 };
-const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
-const CALC_TC_S_LOW = [0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8, 3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17, -1.25068871393e-20, 2.71443176145e-24];
-const CALC_TC_S_HIGH = [1.32900444085, 3.34509311344e-3, 6.54805192818e-6, -1.64856259209e-9, 1.29989605174e-14];
-const CALC_TC_K_LOW = [0.0, 3.94501280250e-2, 2.36223735980e-5, -3.28589067840e-7, -4.99048287770e-9, -6.75090591730e-11, -5.74103274280e-13, -3.10888728940e-15, -1.04516093650e-17, -1.98892668780e-20, -1.63226974860e-23];
-const CALC_TC_K_HIGH = [-1.76004136860e-2, 3.89212049750e-2, 1.85587700320e-5, -9.94575928740e-8, 3.18409457190e-10, -5.60728448890e-13, 5.60750590590e-16, -3.20207200030e-19, 9.71511471520e-23, -1.21047212750e-26];
-const CALC_TC_K_HIGH_A = [1.18597600000e-1, -1.18343200000e-4, 1.26968600000e2];
-const CALC_TC_K_INV_LOW = [0.0, 2.5173462e1, -1.1662878, -1.0833638, -8.9773540e-1, -3.7342377e-1, -8.6632643e-2, -1.0450598e-2, -5.1920577e-4];
-const CALC_TC_K_INV_MID = [0.0, 2.508355e1, 7.860106e-2, -2.503131e-1, 8.315270e-2, -1.228034e-2, 9.804036e-4, -4.413030e-5, 1.057734e-6, -1.052755e-8];
-const CALC_TC_K_INV_HIGH = [-1.318058e2, 4.830222e1, -1.646031, 5.464731e-2, -9.650715e-4, 8.802193e-6, -3.110810e-8];
 
-function calcTcK_TtoV(T) {
-    T = calcClamp(T, -270, 1372);
-    if (T <= 0) return CALC_TC_K_LOW.reduce((s, c, i) => s + c * Math.pow(T, i), 0);
-    const poly = CALC_TC_K_HIGH.reduce((s, c, i) => s + c * Math.pow(T, i), 0);
-    const [a0, a1, a2] = CALC_TC_K_HIGH_A;
-    return poly + a0 * Math.exp(a1 * (T - a2) * (T - a2));
-}
-function calcTcK_mVToTemp(mV) {
-    mV = calcClamp(mV, -6.458, 54.886);
-    let T;
-    if (mV < 0) T = CALC_TC_K_INV_LOW.reduce((s, c, i) => s + c * Math.pow(mV, i), 0);
-    else if (mV <= 20.644) T = CALC_TC_K_INV_MID.reduce((s, c, i) => s + c * Math.pow(mV, i), 0);
-    else T = CALC_TC_K_INV_HIGH.reduce((s, c, i) => s + c * Math.pow(mV, i), 0);
-    for (let i = 0; i < 6; i++) {
-        const Vc = calcTcK_TtoV(T), dV = (calcTcK_TtoV(T + 0.01) - Vc) / 0.01;
-        if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-        const delta = (Vc - mV) / dV;
-        T -= delta;
-        if (Math.abs(delta) < 0.0001) break;
-    }
-    return calcClamp(T, -270, 1372);
-}
-function calcTcS_TtoV(T) {
-    T = calcClamp(T, -50, 1768);
-    return T <= 1064.18
-        ? CALC_TC_S_LOW.reduce((s, c, i) => s + c * Math.pow(T, i), 0)
-        : CALC_TC_S_HIGH.reduce((s, c, i) => s + c * Math.pow(T - 1064.18, i), 0);
-}
-function calcTcS_VtoT(mV) {
-    mV = calcClamp(mV, -0.236, 18.693);
-    let T = mV <= 0 ? -10 : 600;
-    for (let i = 0; i < 50; i++) {
-        const Vc = calcTcS_TtoV(T), step = T > 1767.5 ? -0.05 : 0.05;
-        const dV = (calcTcS_TtoV(T + step) - Vc) / step;
-        if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-        const delta = (Vc - mV) / dV;
-        T -= calcClamp(delta, -50, 50);
-        if (!isFinite(T)) break;
-        if (Math.abs(delta) < 0.0001 && T >= -50 && T <= 1768) return T;
-    }
-    let lo = -50, hi = 1768;
-    for (let i = 0; i < 60; i++) {
-        T = (lo + hi) / 2;
-        const Vc = calcTcS_TtoV(T);
-        if (Math.abs(Vc - mV) < 1e-6) return T;
-        if (Vc < mV) lo = T; else hi = T;
-    }
-    return calcClamp(T, -50, 1768);
-}
-function calcPT100_RtoT(measuredR, leadOhm) {
-    const lead = isFinite(leadOhm) ? leadOhm : 0;
-    const R = measuredR - lead;
-    if (!isFinite(R) || R <= 0) return NaN;
-    if (R >= CALC_PT100_R0) {
-        const disc = CALC_PT100_A * CALC_PT100_A - 4 * CALC_PT100_B * (1 - R / CALC_PT100_R0);
-        if (disc < 0) return NaN;
-        return calcClamp((-CALC_PT100_A + Math.sqrt(disc)) / (2 * CALC_PT100_B), 0, 850);
-    }
-    let T = (R - CALC_PT100_R0) / (CALC_PT100_R0 * CALC_PT100_A);
-    for (let i = 0; i < 50; i++) {
-        const T100 = T - 100,
-              Rt = CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T),
-              dRt = CALC_PT100_R0 * (CALC_PT100_A + 2 * CALC_PT100_B * T + CALC_PT100_C * T * T * (4 * T - 300));
-        if (!isFinite(dRt) || Math.abs(dRt) < 1e-12) break;
-        const delta = (Rt - R) / dRt;
-        T -= calcClamp(delta, -50, 50);
-        if (!isFinite(T) || Math.abs(delta) < 1e-6) break;
-    }
-    if (!isFinite(T) || T < -250 || T > 900) return NaN;
-    return calcClamp(T, -200, 850);
-}
-function calcPT100_TtoR(T, leadOhm) {
-    T = calcClamp(T, -200, 850);
-    const T100 = T - 100;
-    const baseR = T >= 0
-        ? CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T)
-        : CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T);
-    return baseR + (isFinite(leadOhm) ? leadOhm : 0);
-}
+    /* ====================================================================
+       4. TEMA, TAB & MODAL
+       ==================================================================== */
+    function applyTheme(themeName) {
+        document.documentElement.setAttribute('data-theme', themeName);
 
-const CALC_SENSOR_LIMITS = {
-    pt: { minT: -200, maxT: 850, minRaw: 18.52, maxRaw: 390.48, unit: 'Ω' },
-    tk: { minT: -270, maxT: 1372, minRaw: -6.458, maxRaw: 54.886, unit: 'mV' },
-    ts: { minT: -50, maxT: 1768, minRaw: -0.236, maxRaw: 18.693, unit: 'mV' }
-};
-function calcClampSensorTemp(mode, tempC) {
-    const lim = CALC_SENSOR_LIMITS[mode];
-    if (!lim || !isFinite(tempC)) return tempC;
-    return calcClamp(tempC, lim.minT, lim.maxT);
-}
-function calcSensorTempToRaw(mode, tempC, cjcC, leadOhm) {
-    if (!isFinite(tempC)) return NaN;
-    const cj = isFinite(cjcC) ? cjcC : 0;
-    if (mode === 'pt') return calcPT100_TtoR(tempC, leadOhm);
-    if (mode === 'tk') return calcTcK_TtoV(tempC) - calcTcK_TtoV(cj);
-    if (mode === 'ts') return calcTcS_TtoV(tempC) - calcTcS_TtoV(cj);
-    return NaN;
-}
-function calcSensorRawToTemp(mode, raw, cjcC, leadOhm) {
-    if (!isFinite(raw)) return NaN;
-    const cj = isFinite(cjcC) ? cjcC : 0;
-    if (mode === 'pt') return calcPT100_RtoT(raw, leadOhm);
-    if (mode === 'tk') return calcTcK_mVToTemp(raw + calcTcK_TtoV(cj));
-    if (mode === 'ts') return calcTcS_VtoT(raw + calcTcS_TtoV(cj));
-    return NaN;
-}
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.content = THEME_COLORS[themeName] || THEME_COLORS[DEFAULT_THEME];
 
-let calcDampingTimer = null, calcDampedValue = CALC_MA_MIN, calcDampingActive = false, calcDampingLastTime = 0, calcUpdatePending = false;
-const calcState = { locked1: false, lockVal1: CALC_MA_MIN, locked2: false, lockVal2: 0 };
-function calc$(id) { return document.getElementById(id); }
-const calcEl = {
-    mi: calc$('mi'), pvVal: calc$('pv_val'), pvUnit: calc$('pv_unit'), tb: calc$('tb'),
-    pr: calc$('pr'), pctDisplay: calc$('pct_display'), rangeError: calc$('rangeError'),
-    dampedDisplay: calc$('dampedDisplay'), namurLed: calc$('namurLed'),
-    actualPVbox: calc$('actualPVbox'), actualPV: calc$('actualPV'), actualUnitLbl: calc$('actualUnitLbl'),
-    lockBtn1: calc$('lockBtn1'), lockBtn2: calc$('lockBtn2'), btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
-};
-function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
-function calcToNum(s) {
-    if (typeof s !== 'string') s = String(s ?? '');
-    s = s.trim();
-    if (s === '' || s === '-' || s === '.' || s === '-.') return NaN;
-    s = s.replace(/,/g, '.');
-    const v = parseFloat(s);
-    return isNaN(v) ? NaN : v;
-}
-window.calcToNum = calcToNum;
-
-function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, ch => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-    }[ch]));
-}
-
-function calcSanitizeInput(el) {
-    let v = el.value;
-    v = v.replace(/,/g, '.');
-    v = v.replace(/[^0-9.\-]/g, '');
-    if (v.includes('-')) {
-        v = (v[0] === '-' ? '-' : '') + v.replace(/-/g, '');
-    }
-    const parts = v.split('.');
-    if (parts.length > 2) {
-        v = parts[0] + '.' + parts.slice(1).join('');
-    }
-    el.value = v;
-}
-
-/* ============ SAVE & LOAD STATE ============ */
-let calcSaveTimer = null;
-function calcSaveState() {
-    try {
-        const refContent = document.getElementById('refTableContent');
-        const data = {
-            sm: calc$('sm').value,
-            cjcTemp: calc$('cjcTemp').value,
-            leadOhm: calc$('leadOhm') ? calc$('leadOhm').value : '0',
-            lrv: calc$('lrv').value,
-            urv: calc$('urv').value,
-            unit: calc$('unit').value,
-            mi: calc$('mi').value,
-            actualPV: calc$('actualPV').value,
-            damping: calc$('damping').value,
-            dampingMode: calc$('dampingMode').value,
-            fm: calc$('fm').value,
-            td: calc$('td').value,
-            ta: calc$('ta').value,
-            pd: calc$('pd').value,
-            pa: calc$('pa').value,
-            oilBeta: calc$('oilBeta') ? calc$('oilBeta').value : '0.00085',
-            ffc: calc$('ffc').value,
-            ffm: calc$('ffm').value,
-            pb: calc$('pb').value,
-            dpLrv: calc$('dpLrv').value,
-            dpUrv: calc$('dpUrv').value,
-            dpUnit: calc$('dpUnit').value,
-            dpShowMode: calc$('dpShowMode').value,
-            locked1: calcState.locked1,
-            lockVal1: calcState.lockVal1,
-            locked2: calcState.locked2,
-            lockVal2: calcState.lockVal2,
-            refMode: calcRefMode,
-            refTableOpen: refContent ? refContent.style.display !== 'none' : true,
-            calibMode: calibMode,
-            calibTarget: calc$('calibTarget') ? calc$('calibTarget').value : '',
-            calibSensorMv: calc$('calibSensorMv') ? calc$('calibSensorMv').value : '',
-            customPointCount: document.getElementById('customPointCount')?.value || '0',
-            convInput: document.getElementById('convInput')?.value || '',
-            convFrom: document.getElementById('convFrom')?.value || 'mbar',
-            convTo: document.getElementById('convTo')?.value || 'kPa'
-        };
-        for (let i = 1; i <= 5; i++) {
-            const el = document.getElementById('customVal' + i);
-            if (el) data['customVal' + i] = el.value;
-        }
-        localStorage.setItem('calc_state', JSON.stringify(data));
-    } catch(e) {}
-}
-function calcSaveStateDebounced() {
-    clearTimeout(calcSaveTimer);
-    calcSaveTimer = setTimeout(calcSaveState, 300);
-}
-function calcLoadState() {
-    let saved = null;
-    try { saved = localStorage.getItem('calc_state'); } catch(e) { return false; }
-    if (!saved) return false;
-    try {
-        const data = JSON.parse(saved);
-        if (data.sm && Array.from(calc$('sm').options).some(o => o.value === data.sm)) {
-            calc$('sm').value = data.sm;
-        } else {
-            calc$('sm').value = 'ma';
-        }
-        if (data.cjcTemp !== undefined) calc$('cjcTemp').value = data.cjcTemp;
-        if (data.leadOhm !== undefined && calc$('leadOhm')) calc$('leadOhm').value = data.leadOhm;
-        if (data.lrv !== undefined) calc$('lrv').value = data.lrv;
-        if (data.urv !== undefined) calc$('urv').value = data.urv;
-        if (data.unit !== undefined) calc$('unit').value = data.unit;
-        if (data.mi !== undefined) {
-            calc$('mi').value = data.mi;
-            const loadedMa = calcToNum(data.mi);
-            if (!isNaN(loadedMa)) calcDampedValue = loadedMa;
-        }
-        if (data.actualPV !== undefined) calc$('actualPV').value = data.actualPV;
-        if (data.damping !== undefined) calc$('damping').value = data.damping;
-        if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
-        if (data.fm) calc$('fm').value = data.fm;
-        if (data.td !== undefined) calc$('td').value = data.td;
-        if (data.ta !== undefined) calc$('ta').value = data.ta;
-        if (data.pd !== undefined) calc$('pd').value = data.pd;
-        if (data.pa !== undefined) calc$('pa').value = data.pa;
-        if (data.oilBeta !== undefined && calc$('oilBeta')) calc$('oilBeta').value = data.oilBeta;
-        if (data.ffc !== undefined) calc$('ffc').value = data.ffc;
-        if (data.ffm) calc$('ffm').value = data.ffm;
-        if (data.pb) calc$('pb').value = data.pb;
-        if (data.dpLrv !== undefined) calc$('dpLrv').value = data.dpLrv;
-        if (data.dpUrv !== undefined) calc$('dpUrv').value = data.dpUrv;
-        if (data.dpUnit !== undefined) calc$('dpUnit').value = data.dpUnit;
-        if (data.dpShowMode) calc$('dpShowMode').value = data.dpShowMode;
-        if (data.calibMode) calibMode = data.calibMode;
-        if (data.calibTarget !== undefined && calc$('calibTarget')) calc$('calibTarget').value = data.calibTarget;
-        if (data.calibSensorMv !== undefined && calc$('calibSensorMv')) calc$('calibSensorMv').value = data.calibSensorMv;
-
-        if (data.locked1) {
-            calcState.locked1 = true;
-            calcState.lockVal1 = (typeof data.lockVal1 === 'number' && !isNaN(data.lockVal1)) ? data.lockVal1 : CALC_MA_MIN;
-            calcEl.lockBtn1.textContent = '🔒';
-            calcEl.lockBtn1.classList.add('locked');
-            calcEl.actualPV.disabled = true;
-        }
-        if (data.locked2) {
-            calcState.locked2 = true;
-            calcState.lockVal2 = (typeof data.lockVal2 === 'number' && !isNaN(data.lockVal2)) ? data.lockVal2 : 0;
-            calcEl.lockBtn2.textContent = '🔒';
-            calcEl.lockBtn2.classList.add('locked');
-            calcEl.actualPV.disabled = true;
-        }
-        if (data.refMode) {
-            calcRefMode = data.refMode;
-            document.getElementById('refModeStandard').classList.toggle('active', data.refMode === 'standard');
-            document.getElementById('refModeCustom').classList.toggle('active', data.refMode === 'custom');
-            document.getElementById('customRefPanel').style.display = data.refMode === 'custom' ? 'block' : 'none';
-            document.getElementById('standardRefTable').style.display = data.refMode === 'standard' ? 'block' : 'none';
-        }
-        if (data.refTableOpen === false) {
-            document.getElementById('refTableContent').style.display = 'none';
-            calc$('refTableLabel').textContent = 'OFF';
-            calc$('refTableToggle').classList.add('calc-toggle-off');
-        }
-        if (data.customPointCount !== undefined) {
-            document.getElementById('customPointCount').value = data.customPointCount;
-        }
-        calcBuildCustomInputs();
-        for (let i = 1; i <= 5; i++) {
-            if (data['customVal' + i] !== undefined) {
-                const el = document.getElementById('customVal' + i);
-                if (el) el.value = data['customVal' + i];
+        document.querySelectorAll('.theme-option').forEach(btn => {
+            btn.classList.remove('active');
+            btn.querySelector('.theme-badge')?.remove();
+        });
+        const activeBtn = document.querySelector(`[data-theme-btn="${themeName}"]`);
+        if (activeBtn) {
+            activeBtn.classList.add('active');
+            if (themeName === DEFAULT_THEME) {
+                activeBtn.insertAdjacentHTML('beforeend', '<span class="theme-badge">DEFAULT</span>');
             }
         }
-        if (data.convInput !== undefined && calc$('convInput')) calc$('convInput').value = data.convInput;
-        if (data.convFrom && calc$('convFrom')) calc$('convFrom').value = data.convFrom;
-        if (data.convTo && calc$('convTo')) calc$('convTo').value = data.convTo;
+    }
+
+    function loadTheme() {
+        let saved = DEFAULT_THEME;
+        try { saved = localStorage.getItem('app_theme') || DEFAULT_THEME; } catch(e) {}
+        applyTheme(saved);
+    }
+
+    function setTheme(themeName) {
+        vibrate(15);
+        try { localStorage.setItem('app_theme', themeName); } catch(e) {}
+        applyTheme(themeName);
+        setTimeout(closeThemeMenu, 280);
+        logDrawChart();
+        showToast('Theme: ' + themeName);
+    }
+
+    function toggleThemeMenu() {
+        vibrate(10);
+        document.getElementById('themePopup')?.classList.toggle('show');
+    }
+
+    function closeThemeMenu() {
+        document.getElementById('themePopup')?.classList.remove('show');
+    }
+
+    function switchTab(tab) {
+        vibrate(10);
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        if (tab === 'calc') {
+            document.querySelectorAll('.tab-btn')[0].classList.add('active');
+            document.getElementById('tab-calc').classList.add('active');
+            calcScheduleUpdate();
+        } else {
+            document.querySelectorAll('.tab-btn')[1].classList.add('active');
+            document.getElementById('tab-log').classList.add('active');
+            setTimeout(() => { logDrawChart(); }, 60);
+        }
+        closeThemeMenu();
+        updateStickyPvHud();
+    }
+
+    function openSpecModal() {
+        vibrate(15);
+        document.getElementById('specModal').classList.add('active');
+    }
+
+    function closeSpecModal(event) {
+        if (event && event.target !== event.currentTarget) return;
+        vibrate(15);
+        document.getElementById('specModal').classList.remove('active');
+    }
+
+    function bindGlobalEvents() {
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            document.getElementById('specModal')?.classList.remove('active');
+            closeThemeMenu();
+        });
+        document.addEventListener('click', e => {
+            const popup = document.getElementById('themePopup');
+            const themeBtn = document.querySelector('.theme-divider-btn');
+            if (popup && popup.classList.contains('show') &&
+                !popup.contains(e.target) &&
+                themeBtn && !themeBtn.contains(e.target)) {
+                closeThemeMenu();
+            }
+        });
+    }
+
+
+    /* ====================================================================
+       5. KONVERTER TEKANAN
+       ==================================================================== */
+    function convertUnit() {
+        const i = document.getElementById('convInput'),
+              f = document.getElementById('convFrom'),
+              t = document.getElementById('convTo'),
+              r = document.getElementById('convResult'),
+              u = document.getElementById('convToUnit'),
+              box = document.getElementById('convResultBox');
+        if (!i || !f || !t) return;
+        const v = parseFloat(i.value.replace(/,/g, '.'));
+        if (isNaN(v)) {
+            r.innerText = '0.00';
+            u.innerText = t.value;
+            box.classList.remove('active');
+            return;
+        }
+        const fu = f.value, tu = t.value;
+        const inBar = v * (pressureToBar[fu] || 1);
+        const result = inBar / (pressureToBar[tu] || 1);
+        if (Math.abs(result) < 0.0001 && result !== 0) r.innerText = result.toExponential(4);
+        else if (Math.abs(result) >= 1000000) r.innerText = result.toExponential(4);
+        else r.innerText = parseFloat(result.toFixed(4)).toString();
+        u.innerText = tu;
+        box.classList.add('active');
+        calcSaveStateDebounced();
+    }
+
+    function swapConvUnit() {
+        vibrate(15);
+        const f = document.getElementById('convFrom'),
+              t = document.getElementById('convTo');
+        if (!f || !t) return;
+        const tmp = f.value;
+        f.value = t.value;
+        t.value = tmp;
         convertUnit();
-        return true;
-    } catch(e) {
-        return false;
     }
-}
 
-function calcResetDisplayColors() {
-    calcEl.mi.style.borderColor = '';
-    calcEl.mi.style.color = '';
-    calcEl.pvVal.style.color = 'var(--green)';
-}
-function calcResetNamurState() {
-    calcResetDisplayColors();
-    calcEl.mi.placeholder = '4.000';
-    calcSetLED('normal');
-}
-function calcScheduleUpdate() {
-    if (calcUpdatePending) return;
-    calcUpdatePending = true;
-    requestAnimationFrame(() => {
-        calcUpdatePending = false;
-        calcUpd();
-    });
-}
-function calcNamurStatus(mA) {
-    if (isNaN(mA)) return { status: 'fault', color: 'var(--red)' };
-    if (mA <= CALC_NAMUR.faultLow) return { status: 'fault', color: 'var(--red)' };
-    if (mA > CALC_NAMUR.faultLow && mA < CALC_NAMUR.low) return { status: 'low', color: 'var(--yellow)' };
-    if (mA >= CALC_NAMUR.low && mA <= CALC_NAMUR.high) return { status: 'normal', color: 'var(--green)' };
-    if (mA > CALC_NAMUR.high && mA < CALC_NAMUR.faultHigh) return { status: 'high', color: 'var(--orange)' };
-    return { status: 'fault', color: 'var(--red)' };
-}
-function calcSetLED(status) {
-    calcEl.namurLed.className = 'calc-sim-led ' + status;
-}
-function calcClearPctButtons() {
-    document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.classList.remove('active'));
-}
 
-function calcStartDampingLoop() {
-    calcStopDampingLoop();
-    const sm = calc$('sm').value;
-    if (sm !== 'ma' && sm !== 'ma-rev') return;
-    const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-    const tau = calcToNum(calc$('damping').value);
-    if (isNaN(rawmA) || isNaN(tau) || tau <= 0) {
-        if (!isNaN(rawmA)) calcDampedValue = rawmA;
-        calcEl.dampedDisplay.textContent = '';
-        calcScheduleUpdate();
-        return;
+    /* ====================================================================
+       6. MATEMATIKA SENSOR (PT100, Thermocouple K & S) - tanpa akses tampilan
+       ==================================================================== */
+    function calcPoly(coef, x) {
+        return coef.reduce((sum, c, i) => sum + c * Math.pow(x, i), 0);
     }
-    if (Math.abs(rawmA - calcDampedValue) < 0.0005) {
-        calcDampedValue = rawmA;
-        calcEl.dampedDisplay.textContent = '';
-        calcScheduleUpdate();
-        return;
+
+    function calcTcK_TtoV(T) {
+        T = calcClamp(T, -270, 1372);
+        if (T <= 0) return calcPoly(CALC_TC_K_LOW, T);
+        const poly = calcPoly(CALC_TC_K_HIGH, T);
+        const [a0, a1, a2] = CALC_TC_K_HIGH_A;
+        return poly + a0 * Math.exp(a1 * (T - a2) * (T - a2));
     }
-    calcDampingActive = true;
-    calcDampingLastTime = performance.now();
-    function loop(now) {
-        if (!calcDampingActive) return;
-        const curSm = calc$('sm').value;
-        if (curSm !== 'ma' && curSm !== 'ma-rev') {
-            calcStopDampingLoop();
-            return;
+
+    function calcTcK_mVToTemp(mV) {
+        mV = calcClamp(mV, -6.458, 54.886);
+        let T;
+        if (mV < 0) T = calcPoly(CALC_TC_K_INV_LOW, mV);
+        else if (mV <= 20.644) T = calcPoly(CALC_TC_K_INV_MID, mV);
+        else T = calcPoly(CALC_TC_K_INV_HIGH, mV);
+        for (let i = 0; i < 6; i++) {
+            const Vc = calcTcK_TtoV(T), dV = (calcTcK_TtoV(T + 0.01) - Vc) / 0.01;
+            if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
+            const delta = (Vc - mV) / dV;
+            T -= delta;
+            if (Math.abs(delta) < 0.0001) break;
         }
-        const target = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-        const curTau = calcToNum(calc$('damping').value);
-        if (isNaN(target) || isNaN(curTau) || curTau <= 0) {
-            if (!isNaN(target)) calcDampedValue = target;
+        return calcClamp(T, -270, 1372);
+    }
+
+    function calcTcS_TtoV(T) {
+        T = calcClamp(T, -50, 1768);
+        const coef = T <= 1064.18 ? CALC_TC_S_LOW : T <= 1664.5 ? CALC_TC_S_MID : CALC_TC_S_HIGH;
+        return calcPoly(coef, T);
+    }
+
+    function calcTcS_VtoT(mV) {
+        mV = calcClamp(mV, -0.236, 18.693);
+        let T = mV <= 0 ? -10 : 600;
+        for (let i = 0; i < 50; i++) {
+            const Vc = calcTcS_TtoV(T), step = T > 1767.5 ? -0.05 : 0.05;
+            const dV = (calcTcS_TtoV(T + step) - Vc) / step;
+            if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
+            const delta = (Vc - mV) / dV;
+            T -= calcClamp(delta, -50, 50);
+            if (!isFinite(T)) break;
+            if (Math.abs(delta) < 0.0001 && T >= -50 && T <= 1768) return T;
+        }
+        let lo = -50, hi = 1768;
+        for (let i = 0; i < 60; i++) {
+            T = (lo + hi) / 2;
+            const Vc = calcTcS_TtoV(T);
+            if (Math.abs(Vc - mV) < 1e-6) return T;
+            if (Vc < mV) lo = T; else hi = T;
+        }
+        return calcClamp(T, -50, 1768);
+    }
+
+    function calcPT100_RtoT(measuredR, leadOhm) {
+        const lead = isFinite(leadOhm) ? leadOhm : 0;
+        const R = measuredR - lead;
+        if (!isFinite(R) || R <= 0) return NaN;
+        if (R >= CALC_PT100_R0) {
+            const disc = CALC_PT100_A * CALC_PT100_A - 4 * CALC_PT100_B * (1 - R / CALC_PT100_R0);
+            if (disc < 0) return NaN;
+            return calcClamp((-CALC_PT100_A + Math.sqrt(disc)) / (2 * CALC_PT100_B), 0, 850);
+        }
+        let T = (R - CALC_PT100_R0) / (CALC_PT100_R0 * CALC_PT100_A);
+        for (let i = 0; i < 50; i++) {
+            const T100 = T - 100,
+                  Rt = CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T),
+                  dRt = CALC_PT100_R0 * (CALC_PT100_A + 2 * CALC_PT100_B * T + CALC_PT100_C * T * T * (4 * T - 300));
+            if (!isFinite(dRt) || Math.abs(dRt) < 1e-12) break;
+            const delta = (Rt - R) / dRt;
+            T -= calcClamp(delta, -50, 50);
+            if (!isFinite(T) || Math.abs(delta) < 1e-6) break;
+        }
+        if (!isFinite(T) || T < -250 || T > 900) return NaN;
+        return calcClamp(T, -200, 850);
+    }
+
+    function calcPT100_TtoR(T, leadOhm) {
+        T = calcClamp(T, -200, 850);
+        const T100 = T - 100;
+        const baseR = T >= 0
+            ? CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T)
+            : CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T);
+        return baseR + (isFinite(leadOhm) ? leadOhm : 0);
+    }
+
+    function calcClampSensorTemp(mode, tempC) {
+        const lim = CALC_SENSOR_LIMITS[mode];
+        if (!lim || !isFinite(tempC)) return tempC;
+        return calcClamp(tempC, lim.minT, lim.maxT);
+    }
+
+    function calcSensorTempToRaw(mode, tempC, cjcC, leadOhm) {
+        if (!isFinite(tempC)) return NaN;
+        const cj = isFinite(cjcC) ? cjcC : 0;
+        if (mode === 'pt') return calcPT100_TtoR(tempC, leadOhm);
+        if (mode === 'tk') return calcTcK_TtoV(tempC) - calcTcK_TtoV(cj);
+        if (mode === 'ts') return calcTcS_TtoV(tempC) - calcTcS_TtoV(cj);
+        return NaN;
+    }
+
+    function calcSensorRawToTemp(mode, raw, cjcC, leadOhm) {
+        if (!isFinite(raw)) return NaN;
+        const cj = isFinite(cjcC) ? cjcC : 0;
+        if (mode === 'pt') return calcPT100_RtoT(raw, leadOhm);
+        if (mode === 'tk') return calcTcK_mVToTemp(raw + calcTcK_TtoV(cj));
+        if (mode === 'ts') return calcTcS_VtoT(raw + calcTcS_TtoV(cj));
+        return NaN;
+    }
+
+
+    /* ====================================================================
+       7. KALKULATOR - SIMPAN & MUAT
+       ==================================================================== */
+    function calcSaveState() {
+        try {
+            const refContent = document.getElementById('refTableContent');
+            const data = {
+                sm: calc$('sm').value,
+                cjcTemp: calc$('cjcTemp').value,
+                leadOhm: calc$('leadOhm') ? calc$('leadOhm').value : '0',
+                lrv: calc$('lrv').value,
+                urv: calc$('urv').value,
+                unit: calc$('unit').value,
+                mi: calc$('mi').value,
+                actualPV: calc$('actualPV').value,
+                damping: calc$('damping').value,
+                dampingMode: calc$('dampingMode').value,
+                fm: calc$('fm').value,
+                td: calc$('td').value,
+                ta: calc$('ta').value,
+                pd: calc$('pd').value,
+                pa: calc$('pa').value,
+                oilBeta: calc$('oilBeta') ? calc$('oilBeta').value : '0.00085',
+                ffc: calc$('ffc').value,
+                ffm: calc$('ffm').value,
+                pb: calc$('pb').value,
+                dpLrv: calc$('dpLrv').value,
+                dpUrv: calc$('dpUrv').value,
+                dpUnit: calc$('dpUnit').value,
+                dpShowMode: calc$('dpShowMode').value,
+                locked1: calcState.locked1,
+                lockVal1: calcState.lockVal1,
+                locked2: calcState.locked2,
+                lockVal2: calcState.lockVal2,
+                refMode: calcRefMode,
+                refTableOpen: refContent ? refContent.style.display !== 'none' : true,
+                calibMode: calibMode,
+                calibTarget: calc$('calibTarget') ? calc$('calibTarget').value : '',
+                calibSensorMv: calc$('calibSensorMv') ? calc$('calibSensorMv').value : '',
+                customPointCount: document.getElementById('customPointCount')?.value || '0',
+                convInput: document.getElementById('convInput')?.value || '',
+                convFrom: document.getElementById('convFrom')?.value || 'mbar',
+                convTo: document.getElementById('convTo')?.value || 'kPa'
+            };
+            for (let i = 1; i <= 5; i++) {
+                const el = document.getElementById('customVal' + i);
+                if (el) data['customVal' + i] = el.value;
+            }
+            localStorage.setItem('calc_state', JSON.stringify(data));
+        } catch(e) {}
+    }
+
+    function calcSaveStateDebounced() {
+        clearTimeout(calcSaveTimer);
+        calcSaveTimer = setTimeout(calcSaveState, 300);
+    }
+
+    function calcLoadState() {
+        let saved = null;
+        try { saved = localStorage.getItem('calc_state'); } catch(e) { return false; }
+        if (!saved) return false;
+        try {
+            const data = JSON.parse(saved);
+            if (data.sm && Array.from(calc$('sm').options).some(o => o.value === data.sm)) {
+                calc$('sm').value = data.sm;
+            } else {
+                calc$('sm').value = 'ma';
+            }
+            if (data.cjcTemp !== undefined) calc$('cjcTemp').value = data.cjcTemp;
+            if (data.leadOhm !== undefined && calc$('leadOhm')) calc$('leadOhm').value = data.leadOhm;
+            if (data.lrv !== undefined) calc$('lrv').value = data.lrv;
+            if (data.urv !== undefined) calc$('urv').value = data.urv;
+            if (data.unit !== undefined) calc$('unit').value = data.unit;
+            if (data.mi !== undefined) {
+                calc$('mi').value = data.mi;
+                const loadedMa = calcToNum(data.mi);
+                if (!isNaN(loadedMa)) calcDampedValue = loadedMa;
+            }
+            if (data.actualPV !== undefined) calc$('actualPV').value = data.actualPV;
+            if (data.damping !== undefined) calc$('damping').value = data.damping;
+            if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
+            if (data.fm) calc$('fm').value = data.fm;
+            if (data.td !== undefined) calc$('td').value = data.td;
+            if (data.ta !== undefined) calc$('ta').value = data.ta;
+            if (data.pd !== undefined) calc$('pd').value = data.pd;
+            if (data.pa !== undefined) calc$('pa').value = data.pa;
+            if (data.oilBeta !== undefined && calc$('oilBeta')) calc$('oilBeta').value = data.oilBeta;
+            if (data.ffc !== undefined) calc$('ffc').value = data.ffc;
+            if (data.ffm) calc$('ffm').value = data.ffm;
+            if (data.pb) calc$('pb').value = data.pb;
+            if (data.dpLrv !== undefined) calc$('dpLrv').value = data.dpLrv;
+            if (data.dpUrv !== undefined) calc$('dpUrv').value = data.dpUrv;
+            if (data.dpUnit !== undefined) calc$('dpUnit').value = data.dpUnit;
+            if (data.dpShowMode) calc$('dpShowMode').value = data.dpShowMode;
+            if (data.calibMode) calibMode = data.calibMode;
+            if (data.calibTarget !== undefined && calc$('calibTarget')) calc$('calibTarget').value = data.calibTarget;
+            if (data.calibSensorMv !== undefined && calc$('calibSensorMv')) calc$('calibSensorMv').value = data.calibSensorMv;
+
+            if (data.locked1) {
+                calcState.locked1 = true;
+                calcState.lockVal1 = (typeof data.lockVal1 === 'number' && !isNaN(data.lockVal1)) ? data.lockVal1 : CALC_MA_MIN;
+                calcEl.lockBtn1.textContent = '🔒';
+                calcEl.lockBtn1.classList.add('locked');
+                calcEl.actualPV.disabled = true;
+            }
+            if (data.locked2) {
+                calcState.locked2 = true;
+                calcState.lockVal2 = (typeof data.lockVal2 === 'number' && !isNaN(data.lockVal2)) ? data.lockVal2 : 0;
+                calcEl.lockBtn2.textContent = '🔒';
+                calcEl.lockBtn2.classList.add('locked');
+                calcEl.actualPV.disabled = true;
+            }
+            if (data.refMode) {
+                calcRefMode = data.refMode;
+                document.getElementById('refModeStandard').classList.toggle('active', data.refMode === 'standard');
+                document.getElementById('refModeCustom').classList.toggle('active', data.refMode === 'custom');
+                document.getElementById('customRefPanel').style.display = data.refMode === 'custom' ? 'block' : 'none';
+                document.getElementById('standardRefTable').style.display = data.refMode === 'standard' ? 'block' : 'none';
+            }
+            if (data.refTableOpen === false) {
+                document.getElementById('refTableContent').style.display = 'none';
+                calc$('refTableLabel').textContent = 'OFF';
+                calc$('refTableToggle').classList.add('calc-toggle-off');
+            }
+            if (data.customPointCount !== undefined) {
+                document.getElementById('customPointCount').value = data.customPointCount;
+            }
+            calcBuildCustomInputs();
+            for (let i = 1; i <= 5; i++) {
+                if (data['customVal' + i] !== undefined) {
+                    const el = document.getElementById('customVal' + i);
+                    if (el) el.value = data['customVal' + i];
+                }
+            }
+            if (data.convInput !== undefined && calc$('convInput')) calc$('convInput').value = data.convInput;
+            if (data.convFrom && calc$('convFrom')) calc$('convFrom').value = data.convFrom;
+            if (data.convTo && calc$('convTo')) calc$('convTo').value = data.convTo;
+            convertUnit();
+            return true;
+        } catch(e) {
+            return false;
+        }
+    }
+
+
+    /* ====================================================================
+       8. KALKULATOR - SKALA SINYAL & KOMPENSASI FLOW
+       ==================================================================== */
+    function calcReadNum(id, fallback) {
+        const v = calcToNum(calc$(id)?.value);
+        return isNaN(v) ? fallback : v;
+    }
+
+    function calcReadSensorComp() {
+        return { cjc: calcReadNum('cjcTemp', 0), lead: calcReadNum('leadOhm', 0) };
+    }
+
+    function calcGetFlowCompensation(fmMode) {
+        let cf = 1;
+        if (fmMode === 'ol') {
+            const tdR = calcToNum(calc$('td').value),
+                  taR = calcToNum(calc$('ta').value);
+            if (!isNaN(tdR) && !isNaN(taR)) {
+                const betaRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
+                const beta = (!isNaN(betaRaw) && betaRaw > 0) ? betaRaw : 0.00085;
+                const denom = 1 + beta * (taR - tdR);
+                if (denom <= 0) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
+                cf *= Math.sqrt(1 / denom);
+            }
+        } else if (fmMode === 'gs') {
+            const tdR = calcToNum(calc$('td').value),
+                  taR = calcToNum(calc$('ta').value),
+                  pdR = calcToNum(calc$('pd').value),
+                  paR = calcToNum(calc$('pa').value);
+            if (!isNaN(tdR) && !isNaN(taR)) {
+                const Td = tdR + 273.15, Ta = taR + 273.15;
+                if (Td <= 0 || Ta <= 0) return { cf: 1, valid: false, reason: 'Temp must be > -273.15°C' };
+                cf *= Math.sqrt(Td / Ta);
+            }
+            if (!isNaN(pdR) && !isNaN(paR)) {
+                const Pd = pdR + 1.01325, Pa = paR + 1.01325;
+                if (Pd <= 0 || Pa <= 0) return { cf: 1, valid: false, reason: 'Abs pressure must be > 0' };
+                cf *= Math.sqrt(Pa / Pd);
+            }
+        }
+
+        if (isFlowMode(fmMode) && calc$('ffm').value === 'on') {
+            const ffcVal = calcToNum(calc$('ffc').value);
+            const ff = (!isNaN(ffcVal) && ffcVal > 0) ? ffcVal : 100;
+            cf *= (ff / 100);
+        }
+
+        return { cf, valid: true, reason: '' };
+    }
+
+    function calcComputePV(mA, lrv, urv, fmMode) {
+        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
+        const dpPct = actionMode === 'reverse' ? (CALC_MA_MAX - mA) / CALC_MA_SPAN : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
+        const span = urv - lrv;
+
+        if (fmMode === 'ln') {
+            return { result: lrv + dpPct * span, dpPct, flowPct: dpPct, cf: 1, valid: true, reason: '' };
+        }
+
+        const flowPct = Math.sqrt(Math.max(0, dpPct));
+        const baseFlow = lrv + flowPct * span;
+        const comp = calcGetFlowCompensation(fmMode);
+        return {
+            result: comp.valid ? baseFlow * comp.cf : NaN,
+            dpPct,
+            flowPct,
+            cf: comp.cf,
+            valid: comp.valid,
+            reason: comp.reason
+        };
+    }
+
+    function calcInvertPVtoMA(pv, lrv, urv, fmMode) {
+        const span = urv - lrv;
+        if (isNaN(pv) || span <= 0) return NaN;
+        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
+        let rawPct;
+
+        if (fmMode === 'ln') {
+            rawPct = (pv - lrv) / span;
+        } else {
+            const comp = calcGetFlowCompensation(fmMode);
+            if (!comp.valid || comp.cf === 0) return NaN;
+            const baseFlow = pv / comp.cf;
+            const flowRatio = (baseFlow - lrv) / span;
+            const sign = flowRatio >= 0 ? 1 : -1;
+            rawPct = sign * flowRatio * flowRatio;
+        }
+
+        if (actionMode === 'reverse') rawPct = 1 - rawPct;
+        return calcClamp(CALC_MA_MIN + rawPct * CALC_MA_SPAN, 2.5, 22.5);
+    }
+
+
+    /* ====================================================================
+       9. KALKULATOR - DAMPING (berlaku di semua mode sensor)
+       ==================================================================== */
+    function calcStartDampingLoop() {
+        calcStopDampingLoop();
+        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+        const tau = calcToNum(calc$('damping').value);
+        if (isNaN(rawmA) || isNaN(tau) || tau <= 0) {
+            if (!isNaN(rawmA)) calcDampedValue = rawmA;
             calcEl.dampedDisplay.textContent = '';
-            calcDampingActive = false;
-            calcDampingTimer = null;
             calcScheduleUpdate();
             return;
         }
-        const dt = Math.min((now - calcDampingLastTime) / 1000, 0.1);
-        calcDampingLastTime = now;
-        const alpha = 1 - Math.exp(-dt / curTau);
-        calcDampedValue += alpha * (target - calcDampedValue);
-        if (Math.abs(target - calcDampedValue) < 0.0005) {
-            calcDampedValue = target;
+        if (Math.abs(rawmA - calcDampedValue) < 0.0005) {
+            calcDampedValue = rawmA;
             calcEl.dampedDisplay.textContent = '';
-            calcDampingActive = false;
-            calcDampingTimer = null;
             calcScheduleUpdate();
             return;
         }
-        calcEl.dampedDisplay.textContent = `Damped: ${calcDampedValue.toFixed(3)} → ${target.toFixed(3)} mA`;
-        calcScheduleUpdate();
+        calcDampingActive = true;
+        calcDampingLastTime = performance.now();
+        function loop(now) {
+            if (!calcDampingActive) return;
+            const target = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+            const curTau = calcToNum(calc$('damping').value);
+            if (isNaN(target) || isNaN(curTau) || curTau <= 0) {
+                if (!isNaN(target)) calcDampedValue = target;
+                calcEl.dampedDisplay.textContent = '';
+                calcDampingActive = false;
+                calcDampingTimer = null;
+                calcScheduleUpdate();
+                return;
+            }
+            const dt = Math.min((now - calcDampingLastTime) / 1000, 0.1);
+            calcDampingLastTime = now;
+            const alpha = 1 - Math.exp(-dt / curTau);
+            calcDampedValue += alpha * (target - calcDampedValue);
+            if (Math.abs(target - calcDampedValue) < 0.0005) {
+                calcDampedValue = target;
+                calcEl.dampedDisplay.textContent = '';
+                calcDampingActive = false;
+                calcDampingTimer = null;
+                calcScheduleUpdate();
+                return;
+            }
+            calcEl.dampedDisplay.textContent = `Damped: ${calcDampedValue.toFixed(3)} → ${target.toFixed(3)} mA`;
+            calcScheduleUpdate();
+            calcDampingTimer = requestAnimationFrame(loop);
+        }
         calcDampingTimer = requestAnimationFrame(loop);
     }
-    calcDampingTimer = requestAnimationFrame(loop);
-}
-function calcStopDampingLoop() {
-    calcDampingActive = false;
-    if (calcDampingTimer) {
-        cancelAnimationFrame(calcDampingTimer);
-        calcDampingTimer = null;
-    }
-}
-function calcResetDamping() {
-    const modeOn = calc$('dampingMode').value === 'on';
-    const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-    if (!modeOn) {
-        if (!isNaN(rawmA)) calcDampedValue = rawmA;
-        calcEl.dampedDisplay.textContent = '';
-        calcStopDampingLoop();
-        calcScheduleUpdate();
-    } else {
-        if (isNaN(calcDampedValue)) calcDampedValue = !isNaN(rawmA) ? rawmA : CALC_MA_MIN;
-        calcStartDampingLoop();
-    }
-}
-function calcGetCurrentmA() {
-    const sm = calc$('sm').value;
-    const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
-    if (isNaN(rawmA)) return NaN;
-    if (sm !== 'ma' && sm !== 'ma-rev') return rawmA;
-    const dampingOn = calc$('dampingMode').value === 'on' && calcToNum(calc$('damping').value) > 0;
-    if (!dampingOn) {
-        calcDampedValue = rawmA;
-        return rawmA;
-    }
-    return calcDampedValue;
-}
-function calcToggleLock1() {
-    vibrate(15);
-    calcState.locked1 = !calcState.locked1;
-    const pb = document.querySelectorAll('#tab-calc .calc-btn-pct');
-    if (calcState.locked1) {
-        const parsed = calcToNum(calcEl.mi.value);
-        calcState.lockVal1 = !isNaN(parsed) ? parsed : CALC_MA_MIN;
-        calcEl.mi.disabled = true;
-        calcEl.actualPV.disabled = true;
-        pb.forEach(b => b.disabled = true);
-        calcEl.lockBtn1.textContent = '🔒';
-        calcEl.lockBtn1.classList.add('locked');
-    } else {
-        const isMa = (calc$('sm').value === 'ma' || calc$('sm').value === 'ma-rev');
-        calcEl.mi.disabled = !isMa;
-        calcEl.actualPV.disabled = calcState.locked2;
-        pb.forEach(b => b.disabled = !isMa);
-        calcEl.lockBtn1.textContent = '🔓';
-        calcEl.lockBtn1.classList.remove('locked');
-    }
-    if (typeof window._syncStepperState === 'function') window._syncStepperState();
-    calcScheduleUpdate();
-}
-function calcToggleLock2() {
-    vibrate(15);
-    calcState.locked2 = !calcState.locked2;
-    if (calcState.locked2) {
-        const parsed = calcToNum(calcEl.actualPV.value);
-        calcState.lockVal2 = !isNaN(parsed) ? parsed : 0;
-        calcEl.actualPV.disabled = true;
-        calcEl.lockBtn2.textContent = '🔒';
-        calcEl.lockBtn2.classList.add('locked');
-    } else {
-        calcEl.actualPV.disabled = calcState.locked1;
-        calcEl.lockBtn2.textContent = '🔓';
-        calcEl.lockBtn2.classList.remove('locked');
-    }
-    calcSaveStateDebounced();
-}/* ============ SENSOR MODE TOGGLE ============ */
-function calcTglS() {
-    vibrate(15);
-    const mode = calc$('sm').value;
-    const adcDacBox = document.getElementById('adcDacInfoBox');
-    const calibModeSensorBtn = document.getElementById('calibModeSensor');
-    const calibSensorLbl = document.getElementById('calibSensorInputLabel');
-    const calibSensorInp = calc$('calibSensorMv');
 
-    if (mode === 'ma' || mode === 'ma-rev') {
-        calc$('cjcBox').style.display = 'none';
-        if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = 'none';
-        calcEl.actualPVbox.style.display = 'flex';
-        calcEl.mi.disabled = calcState.locked1;
-        calcEl.actualPV.disabled = calcState.locked1 || calcState.locked2;
-        calc$('calibBox').style.display = 'none';
-        if (adcDacBox) adcDacBox.style.display = 'none';
-        updateADCDisplay(NaN, NaN);
-        updateSensorRangeDisplay('');
-    } else {
-        calc$('cjcBox').style.display = (mode === 'tk' || mode === 'ts') ? 'block' : 'none';
-        if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = (mode === 'pt') ? 'block' : 'none';
-        calcEl.actualPVbox.style.display = 'none';
-        calcEl.actualPV.value = '';
-        calcEl.mi.disabled = true;
-        calc$('calibBox').style.display = 'block';
-        if (adcDacBox) adcDacBox.style.display = 'block';
-        calcUpdateCalibUnitLabel();
-
-        if (calibModeSensorBtn) {
-            calibModeSensorBtn.style.display = 'block';
-            calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
+    function calcStopDampingLoop() {
+        calcDampingActive = false;
+        if (calcDampingTimer) {
+            cancelAnimationFrame(calcDampingTimer);
+            calcDampingTimer = null;
         }
-        if (calibSensorLbl) {
-            calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
-        }
-        if (calibSensorInp) {
-            calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
-        }
-
-        if (calibMode === 'target') { calcCalibToRaw(); } else { calcMvToTarget(); }
-    }
-    calcBuildRegularButtons();
-    if (typeof window._syncStepperState === 'function') window._syncStepperState();
-    calcResetNamurState();
-    calcResetDamping();
-    calcScheduleUpdate();
-}
-
-function calcBuildRegularButtons() {
-    const isFlow = (calc$('fm').value === 'dp' || calc$('fm').value === 'ol' || calc$('fm').value === 'gs');
-    let html = '';
-    if (isFlow) {
-        html += '<button class="calc-btn-pct" onclick="calcSp(0,this)">F0%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(6.25,this)">F25%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(25,this)">F50%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(56.25,this)">F75%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(100,this)">F100%</button>';
-    } else {
-        html += '<button class="calc-btn-pct" onclick="calcSp(0,this)">0%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(25,this)">25%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(50,this)">50%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(75,this)">75%</button>';
-        html += '<button class="calc-btn-pct" onclick="calcSp(100,this)">100%</button>';
-    }
-    calcEl.btnGrid.innerHTML = html;
-    if (calcState.locked1 || (calc$('sm').value !== 'ma' && calc$('sm').value !== 'ma-rev')) {
-        document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.disabled = true);
-    }
-}
-function calcUpdateCalibUnitLabel() {
-    const mode = calc$('sm').value;
-    const lbl = calc$('calibUnitLabel');
-    const rawLabel = document.querySelector('#calibTargetMode .calc-row .calc-col:nth-child(2) .calc-label');
-
-    if (mode === 'pt') {
-        if (lbl) lbl.textContent = 'PT100 (°C ↔ Ω)';
-        if (rawLabel) rawLabel.textContent = 'Resistance (Ω)';
-    } else if (mode === 'tk' || mode === 'ts') {
-        if (lbl) lbl.textContent = mode.toUpperCase() + ' (°C ↔ mV)';
-        if (rawLabel) rawLabel.textContent = 'Voltage (mV)';
-    } else {
-        if (lbl) lbl.textContent = calc$('unit').value || 'Unit';
-        if (rawLabel) rawLabel.textContent = 'Raw Output';
-    }
-}
-
-/* ============ CALIBRATION MODE ============ */
-function calcSetCalibMode(mode) {
-    vibrate(15);
-    calibMode = mode;
-    document.getElementById('calibModeTarget').classList.toggle('active', mode === 'target');
-    document.getElementById('calibModeSensor').classList.toggle('active', mode === 'sensor');
-    document.getElementById('calibTargetMode').style.display = mode === 'target' ? 'block' : 'none';
-    document.getElementById('calibSensorMode').style.display = mode === 'sensor' ? 'block' : 'none';
-    if (mode === 'target') {
-        calcCalibToRaw();
-    } else {
-        calcMvToTarget();
-    }
-    calcSaveStateDebounced();
-}
-
-function updateSensorRangeDisplay(mode) {
-    const el1 = document.getElementById('sensorRangeDisplay');
-    const el2 = document.getElementById('sensorRangeDisplay2');
-    const ranges = {
-        pt: 'Range: 18.52 – 390.48 Ω (-200 to +850 °C)',
-        tk: 'Range: -6.458 – 54.886 mV (-270 to +1372 °C)',
-        ts: 'Range: -0.236 – 18.693 mV (-50 to +1768 °C)'
-    };
-    const text = ranges[mode] || '';
-    if (el1) el1.innerText = text;
-    if (el2) el2.innerText = text;
-}
-
-function updateADCDisplay(rawValue, targetValue) {
-    const ADC_MAX = 16777215; // 2^24 - 1
-    const DAC_MAX = 65535;    // 2^16 - 1
-
-    const adcEl = document.getElementById('adcValueDisplay');
-    const mcuEl = document.getElementById('mcuValueDisplay');
-    const mcuSubEl = document.getElementById('mcuSubDisplay');
-    const dacEl = document.getElementById('dacValueDisplay');
-    const dacMaEl = document.getElementById('dacMaDisplay');
-    const adcBox = document.getElementById('adcDacInfoBox');
-
-    if (!adcEl || !dacEl || !dacMaEl) return;
-
-    let flowEl = document.getElementById('adcDacFlowDisplay');
-    if (!flowEl && adcBox) {
-        flowEl = document.createElement('div');
-        flowEl.id = 'adcDacFlowDisplay';
-        flowEl.className = 'plc-flow-steps';
-        flowEl.style.textAlign = 'center';
-        adcBox.appendChild(flowEl);
     }
 
-    const mode = calc$('sm').value;
-
-    if (isNaN(rawValue) || !mode || mode === 'ma' || mode === 'ma-rev' || isNaN(targetValue)) {
-        adcEl.innerText = '---';
-        if (mcuEl) mcuEl.innerText = '---';
-        if (mcuSubEl) mcuSubEl.innerText = 'Linear+Scale';
-        dacEl.innerText = '---';
-        dacMaEl.innerText = '---';
-        if (flowEl) flowEl.innerText = '';
-        return;
-    }
-
-    const lim = CALC_SENSOR_LIMITS[mode];
-    const cjcRaw = calcToNum(calc$('cjcTemp')?.value);
-    const cjcVal = isNaN(cjcRaw) ? 0 : cjcRaw;
-    const leadRaw = calc$('leadOhm') ? calcToNum(calc$('leadOhm').value) : NaN;
-    const leadVal = isNaN(leadRaw) ? 0 : leadRaw;
-
-    // Nilai fisik efektif sensor (sudah kompensasi lead PT100 / CJC Thermocouple)
-    let effRaw = rawValue;
-    if (mode === 'pt') {
-        effRaw = rawValue - leadVal;
-    } else if (mode === 'tk') {
-        effRaw = rawValue + calcTcK_TtoV(cjcVal);
-    } else if (mode === 'ts') {
-        effRaw = rawValue + calcTcS_TtoV(cjcVal);
-    }
-
-    const minExact = calcSensorTempToRaw(mode, lim.minT, 0, 0);
-    const maxExact = calcSensorTempToRaw(mode, lim.maxT, 0, 0);
-    const adcRatioRaw = (effRaw - minExact) / (maxExact - minExact);
-    const adcPctClamped = calcClamp(adcRatioRaw, 0, 1);
-    const adcValue = Math.round(adcPctClamped * ADC_MAX);
-    const adcPctText = (adcPctClamped * 100).toFixed(2) + '%';
-    const adcClampTag = (adcRatioRaw < 0 || adcRatioRaw > 1) ? ' (clamp)' : '';
-
-    adcEl.innerHTML = `${adcValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${adcPctText}</span>`;
-    if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(2) + ' °C';
-
-    const adcFlowLine = `ADC: ${adcValue.toLocaleString()} ÷ ${ADC_MAX.toLocaleString()} = ${adcPctText}${adcClampTag} (${effRaw.toFixed(3)} ${lim.unit})`;
-
-    const lrv = calcToNum(calc$('lrv').value);
-    const urv = calcToNum(calc$('urv').value);
-    if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
-        const fmMode = calc$('fm').value;
-        const dacMa = calcInvertPVtoMA(targetValue, lrv, urv, fmMode);
-        const spanRatio = isNaN(dacMa) ? NaN : (dacMa - CALC_MA_MIN) / CALC_MA_SPAN;
-        const spanPct = isNaN(spanRatio) ? NaN : spanRatio * 100;
-        const dacPctClamped = isNaN(spanRatio) ? NaN : calcClamp(spanRatio, 0, 1);
-        const dacValue = isNaN(dacPctClamped) ? NaN : Math.round(dacPctClamped * DAC_MAX);
-        const dacPctText = isNaN(dacPctClamped) ? '---' : (dacPctClamped * 100).toFixed(2) + '%';
-        const dacClampTag = (!isNaN(spanRatio) && (spanRatio < 0 || spanRatio > 1)) ? ' (clamp)' : '';
-
-        if (mcuEl) mcuEl.innerText = isNaN(spanPct) ? '---' : spanPct.toFixed(2) + '%';
-        dacEl.innerHTML = isNaN(dacValue)
-            ? '---'
-            : `${dacValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${dacPctText}</span>`;
-        dacMaEl.innerText = isNaN(dacMa) ? '---' : dacMa.toFixed(3) + ' mA';
-
-        if (flowEl) {
-            let mcuFlowLine = 'MCU: ---';
-            let dacFlowLine = 'DAC: ---';
-            if (!isNaN(dacValue) && !isNaN(dacMa)) {
-                const span = urv - lrv;
-                const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
-                const maPctText = spanPct.toFixed(2) + '%';
-
-                if (fmMode === 'ln') {
-                    const rawSpanPct = ((targetValue - lrv) / span) * 100;
-                    const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
-                    mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
-                } else {
-                    const comp = calcGetFlowCompensation(fmMode);
-                    const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
-                    const flowRatio = (baseFlow - lrv) / span;
-                    const rawSpanPct = (flowRatio >= 0 ? 1 : -1) * flowRatio * flowRatio * 100;
-                    const signStr = flowRatio < 0 ? '-' : '';
-                    const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
-                    mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
-                }
-
-                const maSpanVal = dacMa - CALC_MA_MIN;
-                const maSpanExpr = maSpanVal >= -0.0005
-                    ? `+ ${Math.abs(maSpanVal).toFixed(3)}`
-                    : `- ${Math.abs(maSpanVal).toFixed(3)}`;
-                dacFlowLine =
-                    `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
-                    `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${dacMa.toFixed(3)} mA`;
-            }
-            flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
-        }
-    } else {
-        if (mcuEl) mcuEl.innerText = '---';
-        dacEl.innerText = '---';
-        dacMaEl.innerText = 'Set range';
-        if (flowEl) flowEl.innerHTML = `${adcFlowLine}<br>DAC: Set LRV & URV`;
-    }
-}
-
-function calcCalibToRaw() {
-    const mode = calc$('sm').value, outEl = calc$('calibRawOut');
-    calcUpdateCalibUnitLabel();
-
-    if (mode === 'ma' || mode === 'ma-rev') {
-        outEl.value = '';
-        updateADCDisplay(NaN, NaN);
-        updateSensorRangeDisplay('');
-        return;
-    }
-    updateSensorRangeDisplay(mode);
-    const rawTarget = calcToNum(calc$('calibTarget').value);
-    if (isNaN(rawTarget)) {
-        outEl.value = '';
-        updateADCDisplay(NaN, NaN);
-        return;
-    }
-
-    const clampedTarget = calcClampSensorTemp(mode, rawTarget);
-    const lim = CALC_SENSOR_LIMITS[mode];
-    const isClamped = lim && (rawTarget < lim.minT || rawTarget > lim.maxT);
-
-    const cjcTemp = calcToNum(calc$('cjcTemp').value);
-    const leadOhm = calc$('leadOhm') ? calcToNum(calc$('leadOhm').value) : 0;
-    const raw = calcSensorTempToRaw(mode, clampedTarget, isNaN(cjcTemp) ? 0 : cjcTemp, isNaN(leadOhm) ? 0 : leadOhm);
-    const unitLabel = (mode === 'pt') ? 'Ω' : 'mV';
-
-    outEl.value = isNaN(raw) ? '--' : raw.toFixed(3) + ' ' + unitLabel + (isClamped ? ' (LIMIT)' : '');
-    outEl.style.color = isClamped ? 'var(--orange)' : 'var(--blue)';
-    if (isClamped) {
-        const el1 = document.getElementById('sensorRangeDisplay');
-        if (el1) el1.innerText = `Out of range (${rawTarget}°C) → clamped to ${clampedTarget}°C`;
-    }
-    updateADCDisplay(raw, clampedTarget);
-    calcSaveStateDebounced();
-}
-
-function calcMvToTarget() {
-    const mode = calc$('sm').value;
-    const outEl = calc$('calibTempOut');
-    const mvEl = calc$('calibSensorMv');
-
-    if (mode === 'ma' || mode === 'ma-rev') {
-        if (outEl) outEl.value = '';
-        updateADCDisplay(NaN, NaN);
-        updateSensorRangeDisplay('');
-        return;
-    }
-    updateSensorRangeDisplay(mode);
-    const raw = calcToNum(mvEl.value);
-    if (isNaN(raw)) {
-        if (outEl) outEl.value = '';
-        updateADCDisplay(NaN, NaN);
-        return;
-    }
-
-    const cjcTemp = calcToNum(calc$('cjcTemp').value);
-    const leadOhm = calc$('leadOhm') ? calcToNum(calc$('leadOhm').value) : 0;
-    const cjcVal = isNaN(cjcTemp) ? 0 : cjcTemp;
-    const leadVal = isNaN(leadOhm) ? 0 : leadOhm;
-    const temp = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
-
-    const lim = CALC_SENSOR_LIMITS[mode];
-    let isClamped = false;
-    if (lim) {
-        if (mode === 'pt') {
-            const effR = raw - leadVal;
-            isClamped = effR < lim.minRaw || effR > lim.maxRaw;
+    function calcResetDamping() {
+        const modeOn = calc$('dampingMode').value === 'on';
+        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+        if (!modeOn) {
+            if (!isNaN(rawmA)) calcDampedValue = rawmA;
+            calcEl.dampedDisplay.textContent = '';
+            calcStopDampingLoop();
+            calcScheduleUpdate();
         } else {
-            const cjMv = mode === 'tk' ? calcTcK_TtoV(cjcVal) : mode === 'ts' ? calcTcS_TtoV(cjcVal) : 0;
-            const totMv = raw + cjMv;
-            isClamped = totMv < lim.minRaw || totMv > lim.maxRaw;
+            if (isNaN(calcDampedValue)) calcDampedValue = !isNaN(rawmA) ? rawmA : CALC_MA_MIN;
+            calcStartDampingLoop();
         }
     }
 
-    if (outEl) {
-        outEl.value = isNaN(temp) ? '--' : temp.toFixed(3) + ' °C' + (isClamped ? ' (LIMIT)' : '');
-        outEl.style.color = isClamped ? 'var(--orange)' : 'var(--green)';
-    }
-    if (isClamped) {
-        const el2 = document.getElementById('sensorRangeDisplay2');
-        if (el2) el2.innerText = `Input outside physical limit → clamped to ${temp.toFixed(1)}°C`;
-    }
-    updateADCDisplay(raw, temp);
-    calcSaveStateDebounced();
-}
-
-function calcOnCjcChange() {
-    if (calibMode === 'target') {
-        calcCalibToRaw();
-    } else {
-        calcMvToTarget();
-    }
-    calcScheduleUpdate();
-}
-
-function calcApplyCalib() {
-    vibrate(20);
-    const mode = calc$('sm').value;
-    if (mode === 'ma' || mode === 'ma-rev') return;
-    if (calcState.locked1) {
-        showToast('mA is locked!');
-        return;
-    }
-
-    const cjcTemp = calcToNum(calc$('cjcTemp').value);
-    const leadOhm = calc$('leadOhm') ? calcToNum(calc$('leadOhm').value) : 0;
-    const cjcVal = isNaN(cjcTemp) ? 0 : cjcTemp;
-    const leadVal = isNaN(leadOhm) ? 0 : leadOhm;
-
-    let target = NaN;
-    let raw = NaN;
-
-    if (calibMode === 'target') {
-        const rawTarget = calcToNum(calc$('calibTarget').value);
-        if (isNaN(rawTarget)) return;
-        target = calcClampSensorTemp(mode, rawTarget);
-        raw = calcSensorTempToRaw(mode, target, cjcVal, leadVal);
-    } else {
-        raw = calcToNum(calc$('calibSensorMv').value);
-        if (isNaN(raw)) return;
-        target = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
-    }
-
-    if (isNaN(raw) || isNaN(target)) return;
-
-    const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
-    if (isNaN(lrv) || isNaN(urv)) return;
-    if (urv <= lrv) {
-        calcEl.rangeError.style.display = 'block';
-        calcScheduleUpdate();
-        return;
-    }
-    calcEl.rangeError.style.display = 'none';
-
-    const fmMode = calc$('fm').value;
-    const displayMA = calcInvertPVtoMA(target, lrv, urv, fmMode);
-    if (isNaN(displayMA)) return;
-    calcEl.mi.value = displayMA.toFixed(3);
-    calcState.lockVal1 = displayMA;
-
-    updateADCDisplay(raw, target);
-    calcScheduleUpdate();
-}
-
-/* ============ UNIFIED FLOW COMPENSATION ENGINE ============ */
-function calcGetFlowCompensation(fmMode) {
-    let cf = 1;
-    if (fmMode === 'ol') {
-        const tdR = calcToNum(calc$('td').value),
-              taR = calcToNum(calc$('ta').value);
-        if (!isNaN(tdR) && !isNaN(taR)) {
-            const betaRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
-            const beta = (!isNaN(betaRaw) && betaRaw > 0) ? betaRaw : 0.00085;
-            const denom = 1 + beta * (taR - tdR);
-            if (denom <= 0) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
-            cf *= Math.sqrt(1 / denom);
+    function calcGetCurrentmA() {
+        const rawmA = calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+        if (isNaN(rawmA)) return NaN;
+        const dampingOn = calc$('dampingMode').value === 'on' && calcToNum(calc$('damping').value) > 0;
+        if (!dampingOn) {
+            calcDampedValue = rawmA;
+            return rawmA;
         }
-    } else if (fmMode === 'gs') {
-        const tdR = calcToNum(calc$('td').value),
-              taR = calcToNum(calc$('ta').value),
-              pdR = calcToNum(calc$('pd').value),
-              paR = calcToNum(calc$('pa').value);
-        if (!isNaN(tdR) && !isNaN(taR)) {
-            const Td = tdR + 273.15, Ta = taR + 273.15;
-            if (Td <= 0 || Ta <= 0) return { cf: 1, valid: false, reason: 'Temp must be > -273.15°C' };
-            cf *= Math.sqrt(Td / Ta);
-        }
-        if (!isNaN(pdR) && !isNaN(paR)) {
-            const Pd = pdR + 1.01325, Pa = paR + 1.01325;
-            if (Pd <= 0 || Pa <= 0) return { cf: 1, valid: false, reason: 'Abs pressure must be > 0' };
-            cf *= Math.sqrt(Pa / Pd);
-        }
+        return calcDampedValue;
     }
 
-    if ((fmMode === 'dp' || fmMode === 'ol' || fmMode === 'gs') && calc$('ffm').value === 'on') {
-        const ffcVal = calcToNum(calc$('ffc').value);
-        const ff = (!isNaN(ffcVal) && ffcVal > 0) ? ffcVal : 100;
-        cf *= (ff / 100);
-    }
 
-    return { cf, valid: true, reason: '' };
-}
-
-function calcComputePV(mA, lrv, urv, fmMode) {
-    const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
-    const dpPct = actionMode === 'reverse' ? (CALC_MA_MAX - mA) / CALC_MA_SPAN : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
-    const span = urv - lrv;
-
-    if (fmMode === 'ln') {
-        return { result: lrv + dpPct * span, dpPct, flowPct: dpPct, cf: 1, valid: true, reason: '' };
-    }
-
-    const flowPct = Math.sqrt(Math.max(0, dpPct));
-    const baseFlow = lrv + flowPct * span;
-    const comp = calcGetFlowCompensation(fmMode);
-    return {
-        result: comp.valid ? baseFlow * comp.cf : NaN,
-        dpPct,
-        flowPct,
-        cf: comp.cf,
-        valid: comp.valid,
-        reason: comp.reason
-    };
-}
-
-function calcInvertPVtoMA(pv, lrv, urv, fmMode) {
-    const span = urv - lrv;
-    if (isNaN(pv) || span <= 0) return NaN;
-    const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
-    let rawPct;
-
-    if (fmMode === 'ln') {
-        rawPct = (pv - lrv) / span;
-    } else {
-        const comp = calcGetFlowCompensation(fmMode);
-        if (!comp.valid || comp.cf === 0) return NaN;
-        const baseFlow = pv / comp.cf;
-        const flowRatio = (baseFlow - lrv) / span;
-        const sign = flowRatio >= 0 ? 1 : -1;
-        rawPct = sign * flowRatio * flowRatio;
-    }
-
-    if (actionMode === 'reverse') rawPct = 1 - rawPct;
-    return calcClamp(CALC_MA_MIN + rawPct * CALC_MA_SPAN, 2.5, 22.5);
-}
-
-function calcSp(pct, btn) {
-    vibrate(15);
-    const smVal = calc$('sm').value;
-    if (calcState.locked1 || (smVal !== 'ma' && smVal !== 'ma-rev')) return;
-    calcClearPctButtons();
-    if (btn) btn.classList.add('active');
-    const isRev = (smVal === 'ma-rev');
-    const ma = isRev ? (CALC_MA_MAX - (pct / 100) * CALC_MA_SPAN) : (CALC_MA_MIN + (pct / 100) * CALC_MA_SPAN);
-    calcEl.mi.value = ma.toFixed(3);
-    calcState.lockVal1 = ma;
-    calcEl.actualPV.value = '';
-    if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-    else calcScheduleUpdate();
-}
-function calcOnMiInput() {
-    const v = calcToNum(calcEl.mi.value);
-    if (isNaN(v)) {
-        calcScheduleUpdate();
-        return;
-    }
-    calcClearPctButtons();
-    calcState.lockVal1 = v;
-    calcEl.actualPV.value = '';
-    if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-    else calcScheduleUpdate();
-}
-function calcActualToMA() {
-    if (calcState.locked2 || calcState.locked1) {
-        if (calcState.locked2) calcEl.actualPV.value = calcState.lockVal2.toFixed(2);
-        return;
-    }
-    const pv = calcToNum(calcEl.actualPV.value.trim());
-    if (isNaN(pv)) return;
-    const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-        calcScheduleUpdate();
-        return;
-    }
-    const fmMode = calc$('fm').value;
-    const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
-    if (isNaN(maTarget)) return;
-
-    calcEl.mi.value = maTarget.toFixed(3);
-    calcState.lockVal1 = maTarget;
-    calcClearPctButtons();
-    if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-    else {
-        calcDampedValue = maTarget;
-        calcScheduleUpdate();
-    }
-}
-function calcTglF() {
-    vibrate(15);
-    const m = calc$('fm').value;
-    const isFlow = (m === 'dp' || m === 'ol' || m === 'gs');
-    calc$('ca').style.display = isFlow ? 'block' : 'none';
-    calc$('dpRangeBlock').style.display = isFlow ? 'block' : 'none';
-    if (calc$('tempCompRow')) calc$('tempCompRow').style.display = (m === 'ol' || m === 'gs') ? 'flex' : 'none';
-    if (calc$('oilBetaRow')) calc$('oilBetaRow').style.display = (m === 'ol') ? 'flex' : 'none';
-    calc$('go').style.display = (m === 'gs') ? 'flex' : 'none';
-    calc$('ff').style.display = isFlow ? 'flex' : 'none';
-    calcBuildRegularButtons();
-    calcScheduleUpdate();
-}
-function calcTglP() {
-    vibrate(15);
-    calc$('pp').style.display = calc$('pb').value === 'hi' ? 'none' : 'block';
-    calcScheduleUpdate();
-}
-function calcOnParamChange() {
-    const unit = calc$('unit').value || 'Unit';
-    document.querySelectorAll('#customInputsContainer .custom-entry-unit').forEach(sp => {
-        sp.textContent = unit;
-    });
-    const rt = document.getElementById('customResultTable');
-    if (rt && rt.style.display !== 'none' && calcRefMode === 'custom') calcApplyCustomPoints(true);
-    const smVal = calc$('sm').value;
-    if (smVal !== 'ma' && smVal !== 'ma-rev') {
-        if (calibMode === 'target') calcCalibToRaw();
-        else calcMvToTarget();
-    } else {
-        calcUpdateCalibUnitLabel();
-    }
-    if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
-    else calcScheduleUpdate();
-}
-function calcToggleRefTable() {
-    vibrate(15);
-    const c = document.getElementById('refTableContent'),
-          l = calc$('refTableLabel'),
-          t = calc$('refTableToggle');
-    if (c.style.display === 'none') {
-        c.style.display = '';
-        l.textContent = 'ON';
-        t.classList.remove('calc-toggle-off');
-    } else {
-        c.style.display = 'none';
-        l.textContent = 'OFF';
-        t.classList.add('calc-toggle-off');
-    }
-    calcSaveStateDebounced();
-}
-function calcUpdateNamurUI(mA, namurResult) {
-    calcResetDisplayColors();
-    calcSetLED(namurResult.status);
-    if (namurResult.status === 'fault') {
-        calcEl.mi.style.borderColor = 'var(--red)';
-        calcEl.mi.style.color = 'var(--red)';
-        calcEl.pvVal.innerText = mA <= CALC_NAMUR.faultLow ? 'UNDER RANGE' : 'OVER RANGE';
-        calcEl.pvVal.style.color = 'var(--red)';
-        calcEl.pvUnit.innerText = '';
-        calcEl.pr.innerText = '---';
-        calcEl.tb.innerHTML = '';
-        calcEl.pctDisplay.innerText = 'Signal outside NAMUR NE43';
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        const pb = document.getElementById('progressBar');
-        const dpb = document.getElementById('dpProgressBar');
-        const flb = document.getElementById('flowProgressBar');
-        if (pb) pb.style.width = '0%';
-        if (dpb) dpb.style.width = '0%';
-        if (flb) flb.style.width = '0%';
-        if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
-        return true;
-    }
-    if (namurResult.status === 'low') {
-        calcEl.mi.style.borderColor = 'var(--yellow)';
-        calcEl.mi.style.color = 'var(--yellow)';
-        calcEl.pvVal.style.color = 'var(--yellow)';
-    } else if (namurResult.status === 'high') {
-        calcEl.mi.style.borderColor = 'var(--orange)';
-        calcEl.mi.style.color = 'var(--orange)';
-        calcEl.pvVal.style.color = 'var(--orange)';
-    } else {
+    /* ====================================================================
+       10. KALKULATOR - TAMPILAN HASIL
+       ==================================================================== */
+    function calcResetDisplayColors() {
+        calcEl.mi.style.borderColor = '';
+        calcEl.mi.style.color = '';
         calcEl.pvVal.style.color = 'var(--green)';
     }
-    return false;
-}
 
-/* ============ FINAL PV ============ */
-function calcUpdateFinalPV(mA, lrv, urv, unit, fmMode) {
-    const pvData = calcComputePV(mA, lrv, urv, fmMode);
-    if (!pvData.valid) {
-        calcEl.pvVal.innerText = 'COMP ERR';
-        calcEl.pvVal.style.color = 'var(--red)';
-        calcEl.pvUnit.innerText = '';
-        calcEl.pctDisplay.textContent = pvData.reason;
+    function calcResetNamurState() {
+        calcResetDisplayColors();
+        calcEl.mi.placeholder = '4.000';
+        calcSetLED('normal');
+    }
+
+    function calcScheduleUpdate() {
+        if (calcUpdatePending) return;
+        calcUpdatePending = true;
+        requestAnimationFrame(() => {
+            calcUpdatePending = false;
+            calcUpd();
+        });
+    }
+
+    function calcNamurStatus(mA) {
+        if (isNaN(mA)) return { status: 'fault', color: 'var(--red)' };
+        if (mA <= CALC_NAMUR.faultLow) return { status: 'fault', color: 'var(--red)' };
+        if (mA > CALC_NAMUR.faultLow && mA < CALC_NAMUR.low) return { status: 'low', color: 'var(--yellow)' };
+        if (mA >= CALC_NAMUR.low && mA <= CALC_NAMUR.high) return { status: 'normal', color: 'var(--green)' };
+        if (mA > CALC_NAMUR.high && mA < CALC_NAMUR.faultHigh) return { status: 'high', color: 'var(--orange)' };
+        return { status: 'fault', color: 'var(--red)' };
+    }
+
+    function calcSetLED(status) {
+        calcEl.namurLed.className = 'calc-sim-led ' + status;
+    }
+
+    function calcClearPctButtons() {
+        document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.classList.remove('active'));
+    }
+
+    function calcRawUnit(mode) {
+        return mode === 'pt' ? 'Ω' : isTcMode(mode) ? 'mV' : '';
+    }
+
+    function calcResetProgressBars() {
+        ['progressBar', 'dpProgressBar', 'flowProgressBar'].forEach(id => {
+            const bar = calc$(id);
+            if (bar) bar.style.width = '0%';
+        });
+        ['dpPctDisplay', 'flowPctDisplay'].forEach(id => {
+            const el = calc$(id);
+            if (el) el.textContent = '0%';
+        });
+    }
+
+    function calcHideDpInfo() {
+        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
+    }
+
+    function calcClearPlcRange() {
+        if (calc$('plcRangeDisplay')) calc$('plcRangeDisplay').innerText = '';
+    }
+
+    function calcUpdateNamurUI(mA, namurResult) {
+        calcResetDisplayColors();
+        calcSetLED(namurResult.status);
+        if (namurResult.status === 'fault') {
+            calcEl.mi.style.borderColor = 'var(--red)';
+            calcEl.mi.style.color = 'var(--red)';
+            calcEl.pvVal.innerText = mA <= CALC_NAMUR.faultLow ? 'UNDER RANGE' : 'OVER RANGE';
+            calcEl.pvVal.style.color = 'var(--red)';
+            calcEl.pvUnit.innerText = '';
+            calcEl.pr.innerText = '---';
+            calcEl.tb.innerHTML = '';
+            calcEl.pctDisplay.innerText = 'Signal outside NAMUR NE43';
+            calcClearPlcRange();
+            calcHideDpInfo();
+            calcResetProgressBars();
+            updateStickyPvHud();
+            return true;
+        }
+        if (namurResult.status === 'low') {
+            calcEl.mi.style.borderColor = 'var(--yellow)';
+            calcEl.mi.style.color = 'var(--yellow)';
+            calcEl.pvVal.style.color = 'var(--yellow)';
+        } else if (namurResult.status === 'high') {
+            calcEl.mi.style.borderColor = 'var(--orange)';
+            calcEl.mi.style.color = 'var(--orange)';
+            calcEl.pvVal.style.color = 'var(--orange)';
+        } else {
+            calcEl.pvVal.style.color = 'var(--green)';
+        }
+        return false;
+    }
+
+    /* ============ FINAL PV ============ */
+    function calcUpdateFinalPV(mA, lrv, urv, unit, fmMode) {
+        const pvData = calcComputePV(mA, lrv, urv, fmMode);
+        if (!pvData.valid) {
+            calcEl.pvVal.innerText = 'COMP ERR';
+            calcEl.pvVal.style.color = 'var(--red)';
+            calcEl.pvUnit.innerText = '';
+            calcEl.pctDisplay.textContent = pvData.reason;
+            calcHideDpInfo();
+            calcResetProgressBars();
+            return pvData.dpPct;
+        }
+
+        calcEl.pvVal.innerText = pvData.result.toFixed(2);
+        calcEl.pvUnit.innerText = unit;
+
+        const progressLinear = document.getElementById('progressLinear');
+        const progressFlow = document.getElementById('progressFlow');
+        const clampedPct = Math.max(0, Math.min(1, pvData.dpPct));
+        const rawPct = pvData.dpPct;
+
+        if (isFlowMode(fmMode)) {
+            if (progressLinear) progressLinear.style.display = 'none';
+            if (progressFlow) progressFlow.style.display = 'block';
+
+            const flowPctVal = Math.min(1, pvData.flowPct);
+            const dpBar = document.getElementById('dpProgressBar');
+            const flowBar = document.getElementById('flowProgressBar');
+            const dpPctEl = document.getElementById('dpPctDisplay');
+            const flowPctEl = document.getElementById('flowPctDisplay');
+
+            if (dpBar) dpBar.style.width = (clampedPct * 100) + '%';
+            if (flowBar) flowBar.style.width = (flowPctVal * 100) + '%';
+            if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
+            if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
+
+            calcEl.pctDisplay.textContent = 'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (flowPctVal * 100).toFixed(1) + '%';
+        } else {
+            if (progressLinear) progressLinear.style.display = 'block';
+            if (progressFlow) progressFlow.style.display = 'none';
+
+            const bar = document.getElementById('progressBar');
+            if (bar) bar.style.width = (clampedPct * 100) + '%';
+            calcEl.pctDisplay.textContent = (rawPct * 100).toFixed(1) + '%';
+        }
+
+        const dpShowMode = calc$('dpShowMode') ? calc$('dpShowMode').value : 'off';
+        if (fmMode !== 'ln' && dpShowMode === 'on') {
+            const dpLrvRaw = calc$('dpLrv') ? calc$('dpLrv').value.trim() : '';
+            const dpUrvRaw = calc$('dpUrv') ? calc$('dpUrv').value.trim() : '';
+            const dpLrvVal = dpLrvRaw === '' ? 0 : calcToNum(dpLrvRaw);
+            const dpUrvVal = dpUrvRaw === '' ? 100 : calcToNum(dpUrvRaw);
+            if (!isNaN(dpLrvVal) && !isNaN(dpUrvVal) && dpUrvVal > dpLrvVal) {
+                const dpActualInfo = dpLrvVal + pvData.dpPct * (dpUrvVal - dpLrvVal);
+                const dpUnitVal = calc$('dpUnit') ? calc$('dpUnit').value.trim() : '';
+                const dpUnit = dpUnitVal !== '' ? dpUnitVal : 'mbar';
+                if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
+                if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
+                if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpUnit;
+                if (calc$('cfInfoText')) calc$('cfInfoText').innerText = '(CF: ×' + pvData.cf.toFixed(4) + ')';
+            } else {
+                calcHideDpInfo();
+            }
+        } else {
+            calcHideDpInfo();
+        }
+
         return pvData.dpPct;
     }
 
-    calcEl.pvVal.innerText = pvData.result.toFixed(2);
-    calcEl.pvUnit.innerText = unit;
+    function calcUpdatePLCRegister(pctElecUncapped) {
+        const pbVal = calc$('pb').value;
+        const plcRangeEl = document.getElementById('plcRangeDisplay');
 
-    const progressLinear = document.getElementById('progressLinear');
-    const progressFlow = document.getElementById('progressFlow');
-    const clampedPct = Math.max(0, Math.min(1, pvData.dpPct));
-    const rawPct = pvData.dpPct;
+        if (pbVal !== 'hi') {
+            let reg;
+            let rangeText = '';
+            let step1 = '';
+            const clampedPct = calcClamp(pctElecUncapped, 0, 1);
+            const pctText = (clampedPct * 100).toFixed(2) + '%';
+            const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
+            const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
+            const isClamped = pctElecUncapped < 0 || pctElecUncapped > 1;
+            const clampTag = isClamped ? ' (clamp)' : '';
 
-    if (fmMode === 'dp' || fmMode === 'ol' || fmMode === 'gs') {
-        if (progressLinear) progressLinear.style.display = 'none';
-        if (progressFlow) progressFlow.style.display = 'block';
+            if (pbVal === 'abraw') {
+                const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
+                reg = Math.round(CALC_AB_RAW_LOW + clampedPct * spanRaw);
+                rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
+                step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
+            } else {
+                const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
+                const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
+                reg = Math.round(clampedPct * maxReg);
+                rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
+                step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
+            }
 
-        const flowPctVal = Math.min(1, pvData.flowPct);
-        const dpBar = document.getElementById('dpProgressBar');
-        const flowBar = document.getElementById('flowProgressBar');
-        const dpPctEl = document.getElementById('dpPctDisplay');
-        const flowPctEl = document.getElementById('flowPctDisplay');
+            const maSpanExpr = fmtSignedTerm(mAVal - CALC_MA_MIN, 3);
+            const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${mAVal.toFixed(3)} mA`;
 
-        if (dpBar) dpBar.style.width = (clampedPct * 100) + '%';
-        if (flowBar) flowBar.style.width = (flowPctVal * 100) + '%';
-        if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
-        if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
-
-        calcEl.pctDisplay.textContent = 'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (flowPctVal * 100).toFixed(1) + '%';
-    } else {
-        if (progressLinear) progressLinear.style.display = 'block';
-        if (progressFlow) progressFlow.style.display = 'none';
-
-        const bar = document.getElementById('progressBar');
-        if (bar) bar.style.width = (clampedPct * 100) + '%';
-        calcEl.pctDisplay.textContent = (rawPct * 100).toFixed(1) + '%';
-    }
-
-    const dpShowMode = calc$('dpShowMode') ? calc$('dpShowMode').value : 'off';
-    if (fmMode !== 'ln' && dpShowMode === 'on') {
-        const dpLrvRaw = calc$('dpLrv') ? calc$('dpLrv').value.trim() : '';
-        const dpUrvRaw = calc$('dpUrv') ? calc$('dpUrv').value.trim() : '';
-        const dpLrvVal = dpLrvRaw === '' ? 0 : calcToNum(dpLrvRaw);
-        const dpUrvVal = dpUrvRaw === '' ? 100 : calcToNum(dpUrvRaw);
-        if (!isNaN(dpLrvVal) && !isNaN(dpUrvVal) && dpUrvVal > dpLrvVal) {
-            const dpActualInfo = dpLrvVal + pvData.dpPct * (dpUrvVal - dpLrvVal);
-            const dpUnitVal = calc$('dpUnit') ? calc$('dpUnit').value.trim() : '';
-            const dpUnit = dpUnitVal !== '' ? dpUnitVal : 'mbar';
-            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
-            if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
-            if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpUnit;
-            if (calc$('cfInfoText')) calc$('cfInfoText').innerText = '(CF: ×' + pvData.cf.toFixed(4) + ')';
-        } else {
-            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        }
-    } else {
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-    }
-
-    return pvData.dpPct;
-}
-
-function calcUpdatePLCRegister(pctElecUncapped) {
-    const pbVal = calc$('pb').value;
-    const plcRangeEl = document.getElementById('plcRangeDisplay');
-
-    if (pbVal !== 'hi') {
-        let reg;
-        let rangeText = '';
-        let step1 = '';
-        const clampedPct = calcClamp(pctElecUncapped, 0, 1);
-        const pctText = (clampedPct * 100).toFixed(2) + '%';
-        const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
-        const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
-        const isClamped = pctElecUncapped < 0 || pctElecUncapped > 1;
-        const clampTag = isClamped ? ' (clamp)' : '';
-
-        if (pbVal === 'abraw') {
-            const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
-            reg = Math.round(CALC_AB_RAW_LOW + clampedPct * spanRaw);
-            rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
-            step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
-        } else {
-            const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
-            const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
-            reg = Math.round(clampedPct * maxReg);
-            rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
-            step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
-        }
-
-        const maSpanVal = mAVal - CALC_MA_MIN;
-        const maSpanExpr = maSpanVal >= -0.0005
-            ? `+ ${Math.abs(maSpanVal).toFixed(3)}`
-            : `- ${Math.abs(maSpanVal).toFixed(3)}`;
-        const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${mAVal.toFixed(3)} mA`;
-
-        let step3 = '';
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        const unit = calc$('unit').value || 'Unit';
-        const fmMode = calc$('fm').value;
-        if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
-            const pvData = calcComputePV(mAVal, lrv, urv, fmMode);
-            if (pvData.valid && !isNaN(pvData.result)) {
-                const span = urv - lrv;
-                const unitSafe = escapeHtml(unit);
-                const pvPrefix = calc$('sm').value === 'ma-rev' ? 'PV (Rev):' : 'PV:';
-                if (fmMode === 'ln') {
-                    const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
-                    const pvDelta = pvData.dpPct * span;
-                    if (lrv === 0) {
-                        step3 = `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+            let step3 = '';
+            const lrv = calcToNum(calc$('lrv').value);
+            const urv = calcToNum(calc$('urv').value);
+            const unit = calc$('unit').value || 'Unit';
+            const fmMode = calc$('fm').value;
+            if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
+                const pvData = calcComputePV(mAVal, lrv, urv, fmMode);
+                if (pvData.valid && !isNaN(pvData.result)) {
+                    const span = fmtNum(urv - lrv);
+                    const unitSafe = escapeHtml(unit);
+                    const pvPrefix = calc$('sm').value === 'ma-rev' ? 'PV (Rev):' : 'PV:';
+                    if (fmMode === 'ln') {
+                        const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
+                        const pvDelta = pvData.dpPct * span;
+                        if (lrv === 0) {
+                            step3 = `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        } else {
+                            const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
+                            step3 = `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        }
                     } else {
-                        const pvDeltaExpr = pvDelta >= -0.005 ? `+ ${Math.abs(pvDelta).toFixed(2)}` : `- ${Math.abs(pvDelta).toFixed(2)}`;
-                        step3 = `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
-                    }
-                } else {
-                    const dpPctStr = (Math.max(0, pvData.dpPct) * 100).toFixed(2) + '%';
-                    const pvDelta = pvData.flowPct * span;
-                    const hasCf = Math.abs(pvData.cf - 1) > 1e-4;
-                    if (hasCf) {
-                        step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
-                    } else if (lrv === 0) {
-                        step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
-                    } else {
-                        const pvDeltaExpr = pvDelta >= -0.005 ? `+ ${Math.abs(pvDelta).toFixed(2)}` : `- ${Math.abs(pvDelta).toFixed(2)}`;
-                        step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        const dpPctStr = (Math.max(0, pvData.dpPct) * 100).toFixed(2) + '%';
+                        const pvDelta = pvData.flowPct * span;
+                        const hasCf = Math.abs(pvData.cf - 1) > 1e-4;
+                        if (hasCf) {
+                            step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        } else if (lrv === 0) {
+                            step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        } else {
+                            const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
+                            step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                        }
                     }
                 }
             }
-        }
 
-        const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
-        calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
-        if (plcRangeEl) {
-            plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
+            const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
+            calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
+            if (plcRangeEl) {
+                plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
+            }
         }
     }
-}
-function calcUpdateTable(lrv, urv, unit, fmMode) {
-    const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
-    if (isNaN(lrv) || isNaN(urv)) {
-        calcEl.tb.innerHTML = '';
-        calcEl.thRaw.style.display = 'none';
-        return;
-    }
-    const smR = calc$('sm').value;
-    const cjcR = (smR === 'tk' || smR === 'ts') ? calcToNum(calc$('cjcTemp').value) : 0;
-    const leadR = (smR === 'pt' && calc$('leadOhm')) ? calcToNum(calc$('leadOhm').value) : 0;
-    const rawLabel = smR === 'pt' ? 'Ω' : (smR === 'tk' || smR === 'ts') ? 'mV' : '';
-    calcEl.thRaw.style.display = rawLabel ? '' : 'none';
-    calcEl.thRaw.textContent = rawLabel;
 
-    const isFlow = (fmMode === 'dp' || fmMode === 'ol' || fmMode === 'gs');
-    let html = '';
-    CALC_TABLE_POINTS.forEach(p => {
-        const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
-        const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
-        const pvData = calcComputePV(cm, lrv, urv, fmMode);
-        const cr = pvData.result;
-
-        let rawCell = '';
-        if (rawLabel) {
-            const rawVal = calcSensorTempToRaw(smR, cr, isNaN(cjcR) ? 0 : cjcR, isNaN(leadR) ? 0 : leadR);
-            rawCell = '<td class="calc-td">' + (isNaN(rawVal) ? '--' : rawVal.toFixed(3)) + '</td>';
+    function calcUpdateTable(lrv, urv, unit, fmMode) {
+        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
+        if (isNaN(lrv) || isNaN(urv)) {
+            calcEl.tb.innerHTML = '';
+            calcEl.thRaw.style.display = 'none';
+            return;
         }
-        const pctLabel = isFlow ? ('F' + p + '%') : (p + '%');
-        html += '<tr class="calc-tr"><td class="calc-td">' + pctLabel + '</td><td class="calc-td">' + cm.toFixed(2) + '</td><td class="calc-td">' + (isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(unit)) + '</td>' + rawCell + '</tr>';
-    });
-    calcEl.tb.innerHTML = html;
-}
-function calcUpd() {
-    const mA = calcGetCurrentmA(),
-          lrv = calcToNum(calc$('lrv').value),
-          urv = calcToNum(calc$('urv').value),
-          unit = calc$('unit').value || 'Unit',
-          fmMode = calc$('fm').value;
-    calcEl.actualUnitLbl.textContent = unit;
-    calcEl.rangeError.style.display = (!isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
+        const smR = calc$('sm').value;
+        const comp = calcReadSensorComp();
+        const rawLabel = calcRawUnit(smR);
+        calcEl.thRaw.style.display = rawLabel ? '' : 'none';
+        calcEl.thRaw.textContent = rawLabel;
 
-    if (isNaN(mA)) {
-        const pb = document.getElementById('progressBar');
-        const dpb = document.getElementById('dpProgressBar');
-        const flb = document.getElementById('flowProgressBar');
-        if (pb) pb.style.width = '0%';
-        if (dpb) dpb.style.width = '0%';
-        if (flb) flb.style.width = '0%';
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
+        const isFlow = isFlowMode(fmMode);
+        let html = '';
+        CALC_TABLE_POINTS.forEach(p => {
+            const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
+            const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
+            const pvData = calcComputePV(cm, lrv, urv, fmMode);
+            const cr = pvData.result;
 
-        calcEl.pvVal.innerText = '---';
-        calcEl.pvUnit.innerText = '';
-        calcEl.pctDisplay.innerText = '0.0%';
-        calcEl.tb.innerHTML = '';
-        calcEl.pr.innerHTML = '0 <span style="font-size:0.4em;opacity:0.8;">0.0%</span>';
-        const plcRangeEl = document.getElementById('plcRangeDisplay');
-        if (plcRangeEl) plcRangeEl.innerText = '';
-        calcSetLED('fault');
-        if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
-        return;
+            let rawCell = '';
+            if (rawLabel) {
+                const rawVal = calcSensorTempToRaw(smR, cr, comp.cjc, comp.lead);
+                rawCell = '<td class="calc-td">' + (isNaN(rawVal) ? '--' : rawVal.toFixed(3)) + '</td>';
+            }
+            const pctLabel = isFlow ? ('F' + p + '%') : (p + '%');
+            html += '<tr class="calc-tr"><td class="calc-td">' + pctLabel + '</td><td class="calc-td">' + cm.toFixed(2) + '</td><td class="calc-td">' + (isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(unit)) + '</td>' + rawCell + '</tr>';
+        });
+        calcEl.tb.innerHTML = html;
     }
-    const namurResult = calcNamurStatus(mA);
-    if (calcUpdateNamurUI(mA, namurResult)) return;
 
-    const elecPct = (mA - CALC_MA_MIN) / CALC_MA_SPAN;
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-        const pb = document.getElementById('progressBar');
-        const dpb = document.getElementById('dpProgressBar');
-        const flb = document.getElementById('flowProgressBar');
-        if (pb) pb.style.width = '0%';
-        if (dpb) dpb.style.width = '0%';
-        if (flb) flb.style.width = '0%';
-        if (calc$('dpPctDisplay')) calc$('dpPctDisplay').textContent = '0%';
-        if (calc$('flowPctDisplay')) calc$('flowPctDisplay').textContent = '0%';
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        calcEl.pvVal.innerText = '0.00';
-        calcEl.pvUnit.innerText = unit;
-        calcEl.pctDisplay.innerText = '0.0%';
-        calcEl.tb.innerHTML = '';
+    function calcUpd() {
+        const mA = calcGetCurrentmA(),
+              lrv = calcToNum(calc$('lrv').value),
+              urv = calcToNum(calc$('urv').value),
+              unit = calc$('unit').value || 'Unit',
+              fmMode = calc$('fm').value;
+        calcEl.actualUnitLbl.textContent = unit;
+        calcEl.rangeError.style.display = (!isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
+
+        if (isNaN(mA)) {
+            calcResetProgressBars();
+            calcHideDpInfo();
+
+            calcEl.pvVal.innerText = '---';
+            calcEl.pvUnit.innerText = '';
+            calcEl.pctDisplay.innerText = '0.0%';
+            calcEl.tb.innerHTML = '';
+            calcEl.pr.innerHTML = '0 <span style="font-size:0.4em;opacity:0.8;">0.0%</span>';
+            calcClearPlcRange();
+            calcSetLED('fault');
+            updateStickyPvHud();
+            return;
+        }
+        const namurResult = calcNamurStatus(mA);
+        if (calcUpdateNamurUI(mA, namurResult)) return;
+
+        const elecPct = (mA - CALC_MA_MIN) / CALC_MA_SPAN;
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
+            calcResetProgressBars();
+            calcHideDpInfo();
+            calcEl.pvVal.innerText = '0.00';
+            calcEl.pvUnit.innerText = unit;
+            calcEl.pctDisplay.innerText = '0.0%';
+            calcEl.tb.innerHTML = '';
+            calcUpdatePLCRegister(elecPct);
+            updateStickyPvHud();
+            return;
+        }
+        calcUpdateFinalPV(mA, lrv, urv, unit, fmMode);
         calcUpdatePLCRegister(elecPct);
-        if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
-        return;
+        if (calcRefMode === 'standard') calcUpdateTable(lrv, urv, unit, fmMode);
+        updateStickyPvHud();
+        calcSaveStateDebounced();
     }
-    calcUpdateFinalPV(mA, lrv, urv, unit, fmMode);
-    calcUpdatePLCRegister(elecPct);
-    if (calcRefMode === 'standard') calcUpdateTable(lrv, urv, unit, fmMode);
-    if (typeof window._updateStickyPvHud === 'function') window._updateStickyPvHud();
-    calcSaveStateDebounced();
-}
 
-/* ==================== REFERENCE TABLE ==================== */
-function calcSetRefMode(mode) {
-    vibrate(15);
-    calcRefMode = mode;
-    document.getElementById('refModeStandard').classList.toggle('active', mode === 'standard');
-    document.getElementById('refModeCustom').classList.toggle('active', mode === 'custom');
-    document.getElementById('customRefPanel').style.display = mode === 'custom' ? 'block' : 'none';
-    document.getElementById('standardRefTable').style.display = mode === 'standard' ? 'block' : 'none';
-    if (mode === 'custom') {
-        calcBuildCustomInputs();
-    } else {
-        CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
+
+    /* ====================================================================
+       11. KALKULATOR - MODE, INPUT & KUNCI
+       ==================================================================== */
+    // Nilai Actual PV yang sedang dikunci tidak boleh terhapus
+    function calcClearActualPV() {
+        if (!calcState.locked2) calcEl.actualPV.value = '';
+    }
+
+    function calcTglS() {
+        vibrate(15);
+        const mode = calc$('sm').value;
+        const adcDacBox = document.getElementById('adcDacInfoBox');
+        const calibModeSensorBtn = document.getElementById('calibModeSensor');
+        const calibSensorLbl = document.getElementById('calibSensorInputLabel');
+        const calibSensorInp = calc$('calibSensorMv');
+
+        if (isMaMode(mode)) {
+            calc$('cjcBox').style.display = 'none';
+            if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = 'none';
+            calcEl.actualPVbox.style.display = 'flex';
+            calcEl.mi.disabled = calcState.locked1;
+            calcEl.actualPV.disabled = calcState.locked1 || calcState.locked2;
+            calc$('calibBox').style.display = 'none';
+            if (adcDacBox) adcDacBox.style.display = 'none';
+            updateADCDisplay(NaN, NaN);
+            updateSensorRangeDisplay('');
+        } else {
+            calc$('cjcBox').style.display = isTcMode(mode) ? 'block' : 'none';
+            if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = (mode === 'pt') ? 'block' : 'none';
+            calcEl.actualPVbox.style.display = 'none';
+            calcClearActualPV();
+            calcEl.mi.disabled = true;
+            calc$('calibBox').style.display = 'block';
+            if (adcDacBox) adcDacBox.style.display = 'block';
+            calcUpdateCalibUnitLabel();
+
+            if (calibModeSensorBtn) {
+                calibModeSensorBtn.style.display = 'block';
+                calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
+            }
+            if (calibSensorLbl) {
+                calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
+            }
+            if (calibSensorInp) {
+                calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
+            }
+
+            if (calibMode === 'target') { calcCalibToRaw(); } else { calcMvToTarget(); }
+        }
+        calcBuildRegularButtons();
+        calcSyncStepperState();
+        calcResetNamurState();
+        calcResetDamping();
+        calcRefreshCustomTable();
         calcScheduleUpdate();
     }
-    calcSaveStateDebounced();
-}
-function calcBuildCustomInputs() {
-    const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
-    const container = document.getElementById('customInputsContainer');
-    if (count === 0) {
-        container.innerHTML = '<div style="text-align:center;color:var(--text3);font-size:10px;padding:10px;">Select total points</div>';
-        const rt = document.getElementById('customResultTable');
-        if (rt) rt.style.display = 'none';
-        return;
-    }
-    const unit = calc$('unit').value || 'Unit';
-    let html = '';
-    for (let i = 1; i <= count; i++) {
-        const val = document.getElementById('customVal' + i)?.value || '';
-        html += `<div class="custom-entry-row"><span style="font-size:10px;color:var(--text3);min-width:48px;">Point ${i}</span><input type="text" id="customVal${i}" class="custom-entry-input" placeholder="0.00" value="${escapeHtml(val)}" oninput="calcSanitizeInput(this);calcSaveStateDebounced()" lang="en" inputmode="decimal"><span class="custom-entry-unit" style="font-size:10px;color:var(--text3);min-width:24px;">${escapeHtml(unit)}</span></div>`;
-    }
-    container.innerHTML = html;
-}
-function calcApplyCustomPoints(silent) {
-    if (!silent) vibrate(20);
-    const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
-    if (count === 0) {
-        const rt = document.getElementById('customResultTable');
-        if (rt) rt.style.display = 'none';
-        return;
-    }
-    const lrv = calcToNum(calc$('lrv').value),
-          urv = calcToNum(calc$('urv').value),
-          unit = calc$('unit').value || 'Unit',
-          fmMode = calc$('fm').value,
-          smR = calc$('sm').value;
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-        const rt = document.getElementById('customResultTable');
-        if (rt) rt.style.display = 'none';
-        return;
-    }
-    const span = urv - lrv;
-    const rawLabel = smR === 'pt' ? 'Ω' : (smR === 'tk' || smR === 'ts') ? 'mV' : '';
-    const cjcR = (smR === 'tk' || smR === 'ts') ? calcToNum(calc$('cjcTemp').value) : 0;
-    const leadR = (smR === 'pt' && calc$('leadOhm')) ? calcToNum(calc$('leadOhm').value) : 0;
-    const rawTh = rawLabel ? `<th class="calc-th">${rawLabel}</th>` : '';
-    let html = `<table class="calc-table"><thead><tr><th class="calc-th">INPUT</th><th class="calc-th">mA</th><th class="calc-th">% SPAN</th>${rawTh}</tr></thead><tbody>`;
-    let hasData = false;
-    for (let i = 1; i <= count; i++) {
-        const el = document.getElementById('customVal' + i);
-        if (!el) continue;
-        const val = calcToNum(el.value);
-        if (isNaN(val)) continue;
-        hasData = true;
-        const mA = calcInvertPVtoMA(val, lrv, urv, fmMode);
-        const pctSpan = ((val - lrv) / span) * 100;
-        let rawTd = '';
-        if (rawLabel) {
-            const rawVal = calcSensorTempToRaw(smR, val, isNaN(cjcR) ? 0 : cjcR, isNaN(leadR) ? 0 : leadR);
-            rawTd = `<td class="calc-td">${isNaN(rawVal) ? '--' : rawVal.toFixed(3)}</td>`;
-        }
-        html += `<tr class="calc-tr"><td class="calc-td">${val.toFixed(2)} ${escapeHtml(unit)}</td><td class="calc-td">${isNaN(mA) ? '--' : mA.toFixed(3)}</td><td class="calc-td">${pctSpan.toFixed(1)}%</td>${rawTd}</tr>`;
-    }
-    html += '</tbody></table>';
-    let rt = document.getElementById('customResultTable');
-    if (!rt) {
-        rt = document.createElement('div');
-        rt.id = 'customResultTable';
-        rt.style.marginTop = '10px';
-        document.getElementById('customRefPanel').appendChild(rt);
-    }
-    if (hasData) {
-        rt.innerHTML = html;
-        rt.style.display = 'block';
-    } else {
-        rt.style.display = 'none';
-    }
-    calcSaveStateDebounced();
-}
-function calcGetRefTablePoints() {
-    const smMode = calc$('sm').value;
-    const fmMode = calc$('fm').value;
 
-    if (calcRefMode === 'custom') {
-        const count = parseInt(document.getElementById('customPointCount')?.value, 10) || 0;
-        const points = [];
+    function calcBuildRegularButtons() {
+        const set = isFlowMode(calc$('fm').value) ? CALC_PCT_BUTTONS.flow : CALC_PCT_BUTTONS.linear;
+        const disabled = calcState.locked1 || !isMaMode(calc$('sm').value);
+        calcEl.btnGrid.textContent = '';
+        set.forEach(([pct, label]) => {
+            const btn = document.createElement('button');
+            btn.className = 'calc-btn-pct';
+            btn.textContent = label;
+            btn.disabled = disabled;
+            btn.addEventListener('click', () => calcSp(pct, btn));
+            calcEl.btnGrid.appendChild(btn);
+        });
+    }
+
+    function calcUpdateCalibUnitLabel() {
+        const mode = calc$('sm').value;
+        const lbl = calc$('calibUnitLabel');
+        const rawLabel = document.querySelector('#calibTargetMode .calc-row .calc-col:nth-child(2) .calc-label');
+
+        if (mode === 'pt') {
+            if (lbl) lbl.textContent = 'PT100 (°C ↔ Ω)';
+            if (rawLabel) rawLabel.textContent = 'Resistance (Ω)';
+        } else if (isTcMode(mode)) {
+            if (lbl) lbl.textContent = mode.toUpperCase() + ' (°C ↔ mV)';
+            if (rawLabel) rawLabel.textContent = 'Voltage (mV)';
+        } else {
+            if (lbl) lbl.textContent = calc$('unit').value || 'Unit';
+            if (rawLabel) rawLabel.textContent = 'Raw Output';
+        }
+    }
+
+    function calcSp(pct, btn) {
+        vibrate(15);
+        const smVal = calc$('sm').value;
+        if (calcState.locked1 || !isMaMode(smVal)) return;
+        calcClearPctButtons();
+        if (btn) btn.classList.add('active');
+        const isRev = (smVal === 'ma-rev');
+        const ma = isRev ? (CALC_MA_MAX - (pct / 100) * CALC_MA_SPAN) : (CALC_MA_MIN + (pct / 100) * CALC_MA_SPAN);
+        calcEl.mi.value = ma.toFixed(3);
+        calcState.lockVal1 = ma;
+        calcClearActualPV();
+        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+        else calcScheduleUpdate();
+    }
+
+    function calcOnMiInput() {
+        const v = calcToNum(calcEl.mi.value);
+        if (isNaN(v)) {
+            calcScheduleUpdate();
+            return;
+        }
+        calcClearPctButtons();
+        calcState.lockVal1 = v;
+        calcClearActualPV();
+        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+        else calcScheduleUpdate();
+    }
+
+    function calcActualToMA() {
+        if (calcState.locked2 || calcState.locked1) {
+            if (calcState.locked2) calcEl.actualPV.value = calcState.lockVal2.toFixed(2);
+            return;
+        }
+        const pv = calcToNum(calcEl.actualPV.value.trim());
+        if (isNaN(pv)) return;
+        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
+            calcScheduleUpdate();
+            return;
+        }
+        const fmMode = calc$('fm').value;
+        const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
+        if (isNaN(maTarget)) return;
+
+        calcEl.mi.value = maTarget.toFixed(3);
+        calcState.lockVal1 = maTarget;
+        calcClearPctButtons();
+        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+        else {
+            calcDampedValue = maTarget;
+            calcScheduleUpdate();
+        }
+    }
+
+    function calcTglF() {
+        vibrate(15);
+        const m = calc$('fm').value;
+        const isFlow = isFlowMode(m);
+        calc$('ca').style.display = isFlow ? 'block' : 'none';
+        calc$('dpRangeBlock').style.display = isFlow ? 'block' : 'none';
+        if (calc$('tempCompRow')) calc$('tempCompRow').style.display = (m === 'ol' || m === 'gs') ? 'flex' : 'none';
+        if (calc$('oilBetaRow')) calc$('oilBetaRow').style.display = (m === 'ol') ? 'flex' : 'none';
+        calc$('go').style.display = (m === 'gs') ? 'flex' : 'none';
+        calc$('ff').style.display = isFlow ? 'flex' : 'none';
+        calcBuildRegularButtons();
+        calcRefreshCustomTable();
+        calcScheduleUpdate();
+    }
+
+    function calcTglP() {
+        vibrate(15);
+        calc$('pp').style.display = calc$('pb').value === 'hi' ? 'none' : 'block';
+        calcScheduleUpdate();
+    }
+
+    function calcOnParamChange() {
+        const unit = calc$('unit').value || 'Unit';
+        document.querySelectorAll('#customInputsContainer .custom-entry-unit').forEach(sp => {
+            sp.textContent = unit;
+        });
+        calcRefreshCustomTable();
+        const smVal = calc$('sm').value;
+        if (!isMaMode(smVal)) {
+            if (calibMode === 'target') calcCalibToRaw();
+            else calcMvToTarget();
+        } else {
+            calcUpdateCalibUnitLabel();
+        }
+        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+        else calcScheduleUpdate();
+    }
+
+    function calcToggleRefTable() {
+        vibrate(15);
+        const c = document.getElementById('refTableContent'),
+              l = calc$('refTableLabel'),
+              t = calc$('refTableToggle');
+        if (c.style.display === 'none') {
+            c.style.display = '';
+            l.textContent = 'ON';
+            t.classList.remove('calc-toggle-off');
+        } else {
+            c.style.display = 'none';
+            l.textContent = 'OFF';
+            t.classList.add('calc-toggle-off');
+        }
+        calcSaveStateDebounced();
+    }
+
+    function calcToggleLock1() {
+        vibrate(15);
+        calcState.locked1 = !calcState.locked1;
+        const pb = document.querySelectorAll('#tab-calc .calc-btn-pct');
+        if (calcState.locked1) {
+            const parsed = calcToNum(calcEl.mi.value);
+            calcState.lockVal1 = !isNaN(parsed) ? parsed : CALC_MA_MIN;
+            calcEl.mi.disabled = true;
+            calcEl.actualPV.disabled = true;
+            pb.forEach(b => b.disabled = true);
+            calcEl.lockBtn1.textContent = '🔒';
+            calcEl.lockBtn1.classList.add('locked');
+        } else {
+            const isMa = isMaMode(calc$('sm').value);
+            calcEl.mi.disabled = !isMa;
+            calcEl.actualPV.disabled = calcState.locked2;
+            pb.forEach(b => b.disabled = !isMa);
+            calcEl.lockBtn1.textContent = '🔓';
+            calcEl.lockBtn1.classList.remove('locked');
+        }
+        calcSyncStepperState();
+        calcScheduleUpdate();
+        calcSaveStateDebounced();
+    }
+
+    function calcToggleLock2() {
+        vibrate(15);
+        calcState.locked2 = !calcState.locked2;
+        if (calcState.locked2) {
+            const parsed = calcToNum(calcEl.actualPV.value);
+            calcState.lockVal2 = !isNaN(parsed) ? parsed : 0;
+            calcEl.actualPV.disabled = true;
+            calcEl.lockBtn2.textContent = '🔒';
+            calcEl.lockBtn2.classList.add('locked');
+        } else {
+            calcEl.actualPV.disabled = calcState.locked1;
+            calcEl.lockBtn2.textContent = '🔓';
+            calcEl.lockBtn2.classList.remove('locked');
+        }
+        calcSaveStateDebounced();
+    }
+
+
+    /* ====================================================================
+       12. KALKULATOR - KALIBRASI SENSOR
+       ==================================================================== */
+    function ensureAdcFlowDisplay(adcBox) {
+        let flowEl = document.getElementById('adcDacFlowDisplay');
+        if (!flowEl && adcBox) {
+            flowEl = document.createElement('div');
+            flowEl.id = 'adcDacFlowDisplay';
+            flowEl.className = 'plc-flow-steps';
+            flowEl.style.textAlign = 'center';
+            adcBox.appendChild(flowEl);
+        }
+        return flowEl;
+    }
+
+    function calcSetCalibMode(mode) {
+        vibrate(15);
+        calibMode = mode;
+        document.getElementById('calibModeTarget').classList.toggle('active', mode === 'target');
+        document.getElementById('calibModeSensor').classList.toggle('active', mode === 'sensor');
+        document.getElementById('calibTargetMode').style.display = mode === 'target' ? 'block' : 'none';
+        document.getElementById('calibSensorMode').style.display = mode === 'sensor' ? 'block' : 'none';
+        if (mode === 'target') {
+            calcCalibToRaw();
+        } else {
+            calcMvToTarget();
+        }
+        calcSaveStateDebounced();
+    }
+
+    function updateSensorRangeDisplay(mode) {
+        const el1 = document.getElementById('sensorRangeDisplay');
+        const el2 = document.getElementById('sensorRangeDisplay2');
+        const ranges = {
+            pt: 'Range: 18.52 – 390.48 Ω (-200 to +850 °C)',
+            tk: 'Range: -6.458 – 54.886 mV (-270 to +1372 °C)',
+            ts: 'Range: -0.236 – 18.693 mV (-50 to +1768 °C)'
+        };
+        const text = ranges[mode] || '';
+        if (el1) el1.innerText = text;
+        if (el2) el2.innerText = text;
+    }
+
+    function updateADCDisplay(rawValue, targetValue) {
+        const ADC_MAX = 16777215; // 2^24 - 1
+        const DAC_MAX = 65535;    // 2^16 - 1
+
+        const adcEl = document.getElementById('adcValueDisplay');
+        const mcuEl = document.getElementById('mcuValueDisplay');
+        const mcuSubEl = document.getElementById('mcuSubDisplay');
+        const dacEl = document.getElementById('dacValueDisplay');
+        const dacMaEl = document.getElementById('dacMaDisplay');
+        const adcBox = document.getElementById('adcDacInfoBox');
+
+        if (!adcEl || !dacEl || !dacMaEl) return;
+
+        const flowEl = ensureAdcFlowDisplay(adcBox);
+
+        const mode = calc$('sm').value;
+
+        if (isNaN(rawValue) || !mode || isMaMode(mode) || isNaN(targetValue)) {
+            adcEl.innerText = '---';
+            if (mcuEl) mcuEl.innerText = '---';
+            if (mcuSubEl) mcuSubEl.innerText = 'Linear+Scale';
+            dacEl.innerText = '---';
+            dacMaEl.innerText = '---';
+            if (flowEl) flowEl.innerText = '';
+            return;
+        }
+
+        const lim = CALC_SENSOR_LIMITS[mode];
+        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
+
+        // Nilai fisik efektif sensor (sudah kompensasi lead PT100 / CJC Thermocouple)
+        let effRaw = rawValue;
+        if (mode === 'pt') {
+            effRaw = rawValue - leadVal;
+        } else if (mode === 'tk') {
+            effRaw = rawValue + calcTcK_TtoV(cjcVal);
+        } else if (mode === 'ts') {
+            effRaw = rawValue + calcTcS_TtoV(cjcVal);
+        }
+
+        const minExact = calcSensorTempToRaw(mode, lim.minT, 0, 0);
+        const maxExact = calcSensorTempToRaw(mode, lim.maxT, 0, 0);
+        const adcRatioRaw = (effRaw - minExact) / (maxExact - minExact);
+        const adcPctClamped = calcClamp(adcRatioRaw, 0, 1);
+        const adcValue = Math.round(adcPctClamped * ADC_MAX);
+        const adcPctText = (adcPctClamped * 100).toFixed(2) + '%';
+        const adcClampTag = (adcRatioRaw < 0 || adcRatioRaw > 1) ? ' (clamp)' : '';
+
+        adcEl.innerHTML = `${adcValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${adcPctText}</span>`;
+        if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(2) + ' °C';
+
+        const adcFlowLine = `ADC: ${adcValue.toLocaleString()} ÷ ${ADC_MAX.toLocaleString()} = ${adcPctText}${adcClampTag} (${effRaw.toFixed(3)} ${lim.unit})`;
+
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
+            const fmMode = calc$('fm').value;
+            const dacMa = calcInvertPVtoMA(targetValue, lrv, urv, fmMode);
+            const spanRatio = isNaN(dacMa) ? NaN : (dacMa - CALC_MA_MIN) / CALC_MA_SPAN;
+            const spanPct = isNaN(spanRatio) ? NaN : spanRatio * 100;
+            const dacPctClamped = isNaN(spanRatio) ? NaN : calcClamp(spanRatio, 0, 1);
+            const dacValue = isNaN(dacPctClamped) ? NaN : Math.round(dacPctClamped * DAC_MAX);
+            const dacPctText = isNaN(dacPctClamped) ? '---' : (dacPctClamped * 100).toFixed(2) + '%';
+            const dacClampTag = (!isNaN(spanRatio) && (spanRatio < 0 || spanRatio > 1)) ? ' (clamp)' : '';
+
+            if (mcuEl) mcuEl.innerText = isNaN(spanPct) ? '---' : spanPct.toFixed(2) + '%';
+            dacEl.innerHTML = isNaN(dacValue)
+                ? '---'
+                : `${dacValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${dacPctText}</span>`;
+            dacMaEl.innerText = isNaN(dacMa) ? '---' : dacMa.toFixed(3) + ' mA';
+
+            if (flowEl) {
+                let mcuFlowLine = 'MCU: ---';
+                let dacFlowLine = 'DAC: ---';
+                if (!isNaN(dacValue) && !isNaN(dacMa)) {
+                    const span = urv - lrv;
+                    const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
+                    const maPctText = spanPct.toFixed(2) + '%';
+
+                    if (fmMode === 'ln') {
+                        const rawSpanPct = ((targetValue - lrv) / span) * 100;
+                        const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
+                        mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+                    } else {
+                        const comp = calcGetFlowCompensation(fmMode);
+                        const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
+                        const flowRatio = (baseFlow - lrv) / span;
+                        const rawSpanPct = (flowRatio >= 0 ? 1 : -1) * flowRatio * flowRatio * 100;
+                        const signStr = flowRatio < 0 ? '-' : '';
+                        const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
+                        mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+                    }
+
+                    const maSpanExpr = fmtSignedTerm(dacMa - CALC_MA_MIN, 3);
+                    dacFlowLine =
+                        `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
+                        `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${dacMa.toFixed(3)} mA`;
+                }
+                flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
+            }
+        } else {
+            if (mcuEl) mcuEl.innerText = '---';
+            dacEl.innerText = '---';
+            dacMaEl.innerText = 'Set range';
+            if (flowEl) flowEl.innerHTML = `${adcFlowLine}<br>DAC: Set LRV & URV`;
+        }
+    }
+
+    function calcCalibToRaw() {
+        const mode = calc$('sm').value, outEl = calc$('calibRawOut');
+        calcUpdateCalibUnitLabel();
+
+        if (isMaMode(mode)) {
+            outEl.value = '';
+            updateADCDisplay(NaN, NaN);
+            updateSensorRangeDisplay('');
+            return;
+        }
+        updateSensorRangeDisplay(mode);
+        const rawTarget = calcToNum(calc$('calibTarget').value);
+        if (isNaN(rawTarget)) {
+            outEl.value = '';
+            updateADCDisplay(NaN, NaN);
+            return;
+        }
+
+        const clampedTarget = calcClampSensorTemp(mode, rawTarget);
+        const lim = CALC_SENSOR_LIMITS[mode];
+        const isClamped = lim && (rawTarget < lim.minT || rawTarget > lim.maxT);
+
+        const { cjc, lead } = calcReadSensorComp();
+        const raw = calcSensorTempToRaw(mode, clampedTarget, cjc, lead);
+        const unitLabel = (mode === 'pt') ? 'Ω' : 'mV';
+
+        outEl.value = isNaN(raw) ? '--' : raw.toFixed(3) + ' ' + unitLabel + (isClamped ? ' (LIMIT)' : '');
+        outEl.style.color = isClamped ? 'var(--orange)' : 'var(--blue)';
+        if (isClamped) {
+            const el1 = document.getElementById('sensorRangeDisplay');
+            if (el1) el1.innerText = `Out of range (${rawTarget}°C) → clamped to ${clampedTarget}°C`;
+        }
+        updateADCDisplay(raw, clampedTarget);
+        calcSaveStateDebounced();
+    }
+
+    function calcMvToTarget() {
+        const mode = calc$('sm').value;
+        const outEl = calc$('calibTempOut');
+        const mvEl = calc$('calibSensorMv');
+
+        if (isMaMode(mode)) {
+            if (outEl) outEl.value = '';
+            updateADCDisplay(NaN, NaN);
+            updateSensorRangeDisplay('');
+            return;
+        }
+        updateSensorRangeDisplay(mode);
+        const raw = calcToNum(mvEl.value);
+        if (isNaN(raw)) {
+            if (outEl) outEl.value = '';
+            updateADCDisplay(NaN, NaN);
+            return;
+        }
+
+        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
+        const temp = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
+
+        const lim = CALC_SENSOR_LIMITS[mode];
+        let isClamped = false;
+        if (lim) {
+            if (mode === 'pt') {
+                const effR = raw - leadVal;
+                isClamped = effR < lim.minRaw || effR > lim.maxRaw;
+            } else {
+                const cjMv = mode === 'tk' ? calcTcK_TtoV(cjcVal) : mode === 'ts' ? calcTcS_TtoV(cjcVal) : 0;
+                const totMv = raw + cjMv;
+                isClamped = totMv < lim.minRaw || totMv > lim.maxRaw;
+            }
+        }
+
+        if (outEl) {
+            outEl.value = isNaN(temp) ? '--' : temp.toFixed(3) + ' °C' + (isClamped ? ' (LIMIT)' : '');
+            outEl.style.color = isClamped ? 'var(--orange)' : 'var(--green)';
+        }
+        if (isClamped) {
+            const el2 = document.getElementById('sensorRangeDisplay2');
+            if (el2) el2.innerText = 'Input outside physical limit' + (isNaN(temp) ? '' : ` → clamped to ${temp.toFixed(1)}°C`);
+        }
+        updateADCDisplay(raw, temp);
+        calcSaveStateDebounced();
+    }
+
+    function calcOnCjcChange() {
+        if (calibMode === 'target') {
+            calcCalibToRaw();
+        } else {
+            calcMvToTarget();
+        }
+        calcScheduleUpdate();
+    }
+
+    function calcApplyCalib() {
+        vibrate(20);
+        calcWriteCalibToInput();
+        if (calc$('dampingMode').value === 'on') calcStartDampingLoop();
+    }
+
+    function calcWriteCalibToInput() {
+        const mode = calc$('sm').value;
+        if (isMaMode(mode)) return;
+        if (calcState.locked1) {
+            showToast('mA is locked!');
+            return;
+        }
+
+        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
+
+        let target = NaN;
+        let raw = NaN;
+
+        if (calibMode === 'target') {
+            const rawTarget = calcToNum(calc$('calibTarget').value);
+            if (isNaN(rawTarget)) return;
+            target = calcClampSensorTemp(mode, rawTarget);
+            raw = calcSensorTempToRaw(mode, target, cjcVal, leadVal);
+        } else {
+            raw = calcToNum(calc$('calibSensorMv').value);
+            if (isNaN(raw)) return;
+            target = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
+        }
+
+        if (isNaN(raw) || isNaN(target)) return;
+
+        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
+        if (isNaN(lrv) || isNaN(urv)) return;
+        if (urv <= lrv) {
+            calcEl.rangeError.style.display = 'block';
+            calcScheduleUpdate();
+            return;
+        }
+        calcEl.rangeError.style.display = 'none';
+
+        const fmMode = calc$('fm').value;
+        const displayMA = calcInvertPVtoMA(target, lrv, urv, fmMode);
+        if (isNaN(displayMA)) return;
+        calcEl.mi.value = displayMA.toFixed(3);
+        calcState.lockVal1 = displayMA;
+
+        updateADCDisplay(raw, target);
+        calcScheduleUpdate();
+    }
+
+
+    /* ====================================================================
+       13. KALKULATOR - TABEL REFERENSI
+       ==================================================================== */
+    function calcRefreshCustomTable() {
+        const rt = calc$('customResultTable');
+        if (rt && rt.style.display !== 'none' && calcRefMode === 'custom') calcApplyCustomPoints(true);
+    }
+
+    function calcSetRefMode(mode) {
+        vibrate(15);
+        calcRefMode = mode;
+        document.getElementById('refModeStandard').classList.toggle('active', mode === 'standard');
+        document.getElementById('refModeCustom').classList.toggle('active', mode === 'custom');
+        document.getElementById('customRefPanel').style.display = mode === 'custom' ? 'block' : 'none';
+        document.getElementById('standardRefTable').style.display = mode === 'standard' ? 'block' : 'none';
+        if (mode === 'custom') {
+            calcBuildCustomInputs();
+        } else {
+            calcScheduleUpdate();
+        }
+        calcSaveStateDebounced();
+    }
+
+    function calcBuildCustomInputs() {
+        const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
+        const container = document.getElementById('customInputsContainer');
+        if (count === 0) {
+            container.innerHTML = '<div style="text-align:center;color:var(--text3);font-size:10px;padding:10px;">Select total points</div>';
+            const rt = document.getElementById('customResultTable');
+            if (rt) rt.style.display = 'none';
+            return;
+        }
+        const unit = calc$('unit').value || 'Unit';
+        let html = '';
+        for (let i = 1; i <= count; i++) {
+            const val = document.getElementById('customVal' + i)?.value || '';
+            html += `<div class="custom-entry-row"><span style="font-size:10px;color:var(--text3);min-width:48px;">Point ${i}</span><input type="text" id="customVal${i}" class="custom-entry-input" placeholder="0.00" value="${escapeHtml(val)}" lang="en" inputmode="decimal"><span class="custom-entry-unit" style="font-size:10px;color:var(--text3);min-width:24px;">${escapeHtml(unit)}</span></div>`;
+        }
+        container.innerHTML = html;
+        container.querySelectorAll('.custom-entry-input').forEach(input => {
+            input.addEventListener('input', () => {
+                calcSanitizeInput(input);
+                calcSaveStateDebounced();
+            });
+        });
+    }
+
+    function calcApplyCustomPoints(silent) {
+        if (!silent) vibrate(20);
+        const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
+        if (count === 0) {
+            const rt = document.getElementById('customResultTable');
+            if (rt) rt.style.display = 'none';
+            return;
+        }
+        const lrv = calcToNum(calc$('lrv').value),
+              urv = calcToNum(calc$('urv').value),
+              unit = calc$('unit').value || 'Unit',
+              fmMode = calc$('fm').value,
+              smR = calc$('sm').value;
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
+            const rt = document.getElementById('customResultTable');
+            if (rt) rt.style.display = 'none';
+            return;
+        }
+        const span = urv - lrv;
+        const rawLabel = calcRawUnit(smR);
+        const comp = calcReadSensorComp();
+        const rawTh = rawLabel ? `<th class="calc-th">${rawLabel}</th>` : '';
+        let html = `<table class="calc-table"><thead><tr><th class="calc-th">INPUT</th><th class="calc-th">mA</th><th class="calc-th">% SPAN</th>${rawTh}</tr></thead><tbody>`;
+        let hasData = false;
         for (let i = 1; i <= count; i++) {
             const el = document.getElementById('customVal' + i);
             if (!el) continue;
-            const v = calcToNum(el.value);
-            if (!isNaN(v)) {
-                points.push({ value: Number(v.toFixed(4)) });
+            const val = calcToNum(el.value);
+            if (isNaN(val)) continue;
+            hasData = true;
+            const mA = calcInvertPVtoMA(val, lrv, urv, fmMode);
+            const pctSpan = ((val - lrv) / span) * 100;
+            let rawTd = '';
+            if (rawLabel) {
+                const rawVal = calcSensorTempToRaw(smR, val, comp.cjc, comp.lead);
+                rawTd = `<td class="calc-td">${isNaN(rawVal) ? '--' : rawVal.toFixed(3)}</td>`;
             }
+            html += `<tr class="calc-tr"><td class="calc-td">${val.toFixed(2)} ${escapeHtml(unit)}</td><td class="calc-td">${isNaN(mA) ? '--' : mA.toFixed(3)}</td><td class="calc-td">${pctSpan.toFixed(1)}%</td>${rawTd}</tr>`;
         }
-        if (points.length === 0) {
-            return {
-                ok: false,
-                reason: 'Ref Table (Custom) is empty. Fill points or switch to Standard in Converter.'
-            };
+        html += '</tbody></table>';
+        let rt = document.getElementById('customResultTable');
+        if (!rt) {
+            rt = document.createElement('div');
+            rt.id = 'customResultTable';
+            rt.style.marginTop = '10px';
+            document.getElementById('customRefPanel').appendChild(rt);
         }
-        return { ok: true, mode: 'custom', modeLabel: 'CUSTOM', fmMode, cf: 1, points };
-    }
-
-    const lrv = calcToNum(calc$('lrv').value);
-    const urv = calcToNum(calc$('urv').value);
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-        return {
-            ok: false,
-            reason: 'Set valid LRV & URV in Signal Converter first.'
-        };
-    }
-
-    const actionMode = (smMode === 'ma-rev') ? 'reverse' : 'direct';
-    const isFlow = (fmMode === 'dp' || fmMode === 'ol' || fmMode === 'gs');
-    const comp = isFlow ? calcGetFlowCompensation(fmMode) : { cf: 1, valid: true, reason: '' };
-    if (!comp.valid) {
-        return { ok: false, reason: comp.reason || 'Invalid Flow Compensation in Converter.' };
-    }
-
-    const points = CALC_TABLE_POINTS.map(p => {
-        const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
-        const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
-        const pvData = calcComputePV(cm, lrv, urv, fmMode);
-        if (!pvData.valid || isNaN(pvData.result)) return null;
-        return { value: Number(pvData.result.toFixed(4)) };
-    }).filter(Boolean);
-
-    if (points.length === 0) {
-        return { ok: false, reason: 'Unable to compute Standard Reference Table points.' };
-    }
-    return { ok: true, mode: 'standard', modeLabel: 'STANDARD', fmMode, cf: comp.cf, points };
-}
-function calcClr() {
-    vibrate(50);
-    ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'actualPV', 'damping', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
-        const e = calc$(id);
-        if (e) e.value = '';
-    });
-    calcState.lockVal1 = CALC_MA_MIN;
-    calcState.locked1 = false;
-    calcEl.lockBtn1.textContent = '🔓';
-    calcEl.lockBtn1.classList.remove('locked');
-    calcState.lockVal2 = 0;
-    calcState.locked2 = false;
-    calcEl.lockBtn2.textContent = '🔓';
-    calcEl.lockBtn2.classList.remove('locked');
-
-    if (calc$('oilBeta')) calc$('oilBeta').value = '0.00085';
-    if (calc$('leadOhm')) calc$('leadOhm').value = '0';
-    calc$('cjcTemp').value = '25';
-    calc$('unit').value = '';
-    calc$('ffm').value = 'off';
-    calc$('damping').value = '0';
-    calc$('dampingMode').value = 'off';
-    calc$('dpShowMode').value = 'off';
-    if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-    calcDampingActive = false;
-    calcDampedValue = CALC_MA_MIN;
-    calcStopDampingLoop();
-    calcEl.dampedDisplay.textContent = '';
-    calcClearPctButtons();
-    calc$('pp').style.display = 'none';
-    calc$('pb').value = 'hi';
-    calc$('fm').value = 'ln';
-    calcTglF();
-    calc$('sm').value = 'ma';
-    calcTglS();
-    calcEl.mi.disabled = false;
-    calcEl.actualPV.disabled = false;
-    calcEl.pvVal.innerText = '0.00';
-    calcEl.pvUnit.innerText = '';
-    calcEl.pr.innerText = '0';
-    calcEl.pctDisplay.innerText = '0.0%';
-    calcEl.tb.innerHTML = '';
-    calcEl.rangeError.style.display = 'none';
-    calc$('cjcBox').style.display = 'none';
-    document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.disabled = false);
-    calcEl.actualPVbox.style.display = 'flex';
-    calcBuildRegularButtons();
-    calcResetNamurState();
-    calcResetDamping();
-    if (typeof window._syncStepperState === 'function') window._syncStepperState();
-
-    if (document.getElementById('customPointCount')) {
-        document.getElementById('customPointCount').value = '0';
-    }
-    calcBuildCustomInputs();
-    const rt = document.getElementById('customResultTable');
-    if (rt) { rt.innerHTML = ''; rt.style.display = 'none'; }
-
-    const pb = document.getElementById('progressBar');
-    const dpb = document.getElementById('dpProgressBar');
-    const flb = document.getElementById('flowProgressBar');
-    if (pb) pb.style.width = '0%';
-    if (dpb) dpb.style.width = '0%';
-    if (flb) flb.style.width = '0%';
-
-    updateADCDisplay(NaN, NaN);
-    updateSensorRangeDisplay('');
-    const plcRangeEl = document.getElementById('plcRangeDisplay');
-    if (plcRangeEl) plcRangeEl.innerText = '';
-    calcSetCalibMode('target');
-    const ci = document.getElementById('convInput'),
-          cr = document.getElementById('convResult'),
-          cu = document.getElementById('convToUnit'),
-          cb = document.getElementById('convResultBox');
-    if (ci) ci.value = '';
-    if (cr) cr.innerText = '0.00';
-    if (cu) cu.innerText = 'kPa';
-    if (cb) cb.classList.remove('active');
-    try { localStorage.removeItem('calc_state'); } catch(e) {}
-    calcScheduleUpdate();
-    showToast('Calculator data cleared');
-}/* ==================== LOG ENGINE ==================== */
-const log$ = id => document.getElementById(id);
-let logCurrentDir = 'up', logCurrentState = 'found', logTolMode = 'none', logData = [];
-let logConfirmTimer = null, logConfirmState = null;
-const logClampMap = {
-    ma: { min: 3.6, max: 21.0, unit: 'mA' },
-    'dp-flow': { min: 3.6, max: 21.0, unit: 'mA' },
-    pt: { min: 18.52, max: 390.48, unit: 'Ω' },
-    tk: { min: -6.458, max: 54.886, unit: 'mV' },
-    ts: { min: -0.236, max: 18.693, unit: 'mV' }
-};
-
-function logGetCJ() {
-    const m = log$('log-vMode').value;
-    if (m !== 'tk' && m !== 'ts') return 0;
-    const cj = calcToNum(log$('log-coldJunction')?.value);
-    return isNaN(cj) ? 0 : cj;
-}
-function logGetLead() {
-    const m = log$('log-vMode').value;
-    if (m !== 'pt') return 0;
-    const l = calcToNum(log$('log-leadOhm')?.value);
-    return isNaN(l) ? 0 : l;
-}
-function logSetDir(d) {
-    vibrate(15);
-    logCurrentDir = d;
-    log$('log-dirUp').classList.toggle('active', d === 'up');
-    log$('log-dirDown').classList.toggle('active', d === 'down');
-}
-function logSetState(s) {
-    vibrate(15);
-    logCurrentState = s;
-    log$('log-stateFound').classList.toggle('found-active', s === 'found');
-    log$('log-stateLeft').classList.toggle('active', s === 'left');
-}
-function logSetTolMode(mode) {
-    vibrate(15);
-    logTolMode = mode;
-    log$('log-tolModeNone').classList.toggle('active', mode === 'none');
-    log$('log-tolModeActive').classList.toggle('active', mode === 'active');
-    log$('log-tolInputRow').style.display = mode === 'active' ? 'flex' : 'none';
-    log$('log-tolValue').disabled = mode === 'none';
-    logUpdateTolUnit();
-    logRebuildTable();
-    logDrawChart();
-    logSaveSettings();
-}
-function logGetTolValue() {
-    if (logTolMode === 'none') return null;
-    const v = calcToNum(log$('log-tolValue').value);
-    return isNaN(v) || v <= 0 ? null : v;
-}
-function logGetTolUnit() { return log$('log-unit').value || 'UNIT'; }
-function logUpdateTolUnit() { log$('log-tolUnitDisplay').innerText = logGetTolUnit(); }
-function logGetDispUnit() { return log$('log-unit').value || 'UNIT'; }
-
-function logLsSet(k, v) {
-    try { localStorage.setItem('log_' + k, JSON.stringify(v)); } catch(e) {}
-}
-function logLsGet(k, fb) {
-    try {
-        const r = localStorage.getItem('log_' + k);
-        if (r === null || r === undefined) return fb;
-        const p = JSON.parse(r);
-        return (p !== null && p !== undefined) ? p : fb;
-    } catch(e) { return fb; }
-}
-function logSaveSettings() {
-    logLsSet('settings', {
-        lrv: log$('log-lrv').value,
-        urv: log$('log-urv').value,
-        unit: log$('log-unit').value,
-        mode: log$('log-vMode').value,
-        tech: log$('log-tech').value,
-        tag: log$('log-tag').value,
-        sn: log$('log-sn').value,
-        area: log$('log-area').value,
-        date: log$('log-date').value,
-        cj: log$('log-coldJunction')?.value || '',
-        leadOhm: log$('log-leadOhm')?.value || '0',
-        tolMode: logTolMode,
-        tolValue: log$('log-tolValue').value
-    });
-}
-function logLoadSettings() {
-    let s = logLsGet('settings', {});
-    if (!s || typeof s !== 'object') s = {};
-    log$('log-tech').value = s.tech || '';
-    log$('log-tag').value = s.tag || '';
-    log$('log-sn').value = s.sn || '';
-    log$('log-area').value = s.area || '';
-    log$('log-lrv').value = s.lrv !== undefined ? s.lrv : '';
-    log$('log-urv').value = s.urv !== undefined ? s.urv : '';
-    log$('log-unit').value = s.unit || '';
-    const validMode = s.mode && Array.from(log$('log-vMode').options).some(o => o.value === s.mode);
-    log$('log-vMode').value = validMode ? s.mode : 'ma';
-    if (log$('log-coldJunction')) log$('log-coldJunction').value = s.cj || '';
-    if (log$('log-leadOhm')) log$('log-leadOhm').value = s.leadOhm || '0';
-    if (s.date) log$('log-date').value = s.date;
-    if (s.tolValue !== undefined) log$('log-tolValue').value = s.tolValue;
-    logTolMode = s.tolMode || 'none';
-    logSetTolMode(logTolMode);
-    logUpdateTolUnit();
-}
-function logSaveLogs() { logLsSet('logs', logData); }
-function logLoadLogs() {
-    const saved = logLsGet('logs', []);
-    logData = Array.isArray(saved) ? saved : [];
-    logRebuildTable();
-    logDrawChart();
-}
-function logResetConfirmButtons() {
-    clearTimeout(logConfirmTimer);
-    logConfirmState = null;
-    const b1 = log$('log-btnClear'), b2 = log$('log-btnResetAll');
-    if (b1) b1.textContent = 'RESET LOG ONLY';
-    if (b2) b2.textContent = 'RESET ALL SETTINGS';
-}
-function logClearLogs() {
-    vibrate(30);
-    if (logConfirmState !== 'clear') {
-        logResetConfirmButtons();
-        logConfirmState = 'clear';
-        log$('log-btnClear').textContent = 'TAP AGAIN TO CONFIRM CLEAR LOG';
-        logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
-        return;
-    }
-    logResetConfirmButtons();
-    logData = [];
-    logSaveLogs();
-    logRebuildTable();
-    log$('log-actIn').value = '';
-    log$('log-maMeasured').value = '';
-    log$('log-convOut').innerText = '';
-    log$('log-maIdeal').innerText = '---';
-    log$('log-unitIdeal').innerText = '';
-    if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-    if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
-    logAutoStepActive = false;
-    logAutoStepIdx = -1;
-    logResetAutoBtn();
-    logDrawChart();
-    showToast('Log measurement cleared');
-}
-function logResetAll() {
-    vibrate(50);
-    if (logConfirmState !== 'all') {
-        logResetConfirmButtons();
-        logConfirmState = 'all';
-        log$('log-btnResetAll').textContent = 'TAP AGAIN TO RESET ALL DATA';
-        logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
-        return;
-    }
-    logResetConfirmButtons();
-    try { localStorage.removeItem('log_settings'); } catch(e) {}
-    try { localStorage.removeItem('log_logs'); } catch(e) {}
-    ['log-tech', 'log-tag', 'log-sn', 'log-area', 'log-lrv', 'log-urv', 'log-unit', 'log-actIn', 'log-maMeasured'].forEach(id => log$(id).value = '');
-    log$('log-vMode').value = 'ma';
-    if (log$('log-coldJunction')) log$('log-coldJunction').value = '';
-    if (log$('log-leadOhm')) log$('log-leadOhm').value = '0';
-    log$('log-convOut').innerText = '';
-    log$('log-maIdeal').innerText = '---';
-    log$('log-unitIdeal').innerText = '';
-    if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-    if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
-    const today = new Date();
-    log$('log-date').value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    logCurrentDir = 'up';
-    logCurrentState = 'found';
-    logTolMode = 'none';
-    log$('log-tolValue').value = '';
-    log$('log-dirUp').classList.add('active');
-    log$('log-dirDown').classList.remove('active');
-    log$('log-stateFound').classList.add('found-active');
-    log$('log-stateLeft').classList.remove('active');
-    logSetTolMode('none');
-    logData = [];
-    logRebuildTable();
-    logAutoStepActive = false;
-    logAutoStepIdx = -1;
-    logResetAutoBtn();
-    log$('log-validationMsg').style.display = 'none';
-    logUpdateTolUnit();
-    logChgMode();
-    logDrawChart();
-    showToast('All log data reset');
-}
-function logRebuildTable() {
-    log$('log-logBody').innerHTML = '';
-    logData.forEach((l, idx) => logAppendRow(l, idx));
-    logUpdateTableWarn();
-    logUpdateLiveMetrics();
-}
-function logTolToPct() {
-    const tolVal = logGetTolValue();
-    if (tolVal === null) return null;
-    const span = logGetSpan();
-    if (isNaN(span) || span <= 0) return null;
-    return (tolVal / span) * 100;
-}
-function logUpdateTableWarn() {
-    const warnEl = log$('log-tableWarn');
-    if (!warnEl) return;
-    const m = log$('log-vMode').value;
-    const c = logClampMap[m];
-    if (!c) {
-        warnEl.style.display = 'none';
-        return;
-    }
-    const outRows = [];
-    logData.forEach((l, i) => {
-        if (l.meas === '' || l.meas === undefined) return;
-        const v = calcToNum(l.meas);
-        if (!isNaN(v) && (v < c.min || v > c.max)) {
-            outRows.push(`#${i + 1}: ${v} ${c.unit}`);
+        if (hasData) {
+            rt.innerHTML = html;
+            rt.style.display = 'block';
+        } else {
+            rt.style.display = 'none';
         }
-    });
-    if (outRows.length > 0) {
-        warnEl.textContent = `Warning outside limit (${c.min}–${c.max} ${c.unit}) → ${outRows.join(', ')}`;
-        warnEl.style.display = 'block';
-    } else {
-        warnEl.style.display = 'none';
+        calcSaveStateDebounced();
     }
-}
-function logOnRowMeasInput(idx, inputEl) {
-    calcSanitizeInput(inputEl);
-    const rowData = logData[idx];
-    if (!rowData) return;
-    const tr = inputEl.closest('tr');
-    const meas = calcToNum(inputEl.value);
-    const act = parseFloat(rowData.act);
-    const s = logGetSpan();
-    const ideal = logGetTarget(act);
-    if (!isNaN(ideal)) rowData.target = ideal.toFixed(4);
-    const tolPct = logTolToPct();
-    const m = log$('log-vMode').value;
-    const c = logClampMap[m];
 
-    const pvCell = tr?.querySelector('.log-cell-pv');
-    const targetCell = tr?.querySelector('.log-cell-target');
-    const errCell = tr?.querySelector('.log-cell-err');
-    const statusCell = tr?.querySelector('.log-cell-status');
-    const printSpan = tr?.querySelector('.log-cell-meas-print');
+    function calcGetRefTablePoints() {
+        const smMode = calc$('sm').value;
+        const fmMode = calc$('fm').value;
 
-    if (targetCell) targetCell.textContent = (rowData.target !== '' && !isNaN(parseFloat(rowData.target))) ? parseFloat(rowData.target).toFixed(3) : '-';
-
-    if (isNaN(meas)) {
-        rowData.meas = '';
-        rowData.pv = '';
-        rowData.err = '';
-        inputEl.classList.remove('warn');
-        if (printSpan) printSpan.textContent = '-';
-        if (pvCell) pvCell.textContent = '-';
-        if (errCell) {
-            errCell.textContent = '-';
-            errCell.style.color = 'var(--text3)';
-        }
-        if (statusCell) {
-            statusCell.textContent = '-';
-            statusCell.className = 'log-td log-cell-status';
-        }
-    } else {
-        rowData.meas = inputEl.value;
-        const pv = logGetPV(meas);
-        const validSpan = !isNaN(pv) && !isNaN(s) && s > 0;
-        const errNum = validSpan ? ((pv - act) / s) * 100 : NaN;
-        rowData.pv = validSpan ? pv.toFixed(3) : '';
-        rowData.err = validSpan ? errNum.toFixed(3) : '';
-
-        const isWarn = !!(c && (meas < c.min || meas > c.max));
-        inputEl.classList.toggle('warn', isWarn);
-        if (printSpan) printSpan.textContent = meas.toFixed(3);
-        if (pvCell) pvCell.textContent = validSpan ? rowData.pv : 'ERR';
-
-        if (validSpan) {
-            if (errCell) {
-                errCell.textContent = rowData.err + '%';
-                errCell.style.color = tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)';
-            }
-            if (statusCell) {
-                if (tolPct !== null) {
-                    const passed = Math.abs(errNum) <= tolPct;
-                    statusCell.textContent = passed ? 'PASS' : 'FAIL';
-                    statusCell.className = 'log-td log-cell-status ' + (passed ? 'pass' : 'fail');
-                } else {
-                    statusCell.textContent = '-';
-                    statusCell.className = 'log-td log-cell-status';
+        if (calcRefMode === 'custom') {
+            const count = parseInt(document.getElementById('customPointCount')?.value, 10) || 0;
+            const points = [];
+            for (let i = 1; i <= count; i++) {
+                const el = document.getElementById('customVal' + i);
+                if (!el) continue;
+                const v = calcToNum(el.value);
+                if (!isNaN(v)) {
+                    points.push({ value: Number(v.toFixed(4)) });
                 }
             }
+            if (points.length === 0) {
+                return {
+                    ok: false,
+                    reason: 'Ref Table (Custom) is empty. Fill points or switch to Standard in Converter.'
+                };
+            }
+            return { ok: true, mode: 'custom', modeLabel: 'CUSTOM', fmMode, cf: 1, points };
+        }
+
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
+            return {
+                ok: false,
+                reason: 'Set valid LRV & URV in Signal Converter first.'
+            };
+        }
+
+        const actionMode = (smMode === 'ma-rev') ? 'reverse' : 'direct';
+        const isFlow = isFlowMode(fmMode);
+        const comp = isFlow ? calcGetFlowCompensation(fmMode) : { cf: 1, valid: true, reason: '' };
+        if (!comp.valid) {
+            return { ok: false, reason: comp.reason || 'Invalid Flow Compensation in Converter.' };
+        }
+
+        const points = CALC_TABLE_POINTS.map(p => {
+            const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
+            const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
+            const pvData = calcComputePV(cm, lrv, urv, fmMode);
+            if (!pvData.valid || isNaN(pvData.result)) return null;
+            return { value: Number(pvData.result.toFixed(4)) };
+        }).filter(Boolean);
+
+        if (points.length === 0) {
+            return { ok: false, reason: 'Unable to compute Standard Reference Table points.' };
+        }
+        return { ok: true, mode: 'standard', modeLabel: 'STANDARD', fmMode, cf: comp.cf, points };
+    }
+
+
+    /* ====================================================================
+       14. KALKULATOR - RESET (tap dua kali)
+       ==================================================================== */
+    function calcClr() {
+        const span = document.querySelector('#tab-calc .calc-reset span');
+        const disarm = () => {
+            calcClrArmed = false;
+            if (span) span.textContent = 'RESET ALL DATA';
+        };
+        clearTimeout(calcClrTimer);
+        if (!calcClrArmed) {
+            vibrate(25);
+            calcClrArmed = true;
+            if (span) span.textContent = 'TAP AGAIN TO RESET ALL DATA';
+            calcClrTimer = setTimeout(disarm, 3500);
+            return;
+        }
+        disarm();
+        calcResetAllData();
+    }
+
+    function calcResetAllData() {
+        vibrate(50);
+        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'actualPV', 'damping', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
+            const e = calc$(id);
+            if (e) e.value = '';
+        });
+        calcState.lockVal1 = CALC_MA_MIN;
+        calcState.locked1 = false;
+        calcEl.lockBtn1.textContent = '🔓';
+        calcEl.lockBtn1.classList.remove('locked');
+        calcState.lockVal2 = 0;
+        calcState.locked2 = false;
+        calcEl.lockBtn2.textContent = '🔓';
+        calcEl.lockBtn2.classList.remove('locked');
+
+        if (calc$('oilBeta')) calc$('oilBeta').value = '0.00085';
+        if (calc$('leadOhm')) calc$('leadOhm').value = '0';
+        calc$('cjcTemp').value = '25';
+        calc$('unit').value = '';
+        calc$('ffm').value = 'off';
+        calc$('damping').value = '0';
+        calc$('dampingMode').value = 'off';
+        calc$('dpShowMode').value = 'off';
+        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
+        calcDampingActive = false;
+        calcDampedValue = CALC_MA_MIN;
+        calcStopDampingLoop();
+        calcEl.dampedDisplay.textContent = '';
+        calcClearPctButtons();
+        calc$('pp').style.display = 'none';
+        calc$('pb').value = 'hi';
+        calc$('fm').value = 'ln';
+        calcTglF();
+        calc$('sm').value = 'ma';
+        calcTglS();
+        calcEl.mi.disabled = false;
+        calcEl.actualPV.disabled = false;
+        calcEl.pvVal.innerText = '0.00';
+        calcEl.pvUnit.innerText = '';
+        calcEl.pr.innerText = '0';
+        calcEl.pctDisplay.innerText = '0.0%';
+        calcEl.tb.innerHTML = '';
+        calcEl.rangeError.style.display = 'none';
+        calc$('cjcBox').style.display = 'none';
+        document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.disabled = false);
+        calcEl.actualPVbox.style.display = 'flex';
+        calcBuildRegularButtons();
+        calcResetNamurState();
+        calcResetDamping();
+        calcSyncStepperState();
+
+        if (document.getElementById('customPointCount')) {
+            document.getElementById('customPointCount').value = '0';
+        }
+        calcBuildCustomInputs();
+        const rt = document.getElementById('customResultTable');
+        if (rt) { rt.innerHTML = ''; rt.style.display = 'none'; }
+
+        calcResetProgressBars();
+
+        updateADCDisplay(NaN, NaN);
+        updateSensorRangeDisplay('');
+        calcClearPlcRange();
+        calcSetCalibMode('target');
+        const ci = document.getElementById('convInput'),
+              cr = document.getElementById('convResult'),
+              cu = document.getElementById('convToUnit'),
+              cb = document.getElementById('convResultBox');
+        if (ci) ci.value = '';
+        if (cr) cr.innerText = '0.00';
+        if (cu) cu.innerText = calc$('convTo')?.value || 'kPa';
+        if (cb) cb.classList.remove('active');
+        try { localStorage.removeItem('calc_state'); } catch(e) {}
+        calcScheduleUpdate();
+        showToast('Calculator data cleared');
+    }
+
+
+    /* ====================================================================
+       15. LOG - PENGATURAN & PENYIMPANAN
+       ==================================================================== */
+    function logGetCJ() {
+        const m = log$('log-vMode').value;
+        if (!isTcMode(m)) return 0;
+        const cj = calcToNum(log$('log-coldJunction')?.value);
+        return isNaN(cj) ? 0 : cj;
+    }
+
+    function logGetLead() {
+        const m = log$('log-vMode').value;
+        if (m !== 'pt') return 0;
+        const l = calcToNum(log$('log-leadOhm')?.value);
+        return isNaN(l) ? 0 : l;
+    }
+
+    function logSetDir(d) {
+        vibrate(15);
+        logCurrentDir = d;
+        log$('log-dirUp').classList.toggle('active', d === 'up');
+        log$('log-dirDown').classList.toggle('active', d === 'down');
+    }
+
+    function logSetState(s) {
+        vibrate(15);
+        logCurrentState = s;
+        log$('log-stateFound').classList.toggle('found-active', s === 'found');
+        log$('log-stateLeft').classList.toggle('active', s === 'left');
+    }
+
+    function logSetTolMode(mode) {
+        vibrate(15);
+        logTolMode = mode;
+        log$('log-tolModeNone').classList.toggle('active', mode === 'none');
+        log$('log-tolModeActive').classList.toggle('active', mode === 'active');
+        log$('log-tolInputRow').style.display = mode === 'active' ? 'flex' : 'none';
+        log$('log-tolValue').disabled = mode === 'none';
+        logUpdateTolUnit();
+        logRebuildTable();
+        logDrawChart();
+        logSaveSettings();
+    }
+
+    function logGetTolValue() {
+        if (logTolMode === 'none') return null;
+        const v = calcToNum(log$('log-tolValue').value);
+        return isNaN(v) || v <= 0 ? null : v;
+    }
+
+    function logGetTolUnit() { return log$('log-unit').value || 'UNIT'; }
+    function logUpdateTolUnit() { log$('log-tolUnitDisplay').innerText = logGetTolUnit(); }
+    function logGetDispUnit() { return log$('log-unit').value || 'UNIT'; }
+
+    function logLsSet(k, v) {
+        try { localStorage.setItem('log_' + k, JSON.stringify(v)); } catch(e) {}
+    }
+
+    function logLsGet(k, fb) {
+        try {
+            const r = localStorage.getItem('log_' + k);
+            if (r === null || r === undefined) return fb;
+            const p = JSON.parse(r);
+            return (p !== null && p !== undefined) ? p : fb;
+        } catch(e) { return fb; }
+    }
+
+    function logSaveSettings() {
+        logLsSet('settings', {
+            lrv: log$('log-lrv').value,
+            urv: log$('log-urv').value,
+            unit: log$('log-unit').value,
+            mode: log$('log-vMode').value,
+            tech: log$('log-tech').value,
+            tag: log$('log-tag').value,
+            sn: log$('log-sn').value,
+            area: log$('log-area').value,
+            date: log$('log-date').value,
+            cj: log$('log-coldJunction')?.value || '',
+            leadOhm: log$('log-leadOhm')?.value || '0',
+            tolMode: logTolMode,
+            tolValue: log$('log-tolValue').value
+        });
+    }
+
+    function logLoadSettings() {
+        let s = logLsGet('settings', {});
+        if (!s || typeof s !== 'object') s = {};
+        log$('log-tech').value = s.tech || '';
+        log$('log-tag').value = s.tag || '';
+        log$('log-sn').value = s.sn || '';
+        log$('log-area').value = s.area || '';
+        log$('log-lrv').value = s.lrv !== undefined ? s.lrv : '';
+        log$('log-urv').value = s.urv !== undefined ? s.urv : '';
+        log$('log-unit').value = s.unit || '';
+        const validMode = s.mode && Array.from(log$('log-vMode').options).some(o => o.value === s.mode);
+        log$('log-vMode').value = validMode ? s.mode : 'ma';
+        if (log$('log-coldJunction')) log$('log-coldJunction').value = s.cj || '';
+        if (log$('log-leadOhm')) log$('log-leadOhm').value = s.leadOhm || '0';
+        if (s.date) log$('log-date').value = s.date;
+        if (s.tolValue !== undefined) log$('log-tolValue').value = s.tolValue;
+        logTolMode = s.tolMode || 'none';
+        logSetTolMode(logTolMode);
+        logUpdateTolUnit();
+    }
+
+    function logSaveLogs() { logLsSet('logs', logData); }
+    function logLoadLogs() {
+        const saved = logLsGet('logs', []);
+        logData = Array.isArray(saved) ? saved : [];
+        logRebuildTable();
+        logDrawChart();
+    }
+
+    function logResetConfirmButtons() {
+        clearTimeout(logConfirmTimer);
+        logConfirmState = null;
+        const b1 = log$('log-btnClear'), b2 = log$('log-btnResetAll');
+        if (b1) b1.textContent = 'RESET LOG ONLY';
+        if (b2) b2.textContent = 'RESET ALL SETTINGS';
+    }
+
+    function logClearLogs() {
+        vibrate(30);
+        if (logConfirmState !== 'clear') {
+            logResetConfirmButtons();
+            logConfirmState = 'clear';
+            log$('log-btnClear').textContent = 'TAP AGAIN TO CONFIRM CLEAR LOG';
+            logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
+            return;
+        }
+        logResetConfirmButtons();
+        logData = [];
+        logSaveLogs();
+        logRebuildTable();
+        log$('log-actIn').value = '';
+        log$('log-maMeasured').value = '';
+        log$('log-convOut').innerText = '';
+        log$('log-maIdeal').innerText = '---';
+        log$('log-unitIdeal').innerText = '';
+        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
+        if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
+        logAutoStepActive = false;
+        logAutoStepIdx = -1;
+        logResetAutoBtn();
+        logDrawChart();
+        showToast('Log measurement cleared');
+    }
+
+    function logResetAll() {
+        vibrate(50);
+        if (logConfirmState !== 'all') {
+            logResetConfirmButtons();
+            logConfirmState = 'all';
+            log$('log-btnResetAll').textContent = 'TAP AGAIN TO RESET ALL DATA';
+            logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
+            return;
+        }
+        logResetConfirmButtons();
+        try { localStorage.removeItem('log_settings'); } catch(e) {}
+        try { localStorage.removeItem('log_logs'); } catch(e) {}
+        ['log-tech', 'log-tag', 'log-sn', 'log-area', 'log-lrv', 'log-urv', 'log-unit', 'log-actIn', 'log-maMeasured'].forEach(id => log$(id).value = '');
+        log$('log-vMode').value = 'ma';
+        if (log$('log-coldJunction')) log$('log-coldJunction').value = '';
+        if (log$('log-leadOhm')) log$('log-leadOhm').value = '0';
+        log$('log-convOut').innerText = '';
+        log$('log-maIdeal').innerText = '---';
+        log$('log-unitIdeal').innerText = '';
+        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
+        if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
+        log$('log-date').value = todayISO();
+        logCurrentDir = 'up';
+        logCurrentState = 'found';
+        logTolMode = 'none';
+        log$('log-tolValue').value = '';
+        log$('log-dirUp').classList.add('active');
+        log$('log-dirDown').classList.remove('active');
+        log$('log-stateFound').classList.add('found-active');
+        log$('log-stateLeft').classList.remove('active');
+        logSetTolMode('none');
+        logData = [];
+        logRebuildTable();
+        logAutoStepActive = false;
+        logAutoStepIdx = -1;
+        logResetAutoBtn();
+        log$('log-validationMsg').style.display = 'none';
+        logUpdateTolUnit();
+        logChgMode();
+        logDrawChart();
+        showToast('All log data reset');
+    }
+
+
+    /* ====================================================================
+       16. LOG - RANGE, TARGET & PV
+       ==================================================================== */
+    function logValidateRange() {
+        const lrv = calcToNum(log$('log-lrv').value),
+              urv = calcToNum(log$('log-urv').value);
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
+            log$('log-validationMsg').style.display = 'block';
+            return false;
+        }
+        log$('log-validationMsg').style.display = 'none';
+        return true;
+    }
+
+    function logGetSpan() {
+        const lrv = calcToNum(log$('log-lrv').value),
+              urv = calcToNum(log$('log-urv').value);
+        if (isNaN(lrv) || isNaN(urv)) return NaN;
+        return urv - lrv;
+    }
+
+    function logChgMode(preserveUnit) {
+        vibrate(15);
+        const m = log$('log-vMode').value;
+        log$('log-cjRow').style.display = isTcMode(m) ? 'flex' : 'none';
+        if (log$('log-leadRow')) log$('log-leadRow').style.display = (m === 'pt') ? 'flex' : 'none';
+        const unitInput = log$('log-unit');
+        const wasLocked = unitInput.disabled;
+        if (m === 'ma' || m === 'dp-flow') {
+            unitInput.disabled = false;
+            unitInput.style.background = 'var(--input)';
+            unitInput.style.borderColor = 'var(--border2)';
+            if (!preserveUnit && wasLocked && (unitInput.value === '°C' || unitInput.value === 'Ω' || unitInput.value === 'mV')) {
+                unitInput.value = '';
+            }
         } else {
+            unitInput.value = '°C';
+            unitInput.disabled = true;
+            unitInput.style.background = 'var(--card)';
+            unitInput.style.borderColor = 'var(--gold)';
+        }
+        log$('log-clampMsg').innerText = logGetClampMsg();
+        logUpdateTolUnit();
+        logUpd();
+        logRecalcAllRows();
+        logDrawChart();
+        logSaveSettings();
+    }
+
+    function logGetClampMsg() {
+        const m = log$('log-vMode').value,
+              c = logClampMap[m];
+        let msg = c ? `Sensor range: ${c.min}–${c.max} ${c.unit}` : '';
+        if (isTcMode(m)) {
+            msg += ` | CJC: ${logGetCJ().toFixed(1)}°C`;
+        } else if (m === 'pt') {
+            const lVal = logGetLead();
+            if (lVal !== 0) msg += ` | Lead: ${lVal.toFixed(2)}Ω`;
+        }
+        return msg;
+    }
+
+    function logGetTarget(act) {
+        const m = log$('log-vMode').value;
+        const lrv = calcToNum(log$('log-lrv').value);
+        const s = logGetSpan();
+        if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
+        if (m === 'ma') return ((act - lrv) / s) * 16 + 4;
+        if (m === 'dp-flow') {
+            const f = (act - lrv) / s;
+            const sign = f >= 0 ? 1 : -1;
+            return 4 + sign * f * f * 16;
+        }
+        if (m === 'pt') return calcPT100_TtoR(act, logGetLead());
+        if (isTcMode(m)) return calcSensorTempToRaw(m, act, logGetCJ(), 0);
+        return NaN;
+    }
+
+    function logGetPV(meas) {
+        const m = log$('log-vMode').value;
+        const lrv = calcToNum(log$('log-lrv').value);
+        const s = logGetSpan();
+        if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
+        if (m === 'ma') return ((meas - 4) / 16) * s + lrv;
+        if (m === 'dp-flow') {
+            const frac = (meas - 4) / 16;
+            const root = frac >= 0 ? Math.sqrt(frac) : -Math.sqrt(-frac);
+            return lrv + root * s;
+        }
+        if (m === 'pt') return calcPT100_RtoT(meas, logGetLead());
+        if (isTcMode(m)) return calcSensorRawToTemp(m, meas, logGetCJ(), 0);
+        return NaN;
+    }
+
+    function logUpd() {
+        const m = log$('log-vMode').value,
+              act = calcToNum(log$('log-actIn').value);
+        const unit = logGetDispUnit(),
+              uOut = ((m === 'ma' || m === 'dp-flow') ? 'mA' : m === 'pt' ? 'Ω' : 'mV');
+        log$('log-th-in').innerText = `INPUT (${unit})`;
+        log$('log-th-meas').innerText = `MEAS (${uOut})`;
+        log$('log-th-pv').innerText = `PV (${unit})`;
+        log$('log-th-tar').innerText = `TARGET (${uOut})`;
+        log$('log-clampMsg').innerText = logGetClampMsg();
+
+        if (!logValidateRange()) {
+            log$('log-maIdeal').innerText = 'ERR';
+            return;
+        }
+        if (isNaN(act)) {
+            log$('log-maIdeal').innerText = '---';
+            log$('log-unitIdeal').innerText = uOut;
+            return;
+        }
+        const ideal = logGetTarget(act);
+        if (isNaN(ideal)) {
+            log$('log-maIdeal').innerText = 'ERR';
+            return;
+        }
+        log$('log-maIdeal').innerText = ideal.toFixed(4);
+        log$('log-unitIdeal').innerText = uOut;
+        logConvLive();
+    }
+
+    function logConvLive() {
+        const meas = calcToNum(log$('log-maMeasured').value),
+              unit = logGetDispUnit(),
+              m = log$('log-vMode').value,
+              warnEl = log$('log-measWarn');
+        if (isNaN(meas)) {
+            log$('log-convOut').innerText = '';
+            if (warnEl) warnEl.style.display = 'none';
+            return;
+        }
+        const c = logClampMap[m];
+        if (warnEl && c && (meas < c.min || meas > c.max)) {
+            warnEl.textContent = `Warning: ${meas} ${c.unit} outside sensor/NAMUR limit (${c.min}–${c.max} ${c.unit})`;
+            warnEl.style.display = 'block';
+        } else if (warnEl) {
+            warnEl.style.display = 'none';
+        }
+        const pv = logGetPV(meas);
+        log$('log-convOut').innerText = !isNaN(pv) ? '≈ ' + pv.toFixed(3) + ' ' + unit : '';
+    }
+
+
+    /* ====================================================================
+       17. LOG - TABEL & RINGKASAN
+       ==================================================================== */
+    function logRebuildTable() {
+        log$('log-logBody').innerHTML = '';
+        logData.forEach((l, idx) => logAppendRow(l, idx));
+        logUpdateTableWarn();
+        logUpdateLiveMetrics();
+    }
+
+    function logTolToPct() {
+        const tolVal = logGetTolValue();
+        if (tolVal === null) return null;
+        const span = logGetSpan();
+        if (isNaN(span) || span <= 0) return null;
+        return (tolVal / span) * 100;
+    }
+
+    function logUpdateTableWarn() {
+        const warnEl = log$('log-tableWarn');
+        if (!warnEl) return;
+        const m = log$('log-vMode').value;
+        const c = logClampMap[m];
+        if (!c) {
+            warnEl.style.display = 'none';
+            return;
+        }
+        const outRows = [];
+        logData.forEach((l, i) => {
+            if (l.meas === '' || l.meas === undefined) return;
+            const v = calcToNum(l.meas);
+            if (!isNaN(v) && (v < c.min || v > c.max)) {
+                outRows.push(`#${i + 1}: ${v} ${c.unit}`);
+            }
+        });
+        if (outRows.length > 0) {
+            warnEl.textContent = `Warning outside limit (${c.min}–${c.max} ${c.unit}) → ${outRows.join(', ')}`;
+            warnEl.style.display = 'block';
+        } else {
+            warnEl.style.display = 'none';
+        }
+    }
+
+    function logOnRowMeasInput(idx, inputEl) {
+        calcSanitizeInput(inputEl);
+        const rowData = logData[idx];
+        if (!rowData) return;
+        const tr = inputEl.closest('tr');
+        const meas = calcToNum(inputEl.value);
+        const act = parseFloat(rowData.act);
+        const s = logGetSpan();
+        const ideal = logGetTarget(act);
+        if (!isNaN(ideal)) rowData.target = ideal.toFixed(4);
+        const tolPct = logTolToPct();
+        const m = log$('log-vMode').value;
+        const c = logClampMap[m];
+
+        const pvCell = tr?.querySelector('.log-cell-pv');
+        const targetCell = tr?.querySelector('.log-cell-target');
+        const errCell = tr?.querySelector('.log-cell-err');
+        const statusCell = tr?.querySelector('.log-cell-status');
+        const printSpan = tr?.querySelector('.log-cell-meas-print');
+
+        if (targetCell) targetCell.textContent = (rowData.target !== '' && !isNaN(parseFloat(rowData.target))) ? parseFloat(rowData.target).toFixed(3) : '-';
+
+        if (isNaN(meas)) {
+            rowData.meas = '';
+            rowData.pv = '';
+            rowData.err = '';
+            inputEl.classList.remove('warn');
+            if (printSpan) printSpan.textContent = '-';
+            if (pvCell) pvCell.textContent = '-';
             if (errCell) {
                 errCell.textContent = '-';
                 errCell.style.color = 'var(--text3)';
@@ -2037,783 +2337,775 @@ function logOnRowMeasInput(idx, inputEl) {
                 statusCell.textContent = '-';
                 statusCell.className = 'log-td log-cell-status';
             }
-        }
-    }
-
-    logUpdateTableWarn();
-    logUpdateLiveMetrics();
-    logSaveLogs();
-    logDrawChart();
-}
-function logOnRowMeasBlur(idx, inputEl) {
-    const rowData = logData[idx];
-    if (!rowData) return;
-    const meas = calcToNum(inputEl.value);
-    if (isNaN(meas)) {
-        inputEl.value = '';
-        rowData.meas = '';
-        rowData.pv = '';
-        rowData.err = '';
-        logOnRowMeasInput(idx, inputEl);
-        return;
-    }
-    inputEl.value = meas.toFixed(3);
-    rowData.meas = meas.toFixed(4);
-    const tr = inputEl.closest('tr');
-    const printSpan = tr?.querySelector('.log-cell-meas-print');
-    if (printSpan) printSpan.textContent = meas.toFixed(3);
-    logSaveLogs();
-}
-function logOnRowMeasKey(e, idx) {
-    if (e.key === 'Enter') {
-        e.preventDefault();
-        const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
-        if (inputs[idx + 1]) {
-            inputs[idx + 1].focus();
-            inputs[idx + 1].select();
         } else {
-            e.target.blur();
-        }
-    }
-}
-function logRecalcAllRows() {
-    if (!logData.length) return;
-    const lrv = calcToNum(log$('log-lrv').value);
-    const urv = calcToNum(log$('log-urv').value);
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) return;
-    const s = urv - lrv;
-    logData.forEach(l => {
-        const act = parseFloat(l.act);
-        const ideal = logGetTarget(act);
-        if (!isNaN(ideal)) l.target = ideal.toFixed(4);
-        const meas = (l.meas !== '' && l.meas !== undefined) ? calcToNum(l.meas) : NaN;
-        if (!isNaN(meas)) {
+            rowData.meas = inputEl.value;
             const pv = logGetPV(meas);
-            if (!isNaN(pv)) {
-                l.pv = pv.toFixed(3);
-                l.err = (((pv - act) / s) * 100).toFixed(3);
+            const validSpan = !isNaN(pv) && !isNaN(s) && s > 0;
+            // Status dinilai dari nilai yang disimpan (3 desimal), sama dengan tabel & PDF
+            const errNum = validSpan ? Number((((pv - act) / s) * 100).toFixed(3)) : NaN;
+            rowData.pv = validSpan ? pv.toFixed(3) : '';
+            rowData.err = validSpan ? errNum.toFixed(3) : '';
+
+            const isWarn = !!(c && (meas < c.min || meas > c.max));
+            inputEl.classList.toggle('warn', isWarn);
+            if (printSpan) printSpan.textContent = meas.toFixed(3);
+            if (pvCell) pvCell.textContent = validSpan ? rowData.pv : 'ERR';
+
+            if (validSpan) {
+                if (errCell) {
+                    errCell.textContent = rowData.err + '%';
+                    errCell.style.color = tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)';
+                }
+                if (statusCell) {
+                    if (tolPct !== null) {
+                        const passed = Math.abs(errNum) <= tolPct;
+                        statusCell.textContent = passed ? 'PASS' : 'FAIL';
+                        statusCell.className = 'log-td log-cell-status ' + (passed ? 'pass' : 'fail');
+                    } else {
+                        statusCell.textContent = '-';
+                        statusCell.className = 'log-td log-cell-status';
+                    }
+                }
+            } else {
+                if (errCell) {
+                    errCell.textContent = '-';
+                    errCell.style.color = 'var(--text3)';
+                }
+                if (statusCell) {
+                    statusCell.textContent = '-';
+                    statusCell.className = 'log-td log-cell-status';
+                }
             }
         }
-    });
-    logRebuildTable();
-    logSaveLogs();
-}
-function logAppendRow(l, idx) {
-    const body = log$('log-logBody'),
-          row = body.insertRow(-1);
-    row.className = 'log-tr';
-    const tolPct = logTolToPct();
-    const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
-    const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
-    const errNum = hasErr ? parseFloat(l.err) : NaN;
-    let status = '-', statusClass = '';
-    if (hasMeas && hasErr && tolPct !== null) {
-        const passed = Math.abs(errNum) <= tolPct;
-        status = passed ? 'PASS' : 'FAIL';
-        statusClass = passed ? 'pass' : 'fail';
-    }
-    const stateCode = (l.state === 'AL') ? 'AL' : 'AF';
-    const stateClass = (stateCode === 'AL') ? 'al' : 'af';
-    const measDisplay = hasMeas ? calcToNum(l.meas).toFixed(3) : '';
-    const measPrint = hasMeas ? measDisplay : '-';
-    const pvDisplay = (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-';
-    const targetDisplay = (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-';
-    const errDisplay = (hasMeas && hasErr) ? (l.err + '%') : '-';
-    const errColor = (hasMeas && hasErr)
-        ? (tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)')
-        : 'var(--text3)';
-    const m = log$('log-vMode').value;
-    const c = logClampMap[m];
-    const isWarn = hasMeas && c && (calcToNum(l.meas) < c.min || calcToNum(l.meas) > c.max);
 
-    row.innerHTML =
-        `<td class="log-td ${stateClass}">${stateCode}</td>` +
-        `<td class="log-td">${escapeHtml(l.dir)}</td>` +
-        `<td class="log-td">${escapeHtml(l.act)}</td>` +
-        `<td class="log-td">` +
-            `<input type="text" class="log-cell-meas${isWarn ? ' warn' : ''}" value="${escapeHtml(measDisplay)}" placeholder="0.000" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" ` +
-            `oninput="logOnRowMeasInput(${idx},this)" onblur="logOnRowMeasBlur(${idx},this)" onkeydown="logOnRowMeasKey(event,${idx})">` +
-            `<span class="log-cell-meas-print">${escapeHtml(measPrint)}</span>` +
-        `</td>` +
-        `<td class="log-td log-cell-pv">${pvDisplay}</td>` +
-        `<td class="log-td log-cell-target">${targetDisplay}</td>` +
-        `<td class="log-td log-cell-err" style="color:${errColor}">${errDisplay}</td>` +
-        `<td class="log-td log-cell-status ${statusClass}">${status}</td>` +
-        `<td class="log-td log-no-print"><button class="log-btn-del-box" onclick="logDeleteRow(${idx})">x</button></td>`;
-}
-function logDeleteRow(idx) {
-    vibrate(20);
-    logData.splice(idx, 1);
-    logSaveLogs();
-    logRebuildTable();
-    logDrawChart();
-}
-function logSyncConfigFromConverter(silent) {
-    const cLrv = calcToNum(calc$('lrv').value);
-    const cUrv = calcToNum(calc$('urv').value);
-    if (isNaN(cLrv) || isNaN(cUrv) || cUrv <= cLrv) {
-        return false;
-    }
-    const sm = calc$('sm').value;
-    const fm = calc$('fm').value;
-    let targetMode = 'ma';
-    if (sm === 'pt' || sm === 'tk' || sm === 'ts') targetMode = sm;
-    else if (fm === 'dp' || fm === 'ol' || fm === 'gs') targetMode = 'dp-flow';
-    log$('log-vMode').value = targetMode;
-    log$('log-lrv').value = calc$('lrv').value;
-    log$('log-urv').value = calc$('urv').value;
-    if (targetMode === 'ma' || targetMode === 'dp-flow') {
-        log$('log-unit').value = calc$('unit').value;
-    }
-    if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
-    if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
-    logChgMode(true);
-    if (!silent) showToast('Synced config from Converter');
-    return true;
-}
-function logOrderRefPoints(pts, dir) {
-    if (pts.length <= 1) return pts.slice();
-    let isAsc = true, isDesc = true;
-    for (let i = 1; i < pts.length; i++) {
-        if (pts[i].value < pts[i - 1].value) isAsc = false;
-        if (pts[i].value > pts[i - 1].value) isDesc = false;
-    }
-    if (dir === 'down') {
-        if (isDesc && !isAsc) return pts.slice();
-        return pts.slice().reverse();
-    }
-    if (isDesc && !isAsc) return pts.slice().reverse();
-    return pts.slice();
-}
-function logImportRefTable() {
-    vibrate(25);
-    const res = calcGetRefTablePoints();
-    if (!res.ok) {
-        showToast(res.reason);
-        return;
-    }
-    logSyncConfigFromConverter(true);
-    if (!logValidateRange()) {
-        showToast('Set valid LRV & URV in Converter or Verification Log first');
-        return;
+        logUpdateTableWarn();
+        logUpdateLiveMetrics();
+        logSaveLogs();
+        logDrawChart();
     }
 
-    const ordered = logOrderRefPoints(res.points, logCurrentDir);
-    const stateCode = logCurrentState === 'found' ? 'AF' : 'AL';
-    const dirChar = logCurrentDir === 'up' ? '▲' : '▼';
-    const startIdx = logData.length;
+    function logOnRowMeasBlur(idx, inputEl) {
+        const rowData = logData[idx];
+        if (!rowData) return;
+        const meas = calcToNum(inputEl.value);
+        if (isNaN(meas)) {
+            inputEl.value = '';
+            rowData.meas = '';
+            rowData.pv = '';
+            rowData.err = '';
+            logOnRowMeasInput(idx, inputEl);
+            return;
+        }
+        // rowData.meas sudah diisi saat mengetik; jangan timpa dengan versi 3 desimal
+        inputEl.value = meas.toFixed(3);
+        const tr = inputEl.closest('tr');
+        const printSpan = tr?.querySelector('.log-cell-meas-print');
+        if (printSpan) printSpan.textContent = meas.toFixed(3);
+        logSaveLogs();
+    }
 
-    ordered.forEach(pt => {
-        const ideal = logGetTarget(pt.value);
+    function logOnRowMeasKey(e, idx) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
+            if (inputs[idx + 1]) {
+                inputs[idx + 1].focus();
+                inputs[idx + 1].select();
+            } else {
+                e.target.blur();
+            }
+        }
+    }
+
+    function logRecalcAllRows() {
+        if (!logData.length) return;
+        const lrv = calcToNum(log$('log-lrv').value);
+        const urv = calcToNum(log$('log-urv').value);
+        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) return;
+        const s = urv - lrv;
+        logData.forEach(l => {
+            const act = parseFloat(l.act);
+            const ideal = logGetTarget(act);
+            if (!isNaN(ideal)) l.target = ideal.toFixed(4);
+            const meas = (l.meas !== '' && l.meas !== undefined) ? calcToNum(l.meas) : NaN;
+            if (!isNaN(meas)) {
+                const pv = logGetPV(meas);
+                l.pv = isNaN(pv) ? '' : pv.toFixed(3);
+                l.err = isNaN(pv) ? '' : (((pv - act) / s) * 100).toFixed(3);
+            }
+        });
+        logRebuildTable();
+        logSaveLogs();
+    }
+
+    function logAppendRow(l, idx) {
+        const body = log$('log-logBody'),
+              row = body.insertRow(-1);
+        row.className = 'log-tr';
+        const tolPct = logTolToPct();
+        const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
+        const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
+        const errNum = hasErr ? parseFloat(l.err) : NaN;
+        let status = '-', statusClass = '';
+        if (hasMeas && hasErr && tolPct !== null) {
+            const passed = Math.abs(errNum) <= tolPct;
+            status = passed ? 'PASS' : 'FAIL';
+            statusClass = passed ? 'pass' : 'fail';
+        }
+        const stateCode = (l.state === 'AL') ? 'AL' : 'AF';
+        const stateClass = (stateCode === 'AL') ? 'al' : 'af';
+        const measDisplay = hasMeas ? calcToNum(l.meas).toFixed(3) : '';
+        const measPrint = hasMeas ? measDisplay : '-';
+        const pvDisplay = (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-';
+        const targetDisplay = (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-';
+        const errDisplay = (hasMeas && hasErr) ? (l.err + '%') : '-';
+        const errColor = (hasMeas && hasErr)
+            ? (tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)')
+            : 'var(--text3)';
+        const m = log$('log-vMode').value;
+        const c = logClampMap[m];
+        const isWarn = hasMeas && c && (calcToNum(l.meas) < c.min || calcToNum(l.meas) > c.max);
+
+        row.innerHTML =
+            `<td class="log-td ${stateClass}">${stateCode}</td>` +
+            `<td class="log-td">${escapeHtml(l.dir)}</td>` +
+            `<td class="log-td">${escapeHtml(l.act)}</td>` +
+            `<td class="log-td">` +
+                `<input type="text" class="log-cell-meas${isWarn ? ' warn' : ''}" value="${escapeHtml(measDisplay)}" placeholder="0.000" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">` +
+                `<span class="log-cell-meas-print">${escapeHtml(measPrint)}</span>` +
+            `</td>` +
+            `<td class="log-td log-cell-pv">${pvDisplay}</td>` +
+            `<td class="log-td log-cell-target">${targetDisplay}</td>` +
+            `<td class="log-td log-cell-err" style="color:${errColor}">${errDisplay}</td>` +
+            `<td class="log-td log-cell-status ${statusClass}">${status}</td>` +
+            `<td class="log-td log-no-print"><button class="log-btn-del-box">x</button></td>`;
+
+        const input = row.querySelector('.log-cell-meas');
+        input.addEventListener('input', () => logOnRowMeasInput(idx, input));
+        input.addEventListener('blur', () => logOnRowMeasBlur(idx, input));
+        input.addEventListener('keydown', e => logOnRowMeasKey(e, idx));
+        row.querySelector('.log-btn-del-box').addEventListener('click', () => logDeleteRow(idx));
+    }
+
+    function logDeleteRow(idx) {
+        vibrate(20);
+        logData.splice(idx, 1);
+        logSaveLogs();
+        logRebuildTable();
+        logDrawChart();
+    }
+
+    function logComputeSummaryMetrics() {
+        const filled = logData.filter(d => d.meas !== '' && d.meas !== undefined && d.err !== '' && d.err !== undefined && !isNaN(parseFloat(d.err)));
+        const afRows = filled.filter(d => (d.state || 'AF') === 'AF');
+        const alRows = filled.filter(d => d.state === 'AL');
+        const tolPct = logTolToPct();
+        const maxAbsErr = filled.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
+
+        let maxHyst = 0, hasHyst = false;
+        const ups = filled.filter(d => d.dir === '▲');
+        const downs = filled.filter(d => d.dir === '▼');
+        ups.forEach(u => {
+            downs.forEach(dw => {
+                if ((u.state || 'AF') === (dw.state || 'AF') && Math.abs(parseFloat(u.act) - parseFloat(dw.act)) < 1e-3) {
+                    hasHyst = true;
+                    maxHyst = Math.max(maxHyst, Math.abs(parseFloat(u.err) - parseFloat(dw.err)));
+                }
+            });
+        });
+
+        const evalSet = rows => {
+            if (rows.length === 0 || tolPct === null) return null;
+            const pass = rows.filter(r => Math.abs(parseFloat(r.err)) <= tolPct).length;
+            return { pass, total: rows.length, allPass: pass === rows.length };
+        };
+
+        return {
+            total: filled.length, rowCount: logData.length, tolPct, maxAbsErr, maxHyst, hasHyst,
+            afEval: evalSet(afRows), alEval: evalSet(alRows), allEval: evalSet(filled)
+        };
+    }
+
+    function logUpdateLiveMetrics() {
+        const box = log$('log-liveMetrics');
+        if (!box) return;
+        if (logData.length === 0) {
+            box.style.display = 'none';
+            return;
+        }
+        const m = logComputeSummaryMetrics();
+        box.style.display = 'flex';
+        const afTxt = m.afEval ? `${m.afEval.pass}/${m.afEval.total}` : '—';
+        const alTxt = m.alEval ? `${m.alEval.pass}/${m.alEval.total}` : '—';
+        box.innerHTML =
+            `<div><div style="font-size:8.5px;color:var(--text3);">MAX ERR</div><div style="font-weight:bold;">${m.total > 0 ? m.maxAbsErr.toFixed(3) + '%' : '—'}</div></div>` +
+            `<div><div style="font-size:8.5px;color:var(--text3);">HYSTERESIS</div><div style="font-weight:bold;color:var(--blue);">${m.hasHyst ? m.maxHyst.toFixed(3) + '%' : 'N/A'}</div></div>` +
+            `<div><div style="font-size:8.5px;color:var(--text3);">AS FOUND</div><div style="font-weight:bold;color:${!m.afEval ? 'var(--text3)' : m.afEval.allPass ? 'var(--green)' : 'var(--red)'};">${afTxt}</div></div>` +
+            `<div><div style="font-size:8.5px;color:var(--text3);">AS LEFT</div><div style="font-weight:bold;color:${!m.alEval ? 'var(--text3)' : m.alEval.allPass ? 'var(--green)' : 'var(--red)'};">${alTxt}</div></div>`;
+    }
+
+
+    /* ====================================================================
+       18. LOG - IMPORT, INPUT DATA & AUTO STEP
+       ==================================================================== */
+    function logSyncConfigFromConverter(silent) {
+        const cLrv = calcToNum(calc$('lrv').value);
+        const cUrv = calcToNum(calc$('urv').value);
+        if (isNaN(cLrv) || isNaN(cUrv) || cUrv <= cLrv) {
+            return false;
+        }
+        const sm = calc$('sm').value;
+        const fm = calc$('fm').value;
+        let targetMode = 'ma';
+        if (sm === 'pt' || sm === 'tk' || sm === 'ts') targetMode = sm;
+        else if (isFlowMode(fm)) targetMode = 'dp-flow';
+        log$('log-vMode').value = targetMode;
+        log$('log-lrv').value = calc$('lrv').value;
+        log$('log-urv').value = calc$('urv').value;
+        if (targetMode === 'ma' || targetMode === 'dp-flow') {
+            log$('log-unit').value = calc$('unit').value;
+        }
+        if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
+        if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
+        logChgMode(true);
+        if (!silent) showToast('Synced config from Converter');
+        return true;
+    }
+
+    function logOrderRefPoints(pts, dir) {
+        if (pts.length <= 1) return pts.slice();
+        let isAsc = true, isDesc = true;
+        for (let i = 1; i < pts.length; i++) {
+            if (pts[i].value < pts[i - 1].value) isAsc = false;
+            if (pts[i].value > pts[i - 1].value) isDesc = false;
+        }
+        if (dir === 'down') {
+            if (isDesc && !isAsc) return pts.slice();
+            return pts.slice().reverse();
+        }
+        if (isDesc && !isAsc) return pts.slice().reverse();
+        return pts.slice();
+    }
+
+    function logImportRefTable() {
+        vibrate(25);
+        const res = calcGetRefTablePoints();
+        if (!res.ok) {
+            showToast(res.reason);
+            return;
+        }
+        logSyncConfigFromConverter(true);
+        if (!logValidateRange()) {
+            showToast('Set valid LRV & URV in Converter or Verification Log first');
+            return;
+        }
+
+        const ordered = logOrderRefPoints(res.points, logCurrentDir);
+        const stateCode = logCurrentState === 'found' ? 'AF' : 'AL';
+        const dirChar = logCurrentDir === 'up' ? '▲' : '▼';
+        const startIdx = logData.length;
+
+        ordered.forEach(pt => {
+            const ideal = logGetTarget(pt.value);
+            logData.push({
+                state: stateCode,
+                dir: dirChar,
+                act: pt.value,
+                meas: '',
+                pv: '',
+                target: !isNaN(ideal) ? ideal.toFixed(4) : '',
+                err: ''
+            });
+        });
+
+        logSaveLogs();
+        logRebuildTable();
+        logDrawChart();
+
+        const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
+        if (inputs[startIdx]) {
+            inputs[startIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => inputs[startIdx].focus(), 180);
+        }
+
+        if ((res.fmMode === 'ol' || res.fmMode === 'gs') && Math.abs(res.cf - 1) > 1e-4) {
+            showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}, CF ×${res.cf.toFixed(3)})`);
+        } else {
+            showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}) to Log`);
+        }
+    }
+
+    function logAddLog() {
+        vibrate(25);
+        if (!logValidateRange()) {
+            showToast('LRV & URV invalid (URV > LRV)');
+            return;
+        }
+        const act = calcToNum(log$('log-actIn').value),
+              meas = calcToNum(log$('log-maMeasured').value);
+        if (isNaN(act) || isNaN(meas)) {
+            showToast('Fill Input Reference & Measured Output');
+            return;
+        }
+        const ideal = logGetTarget(act),
+              pv = logGetPV(meas);
+        if (isNaN(ideal) || isNaN(pv)) return;
+        const s = logGetSpan();
+        if (isNaN(s) || s <= 0) {
+            showToast('Span must be > 0');
+            return;
+        }
+        const err = ((pv - act) / s) * 100;
         logData.push({
-            state: stateCode,
-            dir: dirChar,
-            act: pt.value,
-            meas: '',
-            pv: '',
-            target: !isNaN(ideal) ? ideal.toFixed(4) : '',
-            err: ''
+            state: logCurrentState === 'found' ? 'AF' : 'AL',
+            dir: logCurrentDir === 'up' ? '▲' : '▼',
+            act: act,
+            meas: meas.toFixed(4),
+            pv: pv.toFixed(3),
+            target: ideal.toFixed(4),
+            err: err.toFixed(3)
         });
-    });
-
-    logSaveLogs();
-    logRebuildTable();
-    logDrawChart();
-
-    const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
-    if (inputs[startIdx]) {
-        inputs[startIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => inputs[startIdx].focus(), 180);
-    }
-
-    if ((res.fmMode === 'ol' || res.fmMode === 'gs') && Math.abs(res.cf - 1) > 1e-4) {
-        showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}, CF ×${res.cf.toFixed(3)})`);
-    } else {
-        showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}) to Log`);
-    }
-}
-function logComputeSummaryMetrics() {
-    const filled = logData.filter(d => d.meas !== '' && d.meas !== undefined && d.err !== '' && d.err !== undefined && !isNaN(parseFloat(d.err)));
-    const afRows = filled.filter(d => (d.state || 'AF') === 'AF');
-    const alRows = filled.filter(d => d.state === 'AL');
-    const tolPct = logTolToPct();
-    const maxAbsErr = filled.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
-
-    let maxHyst = 0, hasHyst = false;
-    const ups = filled.filter(d => d.dir === '▲');
-    const downs = filled.filter(d => d.dir === '▼');
-    ups.forEach(u => {
-        downs.forEach(dw => {
-            if ((u.state || 'AF') === (dw.state || 'AF') && Math.abs(parseFloat(u.act) - parseFloat(dw.act)) < 1e-3) {
-                hasHyst = true;
-                maxHyst = Math.max(maxHyst, Math.abs(parseFloat(u.err) - parseFloat(dw.err)));
-            }
-        });
-    });
-
-    const evalSet = rows => {
-        if (rows.length === 0 || tolPct === null) return null;
-        const pass = rows.filter(r => Math.abs(parseFloat(r.err)) <= tolPct).length;
-        return { pass, total: rows.length, allPass: pass === rows.length };
-    };
-
-    return {
-        total: filled.length, rowCount: logData.length, tolPct, maxAbsErr, maxHyst, hasHyst,
-        afEval: evalSet(afRows), alEval: evalSet(alRows), allEval: evalSet(filled)
-    };
-}
-function logUpdateLiveMetrics() {
-    const box = log$('log-liveMetrics');
-    if (!box) return;
-    if (logData.length === 0) {
-        box.style.display = 'none';
-        return;
-    }
-    const m = logComputeSummaryMetrics();
-    box.style.display = 'flex';
-    const afTxt = m.afEval ? `${m.afEval.pass}/${m.afEval.total}` : '—';
-    const alTxt = m.alEval ? `${m.alEval.pass}/${m.alEval.total}` : '—';
-    box.innerHTML =
-        `<div><div style="font-size:8.5px;color:var(--text3);">MAX ERR</div><div style="font-weight:bold;">${m.total > 0 ? m.maxAbsErr.toFixed(3) + '%' : '—'}</div></div>` +
-        `<div><div style="font-size:8.5px;color:var(--text3);">HYSTERESIS</div><div style="font-weight:bold;color:var(--blue);">${m.hasHyst ? m.maxHyst.toFixed(3) + '%' : 'N/A'}</div></div>` +
-        `<div><div style="font-size:8.5px;color:var(--text3);">AS FOUND</div><div style="font-weight:bold;color:${!m.afEval ? 'var(--text3)' : m.afEval.allPass ? 'var(--green)' : 'var(--red)'};">${afTxt}</div></div>` +
-        `<div><div style="font-size:8.5px;color:var(--text3);">AS LEFT</div><div style="font-weight:bold;color:${!m.alEval ? 'var(--text3)' : m.alEval.allPass ? 'var(--green)' : 'var(--red)'};">${alTxt}</div></div>`;
-}
-
-function logValidateRange() {
-    const lrv = calcToNum(log$('log-lrv').value),
-          urv = calcToNum(log$('log-urv').value);
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-        log$('log-validationMsg').style.display = 'block';
-        return false;
-    }
-    log$('log-validationMsg').style.display = 'none';
-    return true;
-}
-function logGetSpan() {
-    const lrv = calcToNum(log$('log-lrv').value),
-          urv = calcToNum(log$('log-urv').value);
-    if (isNaN(lrv) || isNaN(urv)) return NaN;
-    return urv - lrv;
-}
-function logChgMode(preserveUnit) {
-    vibrate(15);
-    const m = log$('log-vMode').value;
-    log$('log-cjRow').style.display = (m === 'tk' || m === 'ts') ? 'flex' : 'none';
-    if (log$('log-leadRow')) log$('log-leadRow').style.display = (m === 'pt') ? 'flex' : 'none';
-    const unitInput = log$('log-unit');
-    const wasLocked = unitInput.disabled;
-    if (m === 'ma' || m === 'dp-flow') {
-        unitInput.disabled = false;
-        unitInput.style.background = 'var(--input)';
-        unitInput.style.borderColor = 'var(--border2)';
-        if (!preserveUnit && wasLocked && (unitInput.value === '°C' || unitInput.value === 'Ω' || unitInput.value === 'mV')) {
-            unitInput.value = '';
-        }
-    } else {
-        unitInput.value = '°C';
-        unitInput.disabled = true;
-        unitInput.style.background = 'var(--card)';
-        unitInput.style.borderColor = 'var(--gold)';
-    }
-    log$('log-clampMsg').innerText = logGetClampMsg();
-    logUpdateTolUnit();
-    logUpd();
-    logRecalcAllRows();
-    logDrawChart();
-    logSaveSettings();
-}
-function logGetClampMsg() {
-    const m = log$('log-vMode').value,
-          c = logClampMap[m];
-    let msg = c ? `Sensor range: ${c.min}–${c.max} ${c.unit}` : '';
-    if (m === 'tk' || m === 'ts') {
-        msg += ` | CJC: ${logGetCJ().toFixed(1)}°C`;
-    } else if (m === 'pt') {
-        const lVal = logGetLead();
-        if (lVal !== 0) msg += ` | Lead: ${lVal.toFixed(2)}Ω`;
-    }
-    return msg;
-}
-function logGetTarget(act) {
-    const m = log$('log-vMode').value;
-    const lrv = calcToNum(log$('log-lrv').value);
-    const s = logGetSpan();
-    if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
-    if (m === 'ma') return ((act - lrv) / s) * 16 + 4;
-    if (m === 'dp-flow') {
-        const f = (act - lrv) / s;
-        const sign = f >= 0 ? 1 : -1;
-        return 4 + sign * f * f * 16;
-    }
-    if (m === 'pt') return calcPT100_TtoR(act, logGetLead());
-    if (m === 'tk' || m === 'ts') return calcSensorTempToRaw(m, act, logGetCJ(), 0);
-    return NaN;
-}
-function logGetPV(meas) {
-    const m = log$('log-vMode').value;
-    const lrv = calcToNum(log$('log-lrv').value);
-    const s = logGetSpan();
-    if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
-    if (m === 'ma') return ((meas - 4) / 16) * s + lrv;
-    if (m === 'dp-flow') {
-        const frac = (meas - 4) / 16;
-        const root = frac >= 0 ? Math.sqrt(frac) : -Math.sqrt(-frac);
-        return lrv + root * s;
-    }
-    if (m === 'pt') return calcPT100_RtoT(meas, logGetLead());
-    if (m === 'tk' || m === 'ts') return calcSensorRawToTemp(m, meas, logGetCJ(), 0);
-    return NaN;
-}
-function logUpd() {
-    const m = log$('log-vMode').value,
-          act = calcToNum(log$('log-actIn').value);
-    const unit = logGetDispUnit(),
-          uOut = ((m === 'ma' || m === 'dp-flow') ? 'mA' : m === 'pt' ? 'Ω' : 'mV');
-    log$('log-th-in').innerText = `INPUT (${unit})`;
-    log$('log-th-meas').innerText = `MEAS (${uOut})`;
-    log$('log-th-pv').innerText = `PV (${unit})`;
-    log$('log-th-tar').innerText = `TARGET (${uOut})`;
-    log$('log-clampMsg').innerText = logGetClampMsg();
-
-    if (!logValidateRange()) {
-        log$('log-maIdeal').innerText = 'ERR';
-        return;
-    }
-    if (isNaN(act)) {
-        log$('log-maIdeal').innerText = '---';
-        log$('log-unitIdeal').innerText = uOut;
-        return;
-    }
-    const ideal = logGetTarget(act);
-    if (isNaN(ideal)) {
-        log$('log-maIdeal').innerText = 'ERR';
-        return;
-    }
-    log$('log-maIdeal').innerText = ideal.toFixed(4);
-    log$('log-unitIdeal').innerText = uOut;
-    logConvLive();
-}
-function logConvLive() {
-    const meas = calcToNum(log$('log-maMeasured').value),
-          unit = logGetDispUnit(),
-          m = log$('log-vMode').value,
-          warnEl = log$('log-measWarn');
-    if (isNaN(meas)) {
-        log$('log-convOut').innerText = '';
-        if (warnEl) warnEl.style.display = 'none';
-        return;
-    }
-    const c = logClampMap[m];
-    if (warnEl && c && (meas < c.min || meas > c.max)) {
-        warnEl.textContent = `Warning: ${meas} ${c.unit} outside sensor/NAMUR limit (${c.min}–${c.max} ${c.unit})`;
-        warnEl.style.display = 'block';
-    } else if (warnEl) {
-        warnEl.style.display = 'none';
-    }
-    const pv = logGetPV(meas);
-    log$('log-convOut').innerText = !isNaN(pv) ? '≈ ' + pv.toFixed(3) + ' ' + unit : '';
-}
-function logAddLog() {
-    vibrate(25);
-    if (!logValidateRange()) {
-        showToast('LRV & URV invalid (URV > LRV)');
-        return;
-    }
-    const act = calcToNum(log$('log-actIn').value),
-          meas = calcToNum(log$('log-maMeasured').value);
-    if (isNaN(act) || isNaN(meas)) {
-        showToast('Fill Input Reference & Measured Output');
-        return;
-    }
-    const ideal = logGetTarget(act),
-          pv = logGetPV(meas);
-    if (isNaN(ideal) || isNaN(pv)) return;
-    const s = logGetSpan();
-    if (isNaN(s) || s <= 0) {
-        showToast('Span must be > 0');
-        return;
-    }
-    const err = ((pv - act) / s) * 100;
-    logData.push({
-        state: logCurrentState === 'found' ? 'AF' : 'AL',
-        dir: logCurrentDir === 'up' ? '▲' : '▼',
-        act: act,
-        meas: meas.toFixed(4),
-        pv: pv.toFixed(3),
-        target: ideal.toFixed(4),
-        err: err.toFixed(3)
-    });
-    logAppendRow(logData[logData.length - 1], logData.length - 1);
-    logUpdateTableWarn();
-    logUpdateLiveMetrics();
-    log$('log-actIn').value = '';
-    log$('log-maMeasured').value = '';
-    log$('log-convOut').innerText = '';
-    if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-    logUpd();
-    logSaveLogs();
-    logDrawChart();
-    if (logAutoStepActive) logAdvanceAutoStep();
-}
-
-const LOG_STEPS_UP = [0, 25, 50, 75, 100];
-const LOG_STEPS_DOWN = [100, 75, 50, 25, 0];
-let logAutoStepIdx = -1, logAutoStepActive = false, logActiveSteps = LOG_STEPS_UP;
-function logResetAutoBtn() {
-    const btn = log$('log-btnAuto');
-    btn.innerText = 'AUTO STEP (0%–100%)';
-    btn.classList.remove('running');
-}
-function logAutoStep() {
-    vibrate(20);
-    if (logAutoStepActive) {
-        logAutoStepActive = false;
-        logAutoStepIdx = -1;
+        logAppendRow(logData[logData.length - 1], logData.length - 1);
+        logUpdateTableWarn();
+        logUpdateLiveMetrics();
         log$('log-actIn').value = '';
         log$('log-maMeasured').value = '';
         log$('log-convOut').innerText = '';
-        logResetAutoBtn();
+        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
         logUpd();
-        showToast('Auto Step cancelled');
-        return;
+        logSaveLogs();
+        logDrawChart();
+        if (logAutoStepActive) logAdvanceAutoStep();
     }
-    if (!logValidateRange()) {
-        showToast('URV must be greater than LRV');
-        return;
+
+    function logResetAutoBtn() {
+        const btn = log$('log-btnAuto');
+        btn.innerText = 'AUTO STEP (0%–100%)';
+        btn.classList.remove('running');
     }
-    const lrv = calcToNum(log$('log-lrv').value),
-          s = logGetSpan();
-    if (isNaN(lrv) || isNaN(s) || s <= 0) {
-        showToast('Span must be > 0');
-        return;
+
+    function logAutoStep() {
+        vibrate(20);
+        if (logAutoStepActive) {
+            logAutoStepActive = false;
+            logAutoStepIdx = -1;
+            log$('log-actIn').value = '';
+            log$('log-maMeasured').value = '';
+            log$('log-convOut').innerText = '';
+            logResetAutoBtn();
+            logUpd();
+            showToast('Auto Step cancelled');
+            return;
+        }
+        if (!logValidateRange()) {
+            showToast('URV must be greater than LRV');
+            return;
+        }
+        const lrv = calcToNum(log$('log-lrv').value),
+              s = logGetSpan();
+        if (isNaN(lrv) || isNaN(s) || s <= 0) {
+            showToast('Span must be > 0');
+            return;
+        }
+        logActiveSteps = (logCurrentDir === 'down') ? LOG_STEPS_DOWN : LOG_STEPS_UP;
+        logAutoStepIdx = 0;
+        logAutoStepActive = true;
+        logSetAutoRef(lrv, s, 0);
     }
-    logActiveSteps = (logCurrentDir === 'down') ? LOG_STEPS_DOWN : LOG_STEPS_UP;
-    logAutoStepIdx = 0;
-    logAutoStepActive = true;
-    logSetAutoRef(lrv, s, 0);
-}
-function logSetAutoRef(lrv, s, i) {
-    const ref = Number((lrv + (s * logActiveSteps[i] / 100)).toFixed(4));
-    log$('log-actIn').value = ref;
-    log$('log-maMeasured').value = '';
-    log$('log-convOut').innerText = '';
-    logUpd();
-    const btn = log$('log-btnAuto');
-    btn.innerText = `AUTO STEP ${logActiveSteps[i]}% (${i + 1}/5) — TAP TO STOP`;
-    btn.classList.add('running');
-    log$('log-maMeasured').focus();
-}
-function logAdvanceAutoStep() {
-    const lrv = calcToNum(log$('log-lrv').value),
-          s = logGetSpan();
-    logAutoStepIdx++;
-    if (logAutoStepIdx >= logActiveSteps.length) {
-        logAutoStepActive = false;
-        logAutoStepIdx = -1;
-        logResetAutoBtn();
-        showToast('Auto Step complete (5/5)');
-        return;
+
+    function logSetAutoRef(lrv, s, i) {
+        const ref = Number((lrv + (s * logActiveSteps[i] / 100)).toFixed(4));
+        log$('log-actIn').value = ref;
+        log$('log-maMeasured').value = '';
+        log$('log-convOut').innerText = '';
+        logUpd();
+        const btn = log$('log-btnAuto');
+        btn.innerText = `AUTO STEP ${logActiveSteps[i]}% (${i + 1}/5) — TAP TO STOP`;
+        btn.classList.add('running');
+        log$('log-maMeasured').focus();
     }
-    logSetAutoRef(lrv, s, logAutoStepIdx);
-}let logChartRaf = null;
-function logDrawChart() {
-    if (logChartRaf) cancelAnimationFrame(logChartRaf);
-    logChartRaf = requestAnimationFrame(log_drawChart);
-}
-function log_drawChart() {
-    logChartRaf = null;
-    const cvs = log$('log-errorChart');
-    if (!cvs) return;
-    const ctx = cvs.getContext('2d');
-    const container = cvs.parentElement;
-    const isPrint = window._printing === true;
-    const dpr = isPrint ? 2 : Math.min(window.devicePixelRatio || 1, 3);
-    const w = isPrint ? 560 : Math.max(280, (container.offsetWidth || 360) - 24);
-    const h = isPrint ? 215 : Math.max(165, Math.round(w * 0.44));
 
-    cvs.width = Math.round(w * dpr);
-    cvs.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    function logAdvanceAutoStep() {
+        const lrv = calcToNum(log$('log-lrv').value),
+              s = logGetSpan();
+        logAutoStepIdx++;
+        if (logAutoStepIdx >= logActiveSteps.length) {
+            logAutoStepActive = false;
+            logAutoStepIdx = -1;
+            logResetAutoBtn();
+            showToast('Auto Step complete (5/5)');
+            return;
+        }
+        logSetAutoRef(lrv, s, logAutoStepIdx);
+    }
 
-    const mrg = { top: 18, right: 16, bottom: 28, left: 46 },
-          pw = w - mrg.left - mrg.right,
-          ph = h - mrg.top - mrg.bottom;
 
-    const cs = getComputedStyle(document.documentElement);
-    const colBg = isPrint ? '#ffffff' : (cs.getPropertyValue('--card').trim() || '#15171c');
-    const colBorder = isPrint ? '#000000' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
-    const colGrid = isPrint ? '#dddddd' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
-    const colText = isPrint ? '#333333' : (cs.getPropertyValue('--text3').trim() || '#969da8');
+    /* ====================================================================
+       19. LOG - GRAFIK ERROR
+       ==================================================================== */
+    function logDrawChart() {
+        if (logChartRaf) cancelAnimationFrame(logChartRaf);
+        logChartRaf = requestAnimationFrame(log_drawChart);
+    }
 
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = colBg;
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = colBorder;
-    ctx.lineWidth = isPrint ? 1.5 : 1;
-    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    function log_drawChart() {
+        logChartRaf = null;
+        const cvs = log$('log-errorChart');
+        if (!cvs) return;
+        const ctx = cvs.getContext('2d');
+        const container = cvs.parentElement;
+        const isPrint = logIsPrinting;
+        const dpr = isPrint ? 2 : Math.min(window.devicePixelRatio || 1, 3);
+        const w = isPrint ? 560 : Math.max(280, (container.offsetWidth || 360) - 24);
+        const h = isPrint ? 215 : Math.max(165, Math.round(w * 0.44));
 
-    const validData = logData.filter(d =>
-        d.meas !== '' && d.meas !== undefined &&
-        d.err !== '' && d.err !== undefined &&
-        !isNaN(parseFloat(d.err))
-    );
+        cvs.width = Math.round(w * dpr);
+        cvs.height = Math.round(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const midY = mrg.top + ph / 2;
-    const tolPct = logTolToPct();
-    const maxDataErr = validData.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
-    const maxNeeded = Math.max(maxDataErr * 1.18, (tolPct || 0) * 1.25, 2.0);
-    const yHalfMax = maxNeeded <= 2.5 ? 2.5 : maxNeeded <= 5 ? 5 : maxNeeded <= 10 ? 10 : Math.ceil(maxNeeded / 5) * 5;
-    const yToPx = errPct => midY - (errPct / yHalfMax) * (ph / 2);
+        const mrg = { top: 18, right: 16, bottom: 28, left: 46 },
+              pw = w - mrg.left - mrg.right,
+              ph = h - mrg.top - mrg.bottom;
 
-    ctx.font = '600 9px Inter, sans-serif';
-    ctx.textAlign = 'right';
-    [-yHalfMax, -yHalfMax / 2, 0, yHalfMax / 2, yHalfMax].forEach(v => {
-        const y = yToPx(v);
-        ctx.strokeStyle = v === 0 ? colText : colGrid;
-        ctx.lineWidth = v === 0 ? 0.9 : 0.5;
+        const cs = getComputedStyle(document.documentElement);
+        const colBg = isPrint ? '#ffffff' : (cs.getPropertyValue('--card').trim() || '#15171c');
+        const colBorder = isPrint ? '#000000' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
+        const colGrid = isPrint ? '#dddddd' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
+        const colText = isPrint ? '#333333' : (cs.getPropertyValue('--text3').trim() || '#969da8');
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = colBg;
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = colBorder;
+        ctx.lineWidth = isPrint ? 1.5 : 1;
+        ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+        const validData = logData.filter(d =>
+            d.meas !== '' && d.meas !== undefined &&
+            d.err !== '' && d.err !== undefined &&
+            !isNaN(parseFloat(d.err))
+        );
+
+        const midY = mrg.top + ph / 2;
+        const tolPct = logTolToPct();
+        const maxDataErr = validData.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
+        const maxNeeded = Math.max(maxDataErr * 1.18, (tolPct || 0) * 1.25, 2.0);
+        const yHalfMax = maxNeeded <= 2.5 ? 2.5 : maxNeeded <= 5 ? 5 : maxNeeded <= 10 ? 10 : Math.ceil(maxNeeded / 5) * 5;
+        const yToPx = errPct => midY - (errPct / yHalfMax) * (ph / 2);
+
+        ctx.font = '600 9px Inter, sans-serif';
+        ctx.textAlign = 'right';
+        [-yHalfMax, -yHalfMax / 2, 0, yHalfMax / 2, yHalfMax].forEach(v => {
+            const y = yToPx(v);
+            ctx.strokeStyle = v === 0 ? colText : colGrid;
+            ctx.lineWidth = v === 0 ? 0.9 : 0.5;
+            ctx.beginPath();
+            ctx.moveTo(mrg.left, y);
+            ctx.lineTo(w - mrg.right, y);
+            ctx.stroke();
+
+            ctx.fillStyle = colText;
+            ctx.fillText((v > 0 ? '+' : '') + Number(v.toFixed(2)) + '%', mrg.left - 5, y + 3);
+        });
+
+        if (tolPct !== null && tolPct > 0) {
+            const x1 = mrg.left, x2 = mrg.left + pw;
+            const yTop = yToPx(tolPct), yBot = yToPx(-tolPct);
+            ctx.strokeStyle = '#ff9500';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(x1, yTop); ctx.lineTo(x2, yTop); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(x1, yBot); ctx.lineTo(x2, yBot); ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        ctx.strokeStyle = isPrint ? '#000000' : colText;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(mrg.left, y);
-        ctx.lineTo(w - mrg.right, y);
+        ctx.moveTo(mrg.left, h - mrg.bottom);
+        ctx.lineTo(w - mrg.right, h - mrg.bottom);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(mrg.left, mrg.top);
+        ctx.lineTo(mrg.left, h - mrg.bottom);
         ctx.stroke();
 
-        ctx.fillStyle = colText;
-        ctx.fillText((v > 0 ? '+' : '') + Number(v.toFixed(2)) + '%', mrg.left - 5, y + 3);
-    });
-
-    if (tolPct !== null && tolPct > 0) {
-        const x1 = mrg.left, x2 = mrg.left + pw;
-        const yTop = yToPx(tolPct), yBot = yToPx(-tolPct);
-        ctx.strokeStyle = '#ff9500';
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.moveTo(x1, yTop); ctx.lineTo(x2, yTop); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x1, yBot); ctx.lineTo(x2, yBot); ctx.stroke();
-        ctx.setLineDash([]);
-    }
-
-    ctx.strokeStyle = isPrint ? '#000000' : colText;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(mrg.left, h - mrg.bottom);
-    ctx.lineTo(w - mrg.right, h - mrg.bottom);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(mrg.left, mrg.top);
-    ctx.lineTo(mrg.left, h - mrg.bottom);
-    ctx.stroke();
-
-    if (validData.length === 0) {
-        ctx.fillStyle = colText;
-        ctx.font = '600 11px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(
-            logData.length > 0 ? 'Fill MEAS values in table to plot' : 'No data points recorded',
-            mrg.left + pw / 2,
-            midY - 10
-        );
-        return;
-    }
-
-    const lrv = calcToNum(log$('log-lrv').value), urv = calcToNum(log$('log-urv').value);
-    const hasRange = !isNaN(lrv) && !isNaN(urv) && urv > lrv;
-    const minData = Math.min(...validData.map(d => parseFloat(d.act)));
-    const maxData = Math.max(...validData.map(d => parseFloat(d.act)));
-    const xMin = hasRange ? Math.min(lrv, minData) : minData;
-    const xMax = hasRange ? Math.max(urv, maxData) : maxData;
-    const xSpan = xMax - xMin;
-    const xToPx = actVal => xSpan > 0 ? mrg.left + ((actVal - xMin) / xSpan) * pw : mrg.left + pw / 2;
-
-    ctx.fillStyle = colText;
-    ctx.font = '600 8.5px JetBrains Mono, monospace';
-    ctx.textAlign = 'center';
-    [0, 0.25, 0.5, 0.75, 1].forEach(frac => {
-        const ref = xMin + xSpan * frac;
-        ctx.fillText(ref.toFixed(1), mrg.left + pw * frac, h - 7);
-    });
-
-    const showLabels = validData.length <= 10;
-    const drawSeries = (dirChar, color, labelOffset) => {
-        const pts = validData.filter(d => d.dir === dirChar).slice().sort((a, b) => a.act - b.act);
-        if (pts.length === 0) return;
-        if (pts.length > 1) {
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.6;
-            ctx.beginPath();
-            pts.forEach((d, i) => {
-                const x = xToPx(parseFloat(d.act));
-                const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(parseFloat(d.err))));
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-        }
-        pts.forEach(d => {
-            const x = xToPx(parseFloat(d.act));
-            const errVal = parseFloat(d.err);
-            const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(errVal)));
-            ctx.beginPath();
-            ctx.arc(x, y, 4.2, 0, Math.PI * 2);
-            ctx.fillStyle = color;
-            ctx.fill();
-            ctx.strokeStyle = isPrint ? '#000000' : '#ffffff';
-            ctx.lineWidth = 1.1;
-            ctx.stroke();
-
-            if (showLabels) {
-                ctx.fillStyle = isPrint ? '#000000' : color;
-                ctx.font = '700 8px JetBrains Mono, monospace';
-                ctx.textAlign = 'center';
-                const ly = Math.max(mrg.top + 8, Math.min(h - mrg.bottom - 5, y + labelOffset));
-                ctx.fillText((errVal >= 0 ? '+' : '') + errVal.toFixed(2) + '%', x, ly);
-            }
-        });
-    };
-    drawSeries('▲', '#00d4ff', -8);
-    drawSeries('▼', '#ff3b30', 13);
-}
-
-function logSavePdf() {
-    vibrate(30);
-    const tech = log$('log-tech').value || '-';
-    const tag = log$('log-tag').value || '-';
-    const sn = log$('log-sn').value || '-';
-    const area = log$('log-area').value || '-';
-    const range = (log$('log-lrv').value || '0') + ' to ' + (log$('log-urv').value || '0') + ' ' + (log$('log-unit').value || '');
-    const d = log$('log-date').value;
-    let formattedDate = '-';
-    if (d) {
-        const [y, m, day] = d.split('-');
-        formattedDate = `${day}-${m}-${y}`;
-    }
-
-    log$('log-p-tech').innerText = tech;
-    log$('log-p-tag').innerText = tag;
-    log$('log-p-sn').innerText = sn;
-    log$('log-p-area').innerText = area;
-    log$('log-p-range').innerText = range;
-    log$('log-p-date').innerText = formattedDate;
-
-    const tolVal = logGetTolValue(),
-          tolUnit = logGetTolUnit();
-    const sum = logComputeSummaryMetrics();
-    const toleranceText = tolVal !== null
-        ? `± ${tolVal} ${tolUnit}` + (sum.tolPct !== null ? ` (±${sum.tolPct.toFixed(2)}% Span)` : '')
-        : 'VERIFICATION ONLY';
-
-    if (tolVal !== null) {
-        log$('log-p-tolerance').innerText = toleranceText;
-        log$('log-p-tolerance').style.color = '#000';
-    } else {
-        log$('log-p-tolerance').innerText = 'VERIFICATION ONLY';
-        log$('log-p-tolerance').style.color = '#666';
-    }
-
-    const extraStats = `Max Err: ${sum.maxAbsErr.toFixed(3)}%` + (sum.hasHyst ? ` | Hysteresis: ${sum.maxHyst.toFixed(3)}%` : '');
-    let summaryResultText = 'NO DATA';
-    let summaryOk = null;
-    let summaryDetailText = 'No verification points recorded.';
-
-    if (sum.total === 0) {
-        log$('log-p-summary-result').innerHTML = '<span style="color:#333;">NO DATA</span>';
-        log$('log-p-summary-detail').innerText = summaryDetailText;
-    } else if (sum.tolPct === null) {
-        summaryResultText = 'VERIFICATION ONLY';
-        summaryDetailText = `${sum.total} points recorded | ${extraStats}`;
-        log$('log-p-summary-result').innerHTML = '<span style="color:#333;">VERIFICATION ONLY</span>';
-        log$('log-p-summary-detail').innerHTML = `<span style="color:#333;">${summaryDetailText}</span>`;
-    } else {
-        const finalEval = sum.alEval || sum.afEval || sum.allEval;
-        const ok = finalEval.allPass,
-              pct = Math.round((finalEval.pass / finalEval.total) * 100);
-        const afText = sum.afEval ? `AF: ${sum.afEval.pass}/${sum.afEval.total}` : '';
-        const alText = sum.alEval ? `AL: ${sum.alEval.pass}/${sum.alEval.total}` : '';
-        const splitInfo = [afText, alText].filter(Boolean).join(' · ');
-        summaryOk = ok;
-        summaryResultText = ok ? 'PASSED' : 'FAILED';
-        summaryDetailText = `${splitInfo} (${pct}% within ±${tolVal} ${tolUnit}) | ${extraStats}`;
-        log$('log-p-summary-result').innerHTML = ok ? '<span style="color:#006600;">PASSED</span>' : '<span style="color:#cc0000;">FAILED</span>';
-        log$('log-p-summary-detail').innerHTML = `<span style="color:${ok ? '#006600' : '#cc0000'};">${summaryDetailText}</span>`;
-    }
-    logSaveSettings();
-
-    window._printing = true;
-    log_drawChart();
-    let chartDataUrl = '';
-    try {
-        const cvs = log$('log-errorChart');
-        if (cvs) chartDataUrl = cvs.toDataURL('image/png', 1.0);
-    } catch(e) {}
-    window._printing = false;
-    log_drawChart();
-
-    if (typeof window.exportCalibrationPdf === 'function') {
-        try {
-            const modeSel = log$('log-vMode');
-            const modeLabel = modeSel && modeSel.selectedIndex >= 0 ? modeSel.options[modeSel.selectedIndex].text : modeSel?.value || '';
-            const tolPct = sum.tolPct;
-            const rows = logData.map(l => {
-                const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
-                const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
-                const errNum = hasErr ? parseFloat(l.err) : NaN;
-                const status = (hasMeas && hasErr && tolPct !== null) ? (Math.abs(errNum) <= tolPct ? 'PASS' : 'FAIL') : '-';
-                return {
-                    state: (l.state === 'AL') ? 'AL' : 'AF',
-                    dir: l.dir,
-                    act: String(l.act),
-                    meas: hasMeas ? calcToNum(l.meas).toFixed(3) : '-',
-                    pv: (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-',
-                    target: (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-',
-                    err: (hasMeas && hasErr) ? l.err : '-',
-                    status
-                };
-            });
-            const headers = [
-                'STATE', 'DIR',
-                log$('log-th-in').innerText || 'INPUT',
-                log$('log-th-meas').innerText || 'MEAS',
-                log$('log-th-pv').innerText || 'PV',
-                log$('log-th-tar').innerText || 'TARGET',
-                'ERR', 'STATUS'
-            ];
-            window.exportCalibrationPdf({
-                tech, tag, sn, area, date: formattedDate, modeLabel, range,
-                toleranceText, summaryResult: summaryResultText, summaryOk,
-                summaryDetail: summaryDetailText, headers, rows, chartDataUrl
-            });
-            showToast('PDF downloaded');
+        if (validData.length === 0) {
+            ctx.fillStyle = colText;
+            ctx.font = '600 11px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(
+                logData.length > 0 ? 'Fill MEAS values in table to plot' : 'No data points recorded',
+                mrg.left + pw / 2,
+                midY - 10
+            );
             return;
-        } catch(e) {}
+        }
+
+        const lrv = calcToNum(log$('log-lrv').value), urv = calcToNum(log$('log-urv').value);
+        const hasRange = !isNaN(lrv) && !isNaN(urv) && urv > lrv;
+        const minData = Math.min(...validData.map(d => parseFloat(d.act)));
+        const maxData = Math.max(...validData.map(d => parseFloat(d.act)));
+        const xMin = hasRange ? Math.min(lrv, minData) : minData;
+        const xMax = hasRange ? Math.max(urv, maxData) : maxData;
+        const xSpan = xMax - xMin;
+        const xToPx = actVal => xSpan > 0 ? mrg.left + ((actVal - xMin) / xSpan) * pw : mrg.left + pw / 2;
+
+        ctx.fillStyle = colText;
+        ctx.font = '600 8.5px JetBrains Mono, monospace';
+        ctx.textAlign = 'center';
+        [0, 0.25, 0.5, 0.75, 1].forEach(frac => {
+            const ref = xMin + xSpan * frac;
+            ctx.fillText(ref.toFixed(1), mrg.left + pw * frac, h - 7);
+        });
+
+        const showLabels = validData.length <= 10;
+        const drawSeries = (dirChar, color, labelOffset) => {
+            const pts = validData.filter(d => d.dir === dirChar).slice().sort((a, b) => a.act - b.act);
+            if (pts.length === 0) return;
+            if (pts.length > 1) {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                pts.forEach((d, i) => {
+                    const x = xToPx(parseFloat(d.act));
+                    const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(parseFloat(d.err))));
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            }
+            pts.forEach(d => {
+                const x = xToPx(parseFloat(d.act));
+                const errVal = parseFloat(d.err);
+                const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(errVal)));
+                ctx.beginPath();
+                ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.fill();
+                ctx.strokeStyle = isPrint ? '#000000' : '#ffffff';
+                ctx.lineWidth = 1.1;
+                ctx.stroke();
+
+                if (showLabels) {
+                    ctx.fillStyle = isPrint ? '#000000' : color;
+                    ctx.font = '700 8px JetBrains Mono, monospace';
+                    ctx.textAlign = 'center';
+                    const ly = Math.max(mrg.top + 8, Math.min(h - mrg.bottom - 5, y + labelOffset));
+                    ctx.fillText((errVal >= 0 ? '+' : '') + errVal.toFixed(2) + '%', x, ly);
+                }
+            });
+        };
+        drawSeries('▲', '#00d4ff', -8);
+        drawSeries('▼', '#ff3b30', 13);
     }
 
-    window._printing = true;
-    log_drawChart();
-    setTimeout(() => { window.print(); }, 100);
-    setTimeout(() => { window._printing = false; logDrawChart(); }, 1000);
-}
 
-/* ==================== PRO FIELD UX ENHANCEMENTS ==================== */
-(function initFieldEnhancements() {
-    const st = document.createElement('style');
-    st.textContent = `
-        .sticky-pv-hud{position:fixed;top:10px;left:50%;transform:translate(-50%,-150%);z-index:9990;background:var(--card);border:1.5px solid var(--gold);border-radius:999px;padding:7px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 28px rgba(0,0,0,0.45);cursor:pointer;transition:transform .25s ease,opacity .25s ease;opacity:0;pointer-events:none;max-width:92vw;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
-        .sticky-pv-hud.visible{transform:translate(-50%,0);opacity:1;pointer-events:auto;}
-        .sticky-pv-val{font-size:13px;font-weight:800;color:var(--green);white-space:nowrap;}
-        .sticky-pv-sep{width:1px;height:14px;background:var(--border2);}
-        .sticky-pv-ma{font-size:11.5px;font-weight:700;color:var(--blue);white-space:nowrap;}
-        .sticky-pv-pct{font-size:10.5px;font-weight:700;color:var(--gold);white-space:nowrap;}
-        .ma-stepper-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;}
-        .ma-step-btn{padding:8px 0;background:var(--surface-alt);border:1px solid var(--border2);border-radius:8px;color:var(--blue);font-family:var(--font-mono);font-size:10.5px;font-weight:700;cursor:pointer;transition:all .15s;}
-        .ma-step-btn:hover:not(:disabled){border-color:var(--blue);background:rgba(0,212,255,0.1);}
-        .ma-step-btn:active:not(:disabled){transform:scale(0.95);}
-        .ma-step-btn:disabled{opacity:0.35;cursor:not-allowed;}
-        .copy-host{position:relative;}
-        .copy-mini-btn{position:absolute;top:7px;right:7px;width:26px;height:26px;border-radius:7px;background:var(--surface-alt);border:1px solid var(--border2);color:var(--text3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .18s;z-index:2;}
-        .copy-mini-btn:hover{border-color:var(--gold);color:var(--gold);background:var(--gold-tint);}
-        .sync-conv-btn{width:100%;padding:9px 10px;margin-bottom:10px;background:var(--gold-tint);border:1px dashed var(--gold);border-radius:10px;color:var(--gold);font-family:var(--font-sans);font-size:10px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .2s;}
-        .sync-conv-btn:hover{background:var(--gold);color:var(--active-text);}
-        @media print{.sticky-pv-hud,.copy-mini-btn,.sync-conv-btn{display:none !important;}}
-    `;
-    document.head.appendChild(st);
+    /* ====================================================================
+       20. LOG - CETAK / PDF (pakai window.exportCalibrationPdf bila ada)
+       ==================================================================== */
+    function logSavePdf() {
+        vibrate(30);
+        const tech = log$('log-tech').value || '-';
+        const tag = log$('log-tag').value || '-';
+        const sn = log$('log-sn').value || '-';
+        const area = log$('log-area').value || '-';
+        const range = (log$('log-lrv').value || '0') + ' to ' + (log$('log-urv').value || '0') + ' ' + (log$('log-unit').value || '');
+        const d = log$('log-date').value;
+        let formattedDate = '-';
+        if (d) {
+            const [y, m, day] = d.split('-');
+            formattedDate = `${day}-${m}-${y}`;
+        }
+
+        log$('log-p-tech').innerText = tech;
+        log$('log-p-tag').innerText = tag;
+        log$('log-p-sn').innerText = sn;
+        log$('log-p-area').innerText = area;
+        log$('log-p-range').innerText = range;
+        log$('log-p-date').innerText = formattedDate;
+
+        const tolVal = logGetTolValue(),
+              tolUnit = logGetTolUnit();
+        const sum = logComputeSummaryMetrics();
+        const toleranceText = tolVal !== null
+            ? `± ${tolVal} ${tolUnit}` + (sum.tolPct !== null ? ` (±${sum.tolPct.toFixed(2)}% Span)` : '')
+            : 'VERIFICATION ONLY';
+
+        if (tolVal !== null) {
+            log$('log-p-tolerance').innerText = toleranceText;
+            log$('log-p-tolerance').style.color = '#000';
+        } else {
+            log$('log-p-tolerance').innerText = 'VERIFICATION ONLY';
+            log$('log-p-tolerance').style.color = '#666';
+        }
+
+        const extraStats = `Max Err: ${sum.maxAbsErr.toFixed(3)}%` + (sum.hasHyst ? ` | Hysteresis: ${sum.maxHyst.toFixed(3)}%` : '');
+        let summaryResultText = 'NO DATA';
+        let summaryOk = null;
+        let summaryDetailText = 'No verification points recorded.';
+
+        if (sum.total === 0) {
+            log$('log-p-summary-result').innerHTML = '<span style="color:#333;">NO DATA</span>';
+            log$('log-p-summary-detail').innerText = summaryDetailText;
+        } else if (sum.tolPct === null) {
+            summaryResultText = 'VERIFICATION ONLY';
+            summaryDetailText = `${sum.total} points recorded | ${extraStats}`;
+            log$('log-p-summary-result').innerHTML = '<span style="color:#333;">VERIFICATION ONLY</span>';
+            log$('log-p-summary-detail').innerHTML = `<span style="color:#333;">${escapeHtml(summaryDetailText)}</span>`;
+        } else {
+            const finalEval = sum.alEval || sum.afEval || sum.allEval;
+            const ok = finalEval.allPass,
+                  pct = Math.round((finalEval.pass / finalEval.total) * 100);
+            const afText = sum.afEval ? `AF: ${sum.afEval.pass}/${sum.afEval.total}` : '';
+            const alText = sum.alEval ? `AL: ${sum.alEval.pass}/${sum.alEval.total}` : '';
+            const splitInfo = [afText, alText].filter(Boolean).join(' · ');
+            summaryOk = ok;
+            summaryResultText = ok ? 'PASSED' : 'FAILED';
+            summaryDetailText = `${splitInfo} (${pct}% within ±${tolVal} ${tolUnit}) | ${extraStats}`;
+            log$('log-p-summary-result').innerHTML = ok ? '<span style="color:#006600;">PASSED</span>' : '<span style="color:#cc0000;">FAILED</span>';
+            log$('log-p-summary-detail').innerHTML = `<span style="color:${ok ? '#006600' : '#cc0000'};">${escapeHtml(summaryDetailText)}</span>`;
+        }
+        logSaveSettings();
+
+        logIsPrinting = true;
+        log_drawChart();
+        let chartDataUrl = '';
+        try {
+            const cvs = log$('log-errorChart');
+            if (cvs) chartDataUrl = cvs.toDataURL('image/png', 1.0);
+        } catch(e) {}
+        logIsPrinting = false;
+        log_drawChart();
+
+        if (typeof window.exportCalibrationPdf === 'function') {
+            try {
+                const modeSel = log$('log-vMode');
+                const modeLabel = modeSel && modeSel.selectedIndex >= 0 ? modeSel.options[modeSel.selectedIndex].text : modeSel?.value || '';
+                const tolPct = sum.tolPct;
+                const rows = logData.map(l => {
+                    const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
+                    const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
+                    const errNum = hasErr ? parseFloat(l.err) : NaN;
+                    const status = (hasMeas && hasErr && tolPct !== null) ? (Math.abs(errNum) <= tolPct ? 'PASS' : 'FAIL') : '-';
+                    return {
+                        state: (l.state === 'AL') ? 'AL' : 'AF',
+                        dir: l.dir,
+                        act: String(l.act),
+                        meas: hasMeas ? calcToNum(l.meas).toFixed(3) : '-',
+                        pv: (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-',
+                        target: (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-',
+                        err: (hasMeas && hasErr) ? l.err : '-',
+                        status
+                    };
+                });
+                const headers = [
+                    'STATE', 'DIR',
+                    log$('log-th-in').innerText || 'INPUT',
+                    log$('log-th-meas').innerText || 'MEAS',
+                    log$('log-th-pv').innerText || 'PV',
+                    log$('log-th-tar').innerText || 'TARGET',
+                    'ERR', 'STATUS'
+                ];
+                window.exportCalibrationPdf({
+                    tech, tag, sn, area, date: formattedDate, modeLabel, range,
+                    toleranceText, summaryResult: summaryResultText, summaryOk,
+                    summaryDetail: summaryDetailText, headers, rows, chartDataUrl
+                });
+                showToast('PDF downloaded');
+                return;
+            } catch(e) {}
+        }
+
+        logIsPrinting = true;
+        log_drawChart();
+        setTimeout(() => { window.print(); }, 100);
+        setTimeout(() => { logIsPrinting = false; logDrawChart(); }, 1000);
+    }
+
+
+    /* ====================================================================
+       21. UI TAMBAHAN (HUD, stepper mA, tombol copy/sync, saklar alur rumus)
+       ==================================================================== */
+    function injectStyles() {
+        const addStyle = css => {
+            const st = document.createElement('style');
+            st.textContent = css;
+            document.head.appendChild(st);
+        };
+        addStyle(`
+            .sticky-pv-hud{position:fixed;top:10px;left:50%;transform:translate(-50%,-150%);z-index:9990;background:var(--card);border:1.5px solid var(--gold);border-radius:999px;padding:7px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 28px rgba(0,0,0,0.45);cursor:pointer;transition:transform .25s ease,opacity .25s ease;opacity:0;pointer-events:none;max-width:92vw;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
+            .sticky-pv-hud.visible{transform:translate(-50%,0);opacity:1;pointer-events:auto;}
+            .sticky-pv-val{font-size:13px;font-weight:800;color:var(--green);white-space:nowrap;}
+            .sticky-pv-sep{width:1px;height:14px;background:var(--border2);}
+            .sticky-pv-ma{font-size:11.5px;font-weight:700;color:var(--blue);white-space:nowrap;}
+            .sticky-pv-pct{font-size:10.5px;font-weight:700;color:var(--gold);white-space:nowrap;}
+            .ma-stepper-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;}
+            .ma-step-btn{padding:8px 0;background:var(--surface-alt);border:1px solid var(--border2);border-radius:8px;color:var(--blue);font-family:var(--font-mono);font-size:10.5px;font-weight:700;cursor:pointer;transition:all .15s;}
+            .ma-step-btn:hover:not(:disabled){border-color:var(--blue);background:rgba(0,212,255,0.1);}
+            .ma-step-btn:active:not(:disabled){transform:scale(0.95);}
+            .ma-step-btn:disabled{opacity:0.35;cursor:not-allowed;}
+            .copy-host{position:relative;}
+            .copy-mini-btn{position:absolute;top:7px;right:7px;width:26px;height:26px;border-radius:7px;background:var(--surface-alt);border:1px solid var(--border2);color:var(--text3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .18s;z-index:2;}
+            .copy-mini-btn:hover{border-color:var(--gold);color:var(--gold);background:var(--gold-tint);}
+            .sync-conv-btn{width:100%;padding:9px 10px;margin-bottom:10px;background:var(--gold-tint);border:1px dashed var(--gold);border-radius:10px;color:var(--gold);font-family:var(--font-sans);font-size:10px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .2s;}
+            .sync-conv-btn:hover{background:var(--gold);color:var(--active-text);}
+            @media print{.sticky-pv-hud,.copy-mini-btn,.sync-conv-btn{display:none !important;}}
+        `);
+        addStyle(`
+            body.hide-flow-steps .plc-flow-steps { display: none !important; }
+            .plc-flow-steps:empty { display: none !important; }
+            .flow-switch-row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                margin-top: 8px;
+                padding-top: 7px;
+                border-top: 1px solid var(--border2);
+            }
+            .flow-switch-lbl {
+                font-size: 9.5px;
+                font-weight: 700;
+                letter-spacing: 0.8px;
+                color: var(--text3);
+                text-transform: uppercase;
+            }
+            .flow-switch-btn {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                background: none;
+                border: none;
+                padding: 0;
+                cursor: pointer;
+                color: var(--text3);
+                font-size: 10px;
+                font-weight: 700;
+            }
+            .flow-switch-track {
+                position: relative;
+                width: 34px;
+                height: 18px;
+                border-radius: 999px;
+                background: var(--border2);
+                transition: background 0.2s ease;
+                display: inline-block;
+            }
+            .flow-switch-knob {
+                position: absolute;
+                top: 2px;
+                left: 2px;
+                width: 14px;
+                height: 14px;
+                border-radius: 50%;
+                background: #ffffff;
+                transition: transform 0.2s ease;
+                box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+            }
+            .flow-switch-btn.on { color: var(--green); }
+            .flow-switch-btn.on .flow-switch-track { background: var(--green); }
+            .flow-switch-btn.on .flow-switch-knob { transform: translateX(16px); }
+        `);
+    }
 
     function copyValueText(text) {
         vibrate(15);
@@ -2829,6 +3121,7 @@ function logSavePdf() {
             fallbackCopy(clean, done);
         }
     }
+
     function fallbackCopy(text, cb) {
         try {
             const ta = document.createElement('textarea');
@@ -2844,6 +3137,7 @@ function logSavePdf() {
             showToast('Copy not supported');
         }
     }
+
     function attachCopyBtn(boxId, getTextFn) {
         const box = document.getElementById(boxId);
         if (!box) return;
@@ -2858,23 +3152,35 @@ function logSavePdf() {
         box.appendChild(btn);
     }
 
-    const hud = document.createElement('div');
-    hud.className = 'sticky-pv-hud';
-    hud.id = 'stickyPvHud';
-    hud.innerHTML = '<span class="calc-sim-led normal" id="hudLed"></span><span class="sticky-pv-val" id="hudPv">0.00</span><span class="sticky-pv-sep"></span><span class="sticky-pv-ma" id="hudMa">4.000 mA</span><span class="sticky-pv-pct" id="hudPct">0.0%</span>';
-    hud.onclick = () => {
-        vibrate(10);
-        const rb = document.getElementById('resBox');
-        if (rb) rb.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    };
-    document.body.appendChild(hud);
+    function initStickyHud() {
+        const hud = document.createElement('div');
+        hud.className = 'sticky-pv-hud';
+        hud.id = 'stickyPvHud';
+        hud.innerHTML = '<span class="calc-sim-led normal" id="hudLed"></span><span class="sticky-pv-val" id="hudPv">0.00</span><span class="sticky-pv-sep"></span><span class="sticky-pv-ma" id="hudMa">4.000 mA</span><span class="sticky-pv-pct" id="hudPct">0.0%</span>';
+        hud.onclick = () => {
+            vibrate(10);
+            const rb = document.getElementById('resBox');
+            if (rb) rb.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
+        document.body.appendChild(hud);
+        hudElement = hud;
 
-    let resOutOfView = false;
-    window._updateStickyPvHud = function() {
+        const resBox = document.getElementById('resBox');
+        if (resBox && 'IntersectionObserver' in window) {
+            const obs = new IntersectionObserver(entries => {
+                hudResultOutOfView = !entries[0].isIntersecting;
+                updateStickyPvHud();
+            }, { threshold: 0.1 });
+            obs.observe(resBox);
+        }
+    }
+
+    function updateStickyPvHud() {
+        if (!hudElement) return;
         const calcTab = document.getElementById('tab-calc');
         const isCalcActive = calcTab && calcTab.classList.contains('active');
-        if (!isCalcActive || !resOutOfView) {
-            hud.classList.remove('visible');
+        if (!isCalcActive || !hudResultOutOfView) {
+            hudElement.classList.remove('visible');
             return;
         }
         const pvTxt = (calcEl.pvVal?.innerText || '0.00') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : '');
@@ -2886,345 +3192,308 @@ function logSavePdf() {
         document.getElementById('hudPct').textContent = pctTxt.includes('|') ? pctTxt.split('|')[1].trim() : pctTxt;
         const hudLed = document.getElementById('hudLed');
         if (hudLed && calcEl.namurLed) hudLed.className = calcEl.namurLed.className;
-        hud.classList.add('visible');
-    };
-
-    const resBox = document.getElementById('resBox');
-    if (resBox && 'IntersectionObserver' in window) {
-        const obs = new IntersectionObserver(entries => {
-            resOutOfView = !entries[0].isIntersecting;
-            window._updateStickyPvHud();
-        }, { threshold: 0.1 });
-        obs.observe(resBox);
+        hudElement.classList.add('visible');
     }
 
-    const btnGrid = document.getElementById('btnGrid');
-    if (btnGrid && btnGrid.parentElement) {
-        const row = document.createElement('div');
-        row.className = 'ma-stepper-row';
-        row.id = 'maStepperRow';
-        [-1, -0.1, 0.1, 1].forEach(delta => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'ma-step-btn';
-            b.textContent = (delta > 0 ? '+' : '') + delta + ' mA';
-            b.onclick = () => {
-                vibrate(12);
-                const smVal = calc$('sm').value;
-                if (calcState.locked1 || (smVal !== 'ma' && smVal !== 'ma-rev')) return;
-                const cur = calcToNum(calcEl.mi.value);
-                const base = isNaN(cur) ? CALC_MA_MIN : cur;
-                const next = calcClamp(base + delta, 3.5, 21.5);
-                calcEl.mi.value = next.toFixed(3);
-                calcOnMiInput();
-            };
-            row.appendChild(b);
-        });
-        btnGrid.parentElement.insertBefore(row, btnGrid);
+    function initMaStepper() {
+        const btnGrid = document.getElementById('btnGrid');
+        if (btnGrid && btnGrid.parentElement) {
+            const row = document.createElement('div');
+            row.className = 'ma-stepper-row';
+            row.id = 'maStepperRow';
+            [-1, -0.1, 0.1, 1].forEach(delta => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'ma-step-btn';
+                b.textContent = (delta > 0 ? '+' : '') + delta + ' mA';
+                b.onclick = () => {
+                    vibrate(12);
+                    const smVal = calc$('sm').value;
+                    if (calcState.locked1 || !isMaMode(smVal)) return;
+                    const cur = calcToNum(calcEl.mi.value);
+                    const base = isNaN(cur) ? CALC_MA_MIN : cur;
+                    const next = calcClamp(base + delta, 3.5, 21.5);
+                    calcEl.mi.value = next.toFixed(3);
+                    calcOnMiInput();
+                };
+                row.appendChild(b);
+            });
+            btnGrid.parentElement.insertBefore(row, btnGrid);
+        }
     }
-    window._syncStepperState = function() {
-        const smVal = calc$('sm').value;
-        const disabled = calcState.locked1 || (smVal !== 'ma' && smVal !== 'ma-rev');
+
+    function calcSyncStepperState() {
+        const disabled = calcState.locked1 || !isMaMode(calc$('sm').value);
         document.querySelectorAll('#maStepperRow .ma-step-btn').forEach(b => b.disabled = disabled);
+    }
+
+    function initCopyButtons() {
+        attachCopyBtn('resBox', () => (calcEl.pvVal?.innerText || '') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : ''));
+        attachCopyBtn('convResultBox', () => (document.getElementById('convResult')?.innerText || '') + ' ' + (document.getElementById('convToUnit')?.innerText || ''));
+        attachCopyBtn('oleoResultBox', () => (document.getElementById('oleoResult')?.innerText || '') + ' kg/m³');
+    }
+
+    function initLogSyncButton() {
+        const logModeSel = document.getElementById('log-vMode');
+        if (logModeSel && logModeSel.parentElement) {
+            const syncBtn = document.createElement('button');
+            syncBtn.type = 'button';
+            syncBtn.className = 'sync-conv-btn';
+            syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
+            syncBtn.onclick = () => {
+                vibrate(20);
+                if (!logSyncConfigFromConverter()) showToast('Set valid LRV & URV in Converter first');
+            };
+            logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
+        }
+    }
+
+    function initFlowStepsSwitch() {
+        const STORAGE_KEY = 'show_flow_steps';
+        let isOn = true;
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved !== null) isOn = (saved === '1');
+        } catch (e) {}
+
+        const buttons = [];
+        function applyState() {
+            document.body.classList.toggle('hide-flow-steps', !isOn);
+            buttons.forEach(btn => {
+                btn.classList.toggle('on', isOn);
+                const txt = btn.querySelector('.flow-switch-txt');
+                if (txt) txt.textContent = isOn ? 'ON' : 'OFF';
+            });
+        }
+
+        function createSwitchRow() {
+            const row = document.createElement('div');
+            row.className = 'flow-switch-row';
+            row.innerHTML = `
+                <span class="flow-switch-lbl">ALUR KONVERSI</span>
+                <button type="button" class="flow-switch-btn">
+                    <span class="flow-switch-track"><span class="flow-switch-knob"></span></span>
+                    <span class="flow-switch-txt">ON</span>
+                </button>
+            `;
+            const btn = row.querySelector('.flow-switch-btn');
+            btn.addEventListener('click', () => {
+                vibrate(15);
+                isOn = !isOn;
+                try { localStorage.setItem(STORAGE_KEY, isOn ? '1' : '0'); } catch (e) {}
+                applyState();
+            });
+            buttons.push(btn);
+            return row;
+        }
+
+        const ppBox = document.getElementById('pp');
+        if (ppBox && !ppBox.querySelector('.flow-switch-row')) {
+            ppBox.appendChild(createSwitchRow());
+        }
+
+        const adcBox = document.getElementById('adcDacInfoBox');
+        if (adcBox) {
+            ensureAdcFlowDisplay(adcBox);
+            if (!adcBox.querySelector('.flow-switch-row')) {
+                adcBox.appendChild(createSwitchRow());
+            }
+        }
+
+        applyState();
+    }
+
+
+    /* ====================================================================
+       22. PWA: SERVICE WORKER & BUBBLE INSTALL
+       ==================================================================== */
+    function initPWA() {
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').then(reg => {
+                    reg.addEventListener('updatefound', () => {
+                        const nw = reg.installing;
+                        if (!nw) return;
+                        nw.addEventListener('statechange', () => {
+                            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                                showToast('App updated! Reload for latest version');
+                            }
+                        });
+                    });
+                }).catch(() => {});
+            });
+        }
+
+        const bubble = document.getElementById('installPWA');
+        const installBtn = document.getElementById('installPwaBtn');
+        const closeBtn = document.getElementById('installPwaClose');
+        const subText = document.getElementById('installPwaSub');
+        if (!bubble || !installBtn || !closeBtn) return;
+
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+        if (isStandalone) return;
+
+        const DISMISS_KEY = 'pwa_install_dismissed_at';
+        try {
+            const lastDismiss = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
+            if (Date.now() - lastDismiss < 24 * 60 * 60 * 1000) return;
+        } catch (e) {}
+
+        let deferredPrompt = null;
+
+        function showBubble() {
+            bubble.classList.add('show');
+        }
+        function hideBubble(saveDismiss) {
+            bubble.classList.remove('show');
+            if (saveDismiss) {
+                try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
+            }
+        }
+
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            if (subText) subText.textContent = 'Akses cepat & mode offline di perangkat';
+            installBtn.style.display = '';
+            setTimeout(showBubble, 800);
+        });
+
+        installBtn.addEventListener('click', async () => {
+            vibrate(15);
+            if (!deferredPrompt) return;
+            deferredPrompt.prompt();
+            const choice = await deferredPrompt.userChoice;
+            deferredPrompt = null;
+            if (choice && choice.outcome === 'accepted') {
+                hideBubble(false);
+                showToast('Installing app...');
+            } else {
+                hideBubble(true);
+            }
+        });
+
+        closeBtn.addEventListener('click', () => {
+            vibrate(10);
+            hideBubble(true);
+        });
+
+        window.addEventListener('appinstalled', () => {
+            deferredPrompt = null;
+            hideBubble(false);
+            showToast('App installed!');
+        });
+
+        const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+        const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+        if (isIOS && isSafari) {
+            installBtn.style.display = 'none';
+            if (subText) subText.textContent = 'Tap Share (↑) lalu "Add to Home Screen"';
+            setTimeout(showBubble, 1200);
+        }
+    }
+
+
+    /* ====================================================================
+       23. API PUBLIK - satu-satunya yang keluar ke global
+       ==================================================================== */
+    // Nama di sini dipakai oleh onclick/oninput di HTML atau script lain.
+    // Fungsi lain bersifat privat sehingga tidak bisa bentrok.
+    const PUBLIC_API = {
+        // tema, tab, modal
+        setTheme, toggleThemeMenu, switchTab, openSpecModal, closeSpecModal,
+        // utilitas
+        vibrate, showToast, escapeHtml, calcToNum, calcSanitizeInput,
+        // konverter tekanan
+        convertUnit, swapConvUnit,
+        // kalkulator
+        calcSp, calcOnMiInput, calcActualToMA, calcOnParamChange, calcOnCjcChange,
+        calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
+        calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
+        calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
+        calcSetCalibMode, calcCalibToRaw, calcMvToTarget, calcApplyCalib,
+        calcToggleRefTable, calcSetRefMode, calcBuildCustomInputs, calcApplyCustomPoints,
+        // log verifikasi
+        logSetDir, logSetState, logSetTolMode, logChgMode, logUpd, logConvLive,
+        logAddLog, logAutoStep, logImportRefTable, logSyncConfigFromConverter,
+        logClearLogs, logResetAll, logDeleteRow, logSavePdf, logSaveSettings,
+        logValidateRange, logRecalcAllRows, logRebuildTable, logDrawChart,
+        logUpdateTolUnit, logUpdateTableWarn, logUpdateLiveMetrics,
+        logOnRowMeasInput, logOnRowMeasBlur, logOnRowMeasKey
     };
 
-    attachCopyBtn('resBox', () => (calcEl.pvVal?.innerText || '') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : ''));
-    attachCopyBtn('convResultBox', () => (document.getElementById('convResult')?.innerText || '') + ' ' + (document.getElementById('convToUnit')?.innerText || ''));
-    attachCopyBtn('oleoResultBox', () => (document.getElementById('oleoResult')?.innerText || '') + ' kg/m³');
-
-    const logModeSel = document.getElementById('log-vMode');
-    if (logModeSel && logModeSel.parentElement) {
-        const syncBtn = document.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'sync-conv-btn';
-        syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
-        syncBtn.onclick = () => {
-            vibrate(20);
-            const sm = calc$('sm').value;
-            const fm = calc$('fm').value;
-            let targetMode = 'ma';
-            if (sm === 'pt' || sm === 'tk' || sm === 'ts') targetMode = sm;
-            else if (fm === 'dp' || fm === 'ol' || fm === 'gs') targetMode = 'dp-flow';
-            log$('log-vMode').value = targetMode;
-            log$('log-lrv').value = calc$('lrv').value;
-            log$('log-urv').value = calc$('urv').value;
-            if (targetMode === 'ma' || targetMode === 'dp-flow') {
-                log$('log-unit').value = calc$('unit').value;
-            }
-            if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
-            if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
-            logChgMode(true);
-            showToast('Synced config from Converter');
-        };
-        logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
+    function exposePublicApi() {
+        window.InstrumentApp = Object.freeze({
+            version: APP_VERSION,
+            ...PUBLIC_API,
+            math: Object.freeze({
+                calcSensorTempToRaw, calcSensorRawToTemp,
+                calcPT100_TtoR, calcPT100_RtoT,
+                calcTcK_TtoV, calcTcK_mVToTemp,
+                calcTcS_TtoV, calcTcS_VtoT
+            })
+        });
+        Object.keys(PUBLIC_API).forEach(name => {
+            if (name in window) console.warn(`[InstrumentApp] nama global bentrok: ${name}`);
+            window[name] = PUBLIC_API[name];
+        });
     }
 
-    let calcClrArmed = false, calcClrTimer = null;
-    setTimeout(() => {
-        const fullCalcClr = window.calcClr;
-        window.calcClr = function() {
-            const btn = document.querySelector('#tab-calc .calc-reset');
-            const span = btn ? btn.querySelector('span') : null;
-            if (!calcClrArmed) {
-                vibrate(25);
-                calcClrArmed = true;
-                if (span) span.textContent = 'TAP AGAIN TO RESET ALL DATA';
-                clearTimeout(calcClrTimer);
-                calcClrTimer = setTimeout(() => {
-                    calcClrArmed = false;
-                    if (span) span.textContent = 'RESET ALL DATA';
-                }, 3500);
-                return;
-            }
-            clearTimeout(calcClrTimer);
-            calcClrArmed = false;
-            if (span) span.textContent = 'RESET ALL DATA';
-            if (typeof fullCalcClr === 'function') fullCalcClr();
-        };
-    }, 0);
-})();
 
-/* ==================== INIT ==================== */
-(function() {
+    /* ====================================================================
+       24. INIT (urutan penting)
+       ==================================================================== */
+    function initCalculator() {
+        const hasSavedCalc = calcLoadState();
+        if (!hasSavedCalc) {
+            calcRefMode = 'custom';
+            document.getElementById('refModeStandard').classList.remove('active');
+            document.getElementById('refModeCustom').classList.add('active');
+            document.getElementById('customRefPanel').style.display = 'block';
+            document.getElementById('standardRefTable').style.display = 'none';
+            document.getElementById('customPointCount').value = '0';
+            calcBuildCustomInputs();
+        } else if (calcRefMode === 'custom') {
+            const hasAnyCustom = [1, 2, 3, 4, 5].some(i => {
+                const el = document.getElementById('customVal' + i);
+                return el && el.value.trim() !== '';
+            });
+            if (hasAnyCustom) calcApplyCustomPoints(true);
+        }
+        calcTglS();
+        calcTglF();
+        calcTglP();
+        calcSetCalibMode(calibMode || 'target');
+        calcScheduleUpdate();
+    }
+
+    function initLog() {
+        log$('log-date').value = todayISO();
+        logLoadSettings();
+        logLoadLogs();
+        logUpdateTolUnit();
+        log$('log-clampMsg').innerText = logGetClampMsg();
+        logChgMode();
+        logDrawChart();
+    }
+
+    function persistAll() {
+        calcSaveState();
+        logSaveSettings();
+        logSaveLogs();
+    }
+
+    exposePublicApi();
+    bindGlobalEvents();
+    injectStyles();
+    initStickyHud();
+    initMaStepper();
+    initCopyButtons();
+    initLogSyncButton();
     loadTheme();
-    const hasSavedCalc = calcLoadState();
-    if (!hasSavedCalc) {
-        calcRefMode = 'custom';
-        document.getElementById('refModeStandard').classList.remove('active');
-        document.getElementById('refModeCustom').classList.add('active');
-        document.getElementById('customRefPanel').style.display = 'block';
-        document.getElementById('standardRefTable').style.display = 'none';
-        document.getElementById('customPointCount').value = '0';
-        calcBuildCustomInputs();
-    } else if (calcRefMode === 'custom') {
-        const hasAnyCustom = [1, 2, 3, 4, 5].some(i => {
-            const el = document.getElementById('customVal' + i);
-            return el && el.value.trim() !== '';
-        });
-        if (hasAnyCustom) calcApplyCustomPoints(true);
-    }
-    calcTglS();
-    calcTglF();
-    calcTglP();
-    calcSetCalibMode(calibMode || 'target');
-    calcScheduleUpdate();
-
-    const t = new Date();
-    log$('log-date').value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-    logLoadSettings();
-    logLoadLogs();
-    logUpdateTolUnit();
-    log$('log-clampMsg').innerText = logGetClampMsg();
-    logChgMode();
-    logDrawChart();
-})();
-window.addEventListener('beforeunload', () => {
-    calcSaveState();
-    logSaveSettings();
-    logSaveLogs();
-});
-
-/* ==================== PWA SERVICE WORKER & INSTALL BUBBLE ==================== */
-(function initPWA() {
-    if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-            navigator.serviceWorker.register('./sw.js').then(reg => {
-                reg.addEventListener('updatefound', () => {
-                    const nw = reg.installing;
-                    if (!nw) return;
-                    nw.addEventListener('statechange', () => {
-                        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-                            showToast('App updated! Reload for latest version');
-                        }
-                    });
-                });
-            }).catch(() => {});
-        });
-    }
-
-    const bubble = document.getElementById('installPWA');
-    const installBtn = document.getElementById('installPwaBtn');
-    const closeBtn = document.getElementById('installPwaClose');
-    const subText = document.getElementById('installPwaSub');
-    if (!bubble || !installBtn || !closeBtn) return;
-
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    if (isStandalone) return;
-
-    const DISMISS_KEY = 'pwa_install_dismissed_at';
-    try {
-        const lastDismiss = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
-        if (Date.now() - lastDismiss < 24 * 60 * 60 * 1000) return;
-    } catch (e) {}
-
-    let deferredPrompt = null;
-
-    function showBubble() {
-        bubble.classList.add('show');
-    }
-    function hideBubble(saveDismiss) {
-        bubble.classList.remove('show');
-        if (saveDismiss) {
-            try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
-        }
-    }
-
-    window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        deferredPrompt = e;
-        if (subText) subText.textContent = 'Akses cepat & mode offline di perangkat';
-        installBtn.style.display = '';
-        setTimeout(showBubble, 800);
-    });
-
-    installBtn.addEventListener('click', async () => {
-        vibrate(15);
-        if (!deferredPrompt) return;
-        deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
-        deferredPrompt = null;
-        if (choice && choice.outcome === 'accepted') {
-            hideBubble(false);
-            showToast('Installing app...');
-        } else {
-            hideBubble(true);
-        }
-    });
-
-    closeBtn.addEventListener('click', () => {
-        vibrate(10);
-        hideBubble(true);
-    });
-
-    window.addEventListener('appinstalled', () => {
-        deferredPrompt = null;
-        hideBubble(false);
-        showToast('App installed!');
-    });
-
-    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-    if (isIOS && isSafari) {
-        installBtn.style.display = 'none';
-        if (subText) subText.textContent = 'Tap Share (↑) lalu "Add to Home Screen"';
-        setTimeout(showBubble, 1200);
-    }
-})();
-/* ==================== TOGGLE SWITCH ALUR RUMUS (PLC & ADC/DAC) ==================== */
-(function initFlowStepsSwitch() {
-    const STORAGE_KEY = 'show_flow_steps';
-    let isOn = true;
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved !== null) isOn = (saved === '1');
-    } catch (e) {}
-
-    const st = document.createElement('style');
-    st.textContent = `
-        body.hide-flow-steps .plc-flow-steps { display: none !important; }
-        .plc-flow-steps:empty { display: none !important; }
-        .flow-switch-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-top: 8px;
-            padding-top: 7px;
-            border-top: 1px solid var(--border2);
-        }
-        .flow-switch-lbl {
-            font-size: 9.5px;
-            font-weight: 700;
-            letter-spacing: 0.8px;
-            color: var(--text3);
-            text-transform: uppercase;
-        }
-        .flow-switch-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: none;
-            border: none;
-            padding: 0;
-            cursor: pointer;
-            color: var(--text3);
-            font-size: 10px;
-            font-weight: 700;
-        }
-        .flow-switch-track {
-            position: relative;
-            width: 34px;
-            height: 18px;
-            border-radius: 999px;
-            background: var(--border2);
-            transition: background 0.2s ease;
-            display: inline-block;
-        }
-        .flow-switch-knob {
-            position: absolute;
-            top: 2px;
-            left: 2px;
-            width: 14px;
-            height: 14px;
-            border-radius: 50%;
-            background: #ffffff;
-            transition: transform 0.2s ease;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-        }
-        .flow-switch-btn.on { color: var(--green); }
-        .flow-switch-btn.on .flow-switch-track { background: var(--green); }
-        .flow-switch-btn.on .flow-switch-knob { transform: translateX(16px); }
-    `;
-    document.head.appendChild(st);
-
-    const buttons = [];
-    function applyState() {
-        document.body.classList.toggle('hide-flow-steps', !isOn);
-        buttons.forEach(btn => {
-            btn.classList.toggle('on', isOn);
-            const txt = btn.querySelector('.flow-switch-txt');
-            if (txt) txt.textContent = isOn ? 'ON' : 'OFF';
-        });
-    }
-
-    function createSwitchRow() {
-        const row = document.createElement('div');
-        row.className = 'flow-switch-row';
-        row.innerHTML = `
-            <span class="flow-switch-lbl">ALUR KONVERSI</span>
-            <button type="button" class="flow-switch-btn">
-                <span class="flow-switch-track"><span class="flow-switch-knob"></span></span>
-                <span class="flow-switch-txt">ON</span>
-            </button>
-        `;
-        const btn = row.querySelector('.flow-switch-btn');
-        btn.addEventListener('click', () => {
-            vibrate(15);
-            isOn = !isOn;
-            try { localStorage.setItem(STORAGE_KEY, isOn ? '1' : '0'); } catch (e) {}
-            applyState();
-        });
-        buttons.push(btn);
-        return row;
-    }
-
-    const ppBox = document.getElementById('pp');
-    if (ppBox && !ppBox.querySelector('.flow-switch-row')) {
-        ppBox.appendChild(createSwitchRow());
-    }
-
-    const adcBox = document.getElementById('adcDacInfoBox');
-    if (adcBox) {
-        if (!document.getElementById('adcDacFlowDisplay')) {
-            const flowEl = document.createElement('div');
-            flowEl.id = 'adcDacFlowDisplay';
-            flowEl.className = 'plc-flow-steps';
-            flowEl.style.textAlign = 'center';
-            adcBox.appendChild(flowEl);
-        }
-        if (!adcBox.querySelector('.flow-switch-row')) {
-            adcBox.appendChild(createSwitchRow());
-        }
-    }
-
-    applyState();
+    initCalculator();
+    initLog();
+    window.addEventListener('beforeunload', persistAll);
+    initPWA();
+    initFlowStepsSwitch();
 })();
