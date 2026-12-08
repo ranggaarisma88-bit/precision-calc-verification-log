@@ -30,7 +30,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.0.3';
+    const APP_VERSION = '2.0.4';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -57,7 +57,9 @@
 
     const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
     const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
-    const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16383;
+    const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16384;
+    // Siemens S7 4-20 mA: modul tetap membaca di luar 0..27648 (under-range / over-range)
+    const CALC_SIEMENS_UNDER = -4864, CALC_SIEMENS_OVER = 32511;
     const CALC_NAMUR = { faultLow: 3.6, low: 3.8, high: 20.5, faultHigh: 21.0 };
     const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
     const CALC_TC_S_LOW = [0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8, 3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17, -1.25068871393e-20, 2.71443176145e-24];
@@ -72,9 +74,9 @@
     const CALC_TC_K_INV_HIGH = [-1.318058e2, 4.830222e1, -1.646031, 5.464731e-2, -9.650715e-4, 8.802193e-6, -3.110810e-8];
 
     const CALC_SENSOR_LIMITS = {
-        pt: { minT: -200, maxT: 850, minRaw: 18.52, maxRaw: 390.48, unit: 'Ω' },
-        tk: { minT: -270, maxT: 1372, minRaw: -6.458, maxRaw: 54.886, unit: 'mV' },
-        ts: { minT: -50, maxT: 1768, minRaw: -0.236, maxRaw: 18.693, unit: 'mV' }
+        pt: { minT: -200, maxT: 850, unit: 'Ω' },
+        tk: { minT: -270, maxT: 1372, unit: 'mV' },
+        ts: { minT: -50, maxT: 1768, unit: 'mV' }
     };
 
     const logClampMap = {
@@ -89,7 +91,8 @@
 
     const CALC_PCT_BUTTONS = {
         linear: [[0, '0%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']],
-        flow: [[0, 'F0%'], [6.25, 'F25%'], [25, 'F50%'], [56.25, 'F75%'], [100, 'F100%']],
+        // Nilai = % FLOW. Pengkuadratan ke % DP dilakukan di calcFlowTargetToMA
+        flow: [[0, 'F0%'], [25, 'F25%'], [50, 'F50%'], [75, 'F75%'], [100, 'F100%']],
         flowBi: [[-100, 'F-100%'], [-50, 'F-50%'], [0, 'F0%'], [50, 'F+50%'], [100, 'F+100%']]
     };
 
@@ -355,9 +358,10 @@
         const fu = f.value, tu = t.value;
         const inBar = v * (pressureToBar[fu] || 1);
         const result = inBar / (pressureToBar[tu] || 1);
-        if (Math.abs(result) < 0.0001 && result !== 0) r.innerText = result.toExponential(4);
-        else if (Math.abs(result) >= 1000000) r.innerText = result.toExponential(4);
-        else r.innerText = parseFloat(result.toFixed(4)).toString();
+        const abs = Math.abs(result);
+        if (result !== 0 && (abs < 0.0001 || abs >= 1000000)) r.innerText = result.toExponential(4);
+        else if (abs < 1) r.innerText = String(Number(result.toPrecision(6))); // 0.00015 jangan jadi 0.0002
+        else r.innerText = String(Number(result.toFixed(4)));
         u.innerText = tu;
         box.classList.add('active');
         calcSaveStateDebounced();
@@ -470,6 +474,19 @@
         const lim = CALC_SENSOR_LIMITS[mode];
         if (!lim || !isFinite(tempC)) return tempC;
         return calcClamp(tempC, lim.minT, lim.maxT);
+    }
+
+    // true bila nilai mentah efektif (sudah dikoreksi lead / CJC) di luar rentang sensor
+    function calcIsOutOfSensorRange(mode, raw, cjcC, leadOhm) {
+        const lim = CALC_SENSOR_LIMITS[mode];
+        if (!lim || !isFinite(raw)) return false;
+        const cj = isFinite(cjcC) ? cjcC : 0;
+        let eff;
+        if (mode === 'pt') eff = raw - (isFinite(leadOhm) ? leadOhm : 0);
+        else eff = raw + (mode === 'tk' ? calcTcK_TtoV(cj) : calcTcS_TtoV(cj));
+        const EPS = 0.0005; // toleransi pembulatan 3 desimal
+        return eff < calcSensorTempToRaw(mode, lim.minT, 0, 0) - EPS ||
+               eff > calcSensorTempToRaw(mode, lim.maxT, 0, 0) + EPS;
     }
 
     function calcSensorTempToRaw(mode, tempC, cjcC, leadOhm) {
@@ -684,6 +701,7 @@
     function calcGetFlowCompensation(fmMode) {
         let cf = 1;
         let rhoRatio = 1; // rasio densitas aktual terhadap desain (ρa / ρd)
+        // 'vol' = volume AKTUAL. Untuk volume standar/normal (Nm³/h, SCFM) pakai 'mass'
         const basis = calc$('flowBasis') ? calc$('flowBasis').value : 'mass';
 
         if (fmMode === 'ol') {
@@ -1167,7 +1185,7 @@
                 if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
                 if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
                 calcEl.pctDisplay.textContent =
-                    'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (flowPctVal * 100).toFixed(1) + '%' +
+                    'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (pvData.flowPct * 100).toFixed(1) + '%' +
                     (pvData.lfcActive ? ' (LFC)' : '');
             }
         } else {
@@ -1202,22 +1220,26 @@
             let reg;
             let rangeText = '';
             let step1 = '';
-            const clampedPct = calcClamp(pctElecUncapped, 0, 1);
-            const pctText = (clampedPct * 100).toFixed(2) + '%';
+            const isSiemens = pbVal === '27648';
+            const usedPct = isSiemens
+                ? calcClamp(pctElecUncapped, CALC_SIEMENS_UNDER / CALC_SIEMENS_MAX, CALC_SIEMENS_OVER / CALC_SIEMENS_MAX)
+                : calcClamp(pctElecUncapped, 0, 1);
+            const pctText = (usedPct * 100).toFixed(2) + '%';
             const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
             const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
-            const isClamped = pctElecUncapped < 0 || pctElecUncapped > 1;
-            const clampTag = isClamped ? ' (clamp)' : '';
+            let clampTag = usedPct !== pctElecUncapped ? ' (clamp)' : '';
+            if (isSiemens && usedPct < 0) clampTag += ' (under-range)';
+            if (isSiemens && usedPct > 1) clampTag += ' (over-range)';
 
             if (pbVal === 'abraw') {
                 const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
-                reg = Math.round(CALC_AB_RAW_LOW + clampedPct * spanRaw);
+                reg = Math.round(CALC_AB_RAW_LOW + usedPct * spanRaw);
                 rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
                 step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
             } else {
                 const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
                 const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
-                reg = Math.round(clampedPct * maxReg);
+                reg = Math.round(usedPct * maxReg);
                 rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
                 step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
             }
@@ -1863,18 +1885,7 @@
         const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
         const temp = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
 
-        const lim = CALC_SENSOR_LIMITS[mode];
-        let isClamped = false;
-        if (lim) {
-            if (mode === 'pt') {
-                const effR = raw - leadVal;
-                isClamped = effR < lim.minRaw || effR > lim.maxRaw;
-            } else {
-                const cjMv = mode === 'tk' ? calcTcK_TtoV(cjcVal) : mode === 'ts' ? calcTcS_TtoV(cjcVal) : 0;
-                const totMv = raw + cjMv;
-                isClamped = totMv < lim.minRaw || totMv > lim.maxRaw;
-            }
-        }
+        const isClamped = calcIsOutOfSensorRange(mode, raw, cjcVal, leadVal);
 
         if (outEl) {
             outEl.value = isNaN(temp) ? '--' : temp.toFixed(3) + ' °C' + (isClamped ? ' (LIMIT)' : '');
@@ -2222,6 +2233,26 @@
         return isNaN(l) ? 0 : l;
     }
 
+    // Nilai terukur di luar batas. Mode sensor dinilai SETELAH koreksi CJC / lead
+    function logIsOutOfLimit(meas) {
+        const m = log$('log-vMode').value;
+        if (m === 'ma') return meas < logClampMap.ma.min || meas > logClampMap.ma.max;
+        return calcIsOutOfSensorRange(m, meas, logGetCJ(), logGetLead());
+    }
+
+    function logLimitNote() {
+        const m = log$('log-vMode').value;
+        if (isTcMode(m)) return ' after CJC';
+        return (m === 'pt' && logGetLead() !== 0) ? ' after lead correction' : '';
+    }
+
+    // Satu-satunya aturan PASS/FAIL (tabel, ringkasan, dan PDF)
+    function logIsPass(errPct, meas, tolPct) {
+        // Di luar rentang sensor PV dijepit ke batas, jadi error bisa tampak 0 -> harus FAIL
+        if (log$('log-vMode').value !== 'ma' && logIsOutOfLimit(calcToNum(meas))) return false;
+        return Math.abs(errPct) <= tolPct + 1e-9; // 1e-9: tepat di batas tetap PASS
+    }
+
     function logSetDir(d) {
         vibrate(15);
         logCurrentDir = d;
@@ -2523,8 +2554,8 @@
             return;
         }
         const c = logClampMap[m];
-        if (warnEl && c && (meas < c.min || meas > c.max)) {
-            warnEl.textContent = `Warning: ${meas} ${c.unit} outside sensor/NAMUR limit (${c.min}–${c.max} ${c.unit})`;
+        if (warnEl && c && logIsOutOfLimit(meas)) {
+            warnEl.textContent = `Warning: ${meas} ${c.unit} outside sensor/NAMUR limit${logLimitNote()} (${c.min}–${c.max} ${c.unit})`;
             warnEl.style.display = 'block';
         } else if (warnEl) {
             warnEl.style.display = 'none';
@@ -2565,12 +2596,12 @@
         logData.forEach((l, i) => {
             if (l.meas === '' || l.meas === undefined) return;
             const v = calcToNum(l.meas);
-            if (!isNaN(v) && (v < c.min || v > c.max)) {
+            if (!isNaN(v) && logIsOutOfLimit(v)) {
                 outRows.push(`#${i + 1}: ${v} ${c.unit}`);
             }
         });
         if (outRows.length > 0) {
-            warnEl.textContent = `Warning outside limit (${c.min}–${c.max} ${c.unit}) → ${outRows.join(', ')}`;
+            warnEl.textContent = `Warning outside limit${logLimitNote()} (${c.min}–${c.max} ${c.unit}) → ${outRows.join(', ')}`;
             warnEl.style.display = 'block';
         } else {
             warnEl.style.display = 'none';
@@ -2588,8 +2619,6 @@
         const ideal = logGetTarget(act);
         if (!isNaN(ideal)) rowData.target = ideal.toFixed(4);
         const tolPct = logTolToPct();
-        const m = log$('log-vMode').value;
-        const c = logClampMap[m];
 
         const pvCell = tr?.querySelector('.log-cell-pv');
         const targetCell = tr?.querySelector('.log-cell-target');
@@ -2623,19 +2652,18 @@
             rowData.pv = validSpan ? pv.toFixed(3) : '';
             rowData.err = validSpan ? errNum.toFixed(3) : '';
 
-            const isWarn = !!(c && (meas < c.min || meas > c.max));
-            inputEl.classList.toggle('warn', isWarn);
+            inputEl.classList.toggle('warn', logIsOutOfLimit(meas));
             if (printSpan) printSpan.textContent = meas.toFixed(3);
             if (pvCell) pvCell.textContent = validSpan ? rowData.pv : 'ERR';
 
             if (validSpan) {
                 if (errCell) {
                     errCell.textContent = rowData.err + '%';
-                    errCell.style.color = tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)';
+                    errCell.style.color = tolPct !== null ? (logIsPass(errNum, meas, tolPct) ? 'var(--green)' : 'var(--red)') : 'var(--text3)';
                 }
                 if (statusCell) {
                     if (tolPct !== null) {
-                        const passed = Math.abs(errNum) <= tolPct;
+                        const passed = logIsPass(errNum, meas, tolPct);
                         statusCell.textContent = passed ? 'PASS' : 'FAIL';
                         statusCell.className = 'log-td log-cell-status ' + (passed ? 'pass' : 'fail');
                     } else {
@@ -2725,7 +2753,7 @@
         const errNum = hasErr ? parseFloat(l.err) : NaN;
         let status = '-', statusClass = '';
         if (hasMeas && hasErr && tolPct !== null) {
-            const passed = Math.abs(errNum) <= tolPct;
+            const passed = logIsPass(errNum, l.meas, tolPct);
             status = passed ? 'PASS' : 'FAIL';
             statusClass = passed ? 'pass' : 'fail';
         }
@@ -2737,11 +2765,9 @@
         const targetDisplay = (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-';
         const errDisplay = (hasMeas && hasErr) ? (l.err + '%') : '-';
         const errColor = (hasMeas && hasErr)
-            ? (tolPct !== null ? (Math.abs(errNum) <= tolPct ? 'var(--green)' : 'var(--red)') : 'var(--text3)')
+            ? (tolPct !== null ? (logIsPass(errNum, l.meas, tolPct) ? 'var(--green)' : 'var(--red)') : 'var(--text3)')
             : 'var(--text3)';
-        const m = log$('log-vMode').value;
-        const c = logClampMap[m];
-        const isWarn = hasMeas && c && (calcToNum(l.meas) < c.min || calcToNum(l.meas) > c.max);
+        const isWarn = hasMeas && logIsOutOfLimit(calcToNum(l.meas));
 
         row.innerHTML =
             `<td class="log-td ${stateClass}">${stateCode}</td>` +
@@ -2793,7 +2819,7 @@
 
         const evalSet = rows => {
             if (rows.length === 0 || tolPct === null) return null;
-            const pass = rows.filter(r => Math.abs(parseFloat(r.err)) <= tolPct).length;
+            const pass = rows.filter(r => logIsPass(parseFloat(r.err), r.meas, tolPct)).length;
             return { pass, total: rows.length, allPass: pass === rows.length };
         };
 
@@ -3149,20 +3175,27 @@
         });
 
         const showLabels = validData.length <= 10;
+        const hasAsLeft = validData.some(d => d.state === 'AL');
         const drawSeries = (dirChar, color, labelOffset) => {
             const pts = validData.filter(d => d.dir === dirChar).slice().sort((a, b) => a.act - b.act);
             if (pts.length === 0) return;
-            if (pts.length > 1) {
+            // Garis dipisah per state agar As Found tidak tersambung ke As Left.
+            // As Found digambar putus-putus bila data As Left juga ada.
+            ['AF', 'AL'].forEach(state => {
+                const line = pts.filter(d => (d.state === 'AL' ? 'AL' : 'AF') === state);
+                if (line.length < 2) return;
                 ctx.strokeStyle = color;
                 ctx.lineWidth = 1.6;
+                ctx.setLineDash(state === 'AF' && hasAsLeft ? [5, 3] : []);
                 ctx.beginPath();
-                pts.forEach((d, i) => {
+                line.forEach((d, i) => {
                     const x = xToPx(parseFloat(d.act));
                     const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(parseFloat(d.err))));
                     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
                 });
                 ctx.stroke();
-            }
+                ctx.setLineDash([]);
+            });
             pts.forEach(d => {
                 const x = xToPx(parseFloat(d.act));
                 const errVal = parseFloat(d.err);
@@ -3228,7 +3261,11 @@
             log$('log-p-tolerance').style.color = '#666';
         }
 
-        const extraStats = `Max Err: ${sum.maxAbsErr.toFixed(3)}%` + (sum.hasHyst ? ` | Hysteresis: ${sum.maxHyst.toFixed(3)}%` : '');
+        // Baris di luar rentang sensor = FAIL walau error tampak 0, jadi sebutkan di ringkasan
+        const outOfRange = log$('log-vMode').value === 'ma' ? 0
+            : logData.filter(l => !isNaN(calcToNum(l.meas)) && logIsOutOfLimit(calcToNum(l.meas))).length;
+        const extraStats = `Max Err: ${sum.maxAbsErr.toFixed(3)}%` + (sum.hasHyst ? ` | Hysteresis: ${sum.maxHyst.toFixed(3)}%` : '') +
+            (outOfRange ? ` | Out of sensor range: ${outOfRange}` : '');
         let summaryResultText = 'NO DATA';
         let summaryOk = null;
         let summaryDetailText = 'No verification points recorded.';
@@ -3244,7 +3281,7 @@
         } else {
             const finalEval = sum.alEval || sum.afEval || sum.allEval;
             const ok = finalEval.allPass,
-                  pct = Math.round((finalEval.pass / finalEval.total) * 100);
+                  pct = ok ? 100 : Math.min(99, Math.round((finalEval.pass / finalEval.total) * 100)); // FAILED tidak boleh tertulis 100%
             const afText = sum.afEval ? `AF: ${sum.afEval.pass}/${sum.afEval.total}` : '';
             const alText = sum.alEval ? `AL: ${sum.alEval.pass}/${sum.alEval.total}` : '';
             const splitInfo = [afText, alText].filter(Boolean).join(' · ');
@@ -3275,7 +3312,7 @@
                     const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
                     const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
                     const errNum = hasErr ? parseFloat(l.err) : NaN;
-                    const status = (hasMeas && hasErr && tolPct !== null) ? (Math.abs(errNum) <= tolPct ? 'PASS' : 'FAIL') : '-';
+                    const status = (hasMeas && hasErr && tolPct !== null) ? (logIsPass(errNum, l.meas, tolPct) ? 'PASS' : 'FAIL') : '-';
                     return {
                         state: (l.state === 'AL') ? 'AL' : 'AF',
                         dir: l.dir,
