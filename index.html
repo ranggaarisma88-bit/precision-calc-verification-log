@@ -21,6 +21,11 @@
     <link rel="apple-touch-icon" href="./icon-192.png">
 
     <link rel="stylesheet" href="./style.css">
+    <style>
+        .calc-row { align-items: flex-end; }
+        .calc-sim-row-bottom + .calc-sim-row-bottom { margin-top: 8px; }
+        .calc-lock-spacer { visibility: hidden; pointer-events: none; }
+    </style>
 </head>
 <body>
 <div class="app-container">
@@ -149,7 +154,7 @@
                             <div class="calc-col">
                                 <label class="calc-label" for="leadOhm">Lead Resistance (Ω)</label>
                                 <input type="text" id="leadOhm" value="0" oninput="calcSanitizeInput(this);calcOnCjcChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
-                               <div class="sensor-range-hint" style="margin-top:4px;">*Isi jika pakai sensor 2-wire (3/4-wire biarkan 0)</div>
+                                <div class="sensor-range-hint" style="margin-top:4px;">*Isi jika pakai sensor 2-wire (3/4-wire biarkan 0)</div>
                             </div>
                         </div>
                     </div>
@@ -294,6 +299,17 @@
                             </div>
                             <button class="calc-lock-btn" id="lockBtn2" onclick="calcToggleLock2()" title="Lock PV" aria-label="Lock PV"></button>
                         </div>
+                        <div class="calc-sim-row calc-sim-row-bottom" id="actualDPbox" style="display:none;">
+                            <div class="calc-sim-label">
+                                <span>ACTUAL</span>
+                                <span class="calc-sim-subtag">DP→mA</span>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="actualDP" placeholder="Input DP..." step="0.01" oninput="calcSanitizeInput(this);calcActualDPToMA()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit" id="actualDpUnitLbl">mbar</span>
+                            </div>
+                            <span class="calc-lock-btn calc-lock-spacer" aria-hidden="true"></span>
+                        </div>
                     </div>
                     <div class="calc-btn-grid" id="btnGrid"></div>
                 </section>
@@ -308,7 +324,8 @@
                         <option value="ln">LINEAR</option>
                         <option value="dp">DP NO COMP</option>
                         <option value="ol">OIL THERMAL</option>
-                        <option value="gs">GAS/STEAM</option>
+                        <option value="gs">GAS / STEAM (P,T,Z)</option>
+                        <option value="dn">DENSITY COMP (ρ)</option>
                     </select>
                     <div id="ca" class="calc-comp-box">
                         <div id="dpRangeBlock" style="display:none;">
@@ -328,12 +345,32 @@
                             </div>
                             <div class="calc-row">
                                 <div class="calc-col">
-                                    <label class="calc-label" for="dpShowMode">DP Info</label>
+                                    <label class="calc-label" for="dpDir">DIRECTION</label>
+                                    <select id="dpDir" onchange="calcOnDpDirChange()" class="calc-select">
+                                        <option value="uni">UNI-DIR</option>
+                                        <option value="bi">BI-DIR</option>
+                                    </select>
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpShowMode">DP INFO</label>
                                     <select id="dpShowMode" onchange="calcOnParamChange()" class="calc-select">
                                         <option value="off">OFF</option>
                                         <option value="on">ON</option>
                                     </select>
                                 </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="lfcPct" title="Low-Flow Cutoff (%)">LFC (%)</label>
+                                    <input type="text" id="lfcPct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                            </div>
+                        </div>
+                        <div id="flowBasisRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="flowBasis">Flow Basis</label>
+                                <select id="flowBasis" onchange="calcOnParamChange()" class="calc-select">
+                                    <option value="mass">MASS / STD (√(ρa/ρd))</option>
+                                    <option value="vol">ACTUAL VOL (√(ρd/ρa))</option>
+                                </select>
                             </div>
                         </div>
                         <div id="tempCompRow" class="calc-row" style="display:none;">
@@ -360,6 +397,30 @@
                             <div class="calc-col">
                                 <label class="calc-label" for="pa">Actual P (bar·g)</label>
                                 <input type="text" id="pa" placeholder="bar(g)" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="gasZRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="zd">Design Z</label>
+                                <input type="text" id="zd" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="za">Actual Z</label>
+                                <input type="text" id="za" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="pAtm">Patm (bar)</label>
+                                <input type="text" id="pAtm" value="1.01325" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.01325" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="densityCompRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="rhoD">Design ρd (kg/m³)</label>
+                                <input type="text" id="rhoD" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Design ρ" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="rhoA">Actual ρa (kg/m³)</label>
+                                <input type="text" id="rhoA" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Actual ρ" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                             </div>
                         </div>
                         <div id="ff" class="calc-row calc-row--flush" style="display:none;">
@@ -642,7 +703,6 @@
                     <div class="log-section-title log-section-title--first">CONFIGURATION</div>
                     <select id="log-vMode" autocomplete="off" onchange="logChgMode()" class="log-select log-select--accent log-mb">
                         <option value="ma">TRANSMITTER (4-20 mA)</option>
-                        <option value="dp-flow">DP FLOW √ΔP (4-20 mA)</option>
                         <option value="pt">RTD PT100 (CVD IEC 60751)</option>
                         <option value="tk">TC TYPE K (NIST ITS-90)</option>
                         <option value="ts">TC TYPE S (NIST ITS-90)</option>
@@ -897,11 +957,14 @@
             <div class="spec-item">Cold Junction Compensation (CJC) on all TC types</div>
             <div class="spec-formula">V_meas = E(T_hot) - E(T_cjc)</div>
             <div class="spec-section">Flow Compensation (ISO 5167 / AGA-3 / API MPMS)</div>
-            <div class="spec-item">ISO 5167-1 (Orifice, Venturi, Nozzle)</div>
-            <div class="spec-item">AGA-3 (Gas Flow) &amp; API MPMS (Liquid Thermal Expansion)</div>
-            <div class="spec-formula">Base Flow: Q = LRV + √(DP%) × (URV - LRV)</div>
-            <div class="spec-formula">Oil Thermal: Q_act = Q × √(1 / (1 + β·(T_a - T_d)))</div>
-            <div class="spec-formula">Gas/Steam: Q = Q × √((T_d+273.15)/(T_a+273.15)) × √((P_a+1.01325)/(P_d+1.01325))</div>
+            <div class="spec-item">ISO 5167-1 (Orifice, Venturi, Nozzle) + Low-Flow Cutoff</div>
+            <div class="spec-item">AGA-3 (Real Gas P, T, Z) &amp; API MPMS (Liquid Thermal Expansion)</div>
+            <div class="spec-formula">Base Flow: Q = LRV + √(DP%) × (URV - LRV) (Q = LRV if Flow% &lt; LFC%)</div>
+            <div class="spec-formula">Bi-Dir Flow: Q_norm = sgn(DP_norm) × √|DP_norm| (Zero at ΔP = 0)</div>
+            <div class="spec-formula">Basis: Mass/Std CF = √(ρ_a / ρ_d) · Actual Vol CF = √(ρ_d / ρ_a)</div>
+            <div class="spec-formula">Oil Thermal: ρ_a / ρ_d = 1 / (1 + β·(T_a - T_d))</div>
+            <div class="spec-formula">Gas/Steam: ρ_a / ρ_d = ((T_d+273.15)/(T_a+273.15)) × ((P_a+P_atm)/(P_d+P_atm)) × (Z_d/Z_a)</div>
+            <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
             <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
             <div class="spec-section">Damping Simulation</div>
             <div class="spec-item">First-order Low Pass Filter</div>

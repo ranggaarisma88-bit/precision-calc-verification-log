@@ -30,7 +30,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.0.2';
+    const APP_VERSION = '2.0.3';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -79,7 +79,6 @@
 
     const logClampMap = {
         ma: { min: 3.6, max: 21.0, unit: 'mA' },
-        'dp-flow': { min: 3.6, max: 21.0, unit: 'mA' },
         pt: { min: 18.52, max: 390.48, unit: 'Ω' },
         tk: { min: -6.458, max: 54.886, unit: 'mV' },
         ts: { min: -0.236, max: 18.693, unit: 'mV' }
@@ -90,7 +89,8 @@
 
     const CALC_PCT_BUTTONS = {
         linear: [[0, '0%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']],
-        flow: [[0, 'F0%'], [6.25, 'F25%'], [25, 'F50%'], [56.25, 'F75%'], [100, 'F100%']]
+        flow: [[0, 'F0%'], [6.25, 'F25%'], [25, 'F50%'], [56.25, 'F75%'], [100, 'F100%']],
+        flowBi: [[-100, 'F-100%'], [-50, 'F-50%'], [0, 'F0%'], [50, 'F+50%'], [100, 'F+100%']]
     };
 
 
@@ -136,12 +136,13 @@
         pr: calc$('pr'), pctDisplay: calc$('pct_display'), rangeError: calc$('rangeError'),
         dampedDisplay: calc$('dampedDisplay'), namurLed: calc$('namurLed'),
         actualPVbox: calc$('actualPVbox'), actualPV: calc$('actualPV'), actualUnitLbl: calc$('actualUnitLbl'),
+        actualDPbox: calc$('actualDPbox'), actualDP: calc$('actualDP'), actualDpUnitLbl: calc$('actualDpUnitLbl'),
         lockBtn1: calc$('lockBtn1'), lockBtn2: calc$('lockBtn2'), btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
     };
 
     const isMaMode = mode => mode === 'ma' || mode === 'ma-rev';
     const isTcMode = mode => mode === 'tk' || mode === 'ts';
-    const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs';
+    const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs' || fm === 'dn';
 
     function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
     function calcToNum(s) {
@@ -220,7 +221,7 @@
             border-radius: 20px;
             font-size: 11px;
             font-weight: 800;
-            z-index: 99999;
+            z-index: 9999;
             animation: slideUp 0.25s ease;
             letter-spacing: 0.8px;
             box-shadow: 0 6px 22px rgba(0,0,0,0.35);
@@ -252,9 +253,9 @@
         document.querySelectorAll('.theme-option').forEach(btn => {
             btn.classList.remove('active');
             // hanya badge DEFAULT buatan tema; badge lain di HTML (mis. OLED PRO) dibiarkan
-        btn.querySelectorAll('.theme-badge').forEach(badge => {
-            if (badge.textContent === 'DEFAULT') badge.remove();
-        });
+            btn.querySelectorAll('.theme-badge').forEach(badge => {
+                if (badge.textContent === 'DEFAULT') badge.remove();
+            });
         });
         const activeBtn = document.querySelector(`[data-theme-btn="${themeName}"]`);
         if (activeBtn) {
@@ -333,9 +334,7 @@
             }
         });
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        5. KONVERTER TEKANAN
        ==================================================================== */
     function convertUnit() {
@@ -507,13 +506,22 @@
                 unit: calc$('unit').value,
                 mi: calc$('mi').value,
                 actualPV: calc$('actualPV').value,
+                actualDP: calc$('actualDP') ? calc$('actualDP').value : '',
                 damping: calc$('damping').value,
                 dampingMode: calc$('dampingMode').value,
                 fm: calc$('fm').value,
+                dpDir: calc$('dpDir') ? calc$('dpDir').value : 'uni',
+                flowBasis: calc$('flowBasis') ? calc$('flowBasis').value : 'mass',
+                lfcPct: calc$('lfcPct') ? calc$('lfcPct').value : '',
                 td: calc$('td').value,
                 ta: calc$('ta').value,
                 pd: calc$('pd').value,
                 pa: calc$('pa').value,
+                zd: calc$('zd') ? calc$('zd').value : '',
+                za: calc$('za') ? calc$('za').value : '',
+                pAtm: calc$('pAtm') ? calc$('pAtm').value : '1.01325',
+                rhoD: calc$('rhoD') ? calc$('rhoD').value : '',
+                rhoA: calc$('rhoA') ? calc$('rhoA').value : '',
                 oilBeta: calc$('oilBeta') ? calc$('oilBeta').value : '0.00085',
                 ffc: calc$('ffc').value,
                 ffm: calc$('ffm').value,
@@ -570,13 +578,24 @@
                 calcDamping.seed(calcToNum(data.mi));
             }
             if (data.actualPV !== undefined) calc$('actualPV').value = data.actualPV;
+            if (data.actualDP !== undefined && calc$('actualDP')) calc$('actualDP').value = data.actualDP;
             if (data.damping !== undefined) calc$('damping').value = data.damping;
             if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
-            if (data.fm) calc$('fm').value = data.fm;
+            if (data.fm && Array.from(calc$('fm').options).some(o => o.value === data.fm)) {
+                calc$('fm').value = data.fm;
+            }
+            if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
+            if (data.flowBasis && calc$('flowBasis')) calc$('flowBasis').value = data.flowBasis;
+            if (data.lfcPct !== undefined && calc$('lfcPct')) calc$('lfcPct').value = data.lfcPct;
             if (data.td !== undefined) calc$('td').value = data.td;
             if (data.ta !== undefined) calc$('ta').value = data.ta;
             if (data.pd !== undefined) calc$('pd').value = data.pd;
             if (data.pa !== undefined) calc$('pa').value = data.pa;
+            if (data.zd !== undefined && calc$('zd')) calc$('zd').value = data.zd;
+            if (data.za !== undefined && calc$('za')) calc$('za').value = data.za;
+            if (data.pAtm !== undefined && calc$('pAtm')) calc$('pAtm').value = data.pAtm;
+            if (data.rhoD !== undefined && calc$('rhoD')) calc$('rhoD').value = data.rhoD;
+            if (data.rhoA !== undefined && calc$('rhoA')) calc$('rhoA').value = data.rhoA;
             if (data.oilBeta !== undefined && calc$('oilBeta')) calc$('oilBeta').value = data.oilBeta;
             if (data.ffc !== undefined) calc$('ffc').value = data.ffc;
             if (data.ffm) calc$('ffm').value = data.ffm;
@@ -595,6 +614,7 @@
                 calcEl.lockBtn1.textContent = '🔒';
                 calcEl.lockBtn1.classList.add('locked');
                 calcEl.actualPV.disabled = true;
+                if (calcEl.actualDP) calcEl.actualDP.disabled = true;
             }
             if (data.locked2) {
                 calcState.locked2 = true;
@@ -637,7 +657,7 @@
 
 
     /* ====================================================================
-       8. KALKULATOR - SKALA SINYAL & KOMPENSASI FLOW
+       8. KALKULATOR - SKALA SINYAL & KOMPENSASI FLOW (MUTAKHIR + 2 ARAH)
        ==================================================================== */
     function calcReadNum(id, fallback) {
         const v = calcToNum(calc$(id)?.value);
@@ -648,8 +668,24 @@
         return { cjc: calcReadNum('cjcTemp', 0), lead: calcReadNum('leadOhm', 0) };
     }
 
+    function calcGetDpRange(isBiDir) {
+        const dpLrvRaw = calc$('dpLrv') ? calcToNum(calc$('dpLrv').value) : NaN;
+        const dpUrvRaw = calc$('dpUrv') ? calcToNum(calc$('dpUrv').value) : NaN;
+        const hasValid = !isNaN(dpLrvRaw) && !isNaN(dpUrvRaw) && dpUrvRaw > dpLrvRaw;
+        const dpUnitVal = calc$('dpUnit') ? calc$('dpUnit').value.trim() : '';
+        return {
+            hasValid,
+            lrv: hasValid ? dpLrvRaw : (isBiDir ? -100 : 0),
+            urv: hasValid ? dpUrvRaw : 100,
+            unit: dpUnitVal !== '' ? dpUnitVal : 'mbar'
+        };
+    }
+
     function calcGetFlowCompensation(fmMode) {
         let cf = 1;
+        let rhoRatio = 1; // rasio densitas aktual terhadap desain (ρa / ρd)
+        const basis = calc$('flowBasis') ? calc$('flowBasis').value : 'mass';
+
         if (fmMode === 'ol') {
             const tdR = calcToNum(calc$('td').value),
                   taR = calcToNum(calc$('ta').value);
@@ -658,23 +694,45 @@
                 const beta = (!isNaN(betaRaw) && betaRaw > 0) ? betaRaw : 0.00085;
                 const denom = 1 + beta * (taR - tdR);
                 if (denom <= 0) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
-                cf *= Math.sqrt(1 / denom);
+                rhoRatio *= (1 / denom);
             }
         } else if (fmMode === 'gs') {
             const tdR = calcToNum(calc$('td').value),
                   taR = calcToNum(calc$('ta').value),
                   pdR = calcToNum(calc$('pd').value),
-                  paR = calcToNum(calc$('pa').value);
+                  paR = calcToNum(calc$('pa').value),
+                  zdR = calc$('zd') ? calcToNum(calc$('zd').value) : NaN,
+                  zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN,
+                  pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
+
             if (!isNaN(tdR) && !isNaN(taR)) {
                 const Td = tdR + 273.15, Ta = taR + 273.15;
                 if (Td <= 0 || Ta <= 0) return { cf: 1, valid: false, reason: 'Temp must be > -273.15°C' };
-                cf *= Math.sqrt(Td / Ta);
+                rhoRatio *= (Td / Ta);
             }
             if (!isNaN(pdR) && !isNaN(paR)) {
-                const Pd = pdR + 1.01325, Pa = paR + 1.01325;
+                const patm = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : 1.01325;
+                const Pd = pdR + patm, Pa = paR + patm;
                 if (Pd <= 0 || Pa <= 0) return { cf: 1, valid: false, reason: 'Abs pressure must be > 0' };
-                cf *= Math.sqrt(Pa / Pd);
+                rhoRatio *= (Pa / Pd);
             }
+            if (!isNaN(zdR) || !isNaN(zaR)) {
+                const Zd = isNaN(zdR) ? 1 : zdR;
+                const Za = isNaN(zaR) ? 1 : zaR;
+                if (Zd <= 0 || Za <= 0) return { cf: 1, valid: false, reason: 'Z factor must be > 0' };
+                rhoRatio *= (Zd / Za);
+            }
+        } else if (fmMode === 'dn') {
+            const rhoDR = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN,
+                  rhoAR = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
+            if (!isNaN(rhoDR) && !isNaN(rhoAR)) {
+                if (rhoDR <= 0 || rhoAR <= 0) return { cf: 1, valid: false, reason: 'Density must be > 0' };
+                rhoRatio *= (rhoAR / rhoDR);
+            }
+        }
+
+        if (fmMode === 'ol' || fmMode === 'gs' || fmMode === 'dn') {
+            cf *= (basis === 'vol') ? Math.sqrt(1 / rhoRatio) : Math.sqrt(rhoRatio);
         }
 
         if (isFlowMode(fmMode) && calc$('ffm').value === 'on') {
@@ -686,23 +744,101 @@
         return { cf, valid: true, reason: '' };
     }
 
+    function calcFlowTargetToMA(flowPctSigned, fmMode) {
+        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
+        const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
+        let u;
+
+        if (!isFlowMode(fmMode)) {
+            u = flowPctSigned / 100;
+        } else if (!isBiDir) {
+            const r = flowPctSigned / 100;
+            u = (r >= 0 ? 1 : -1) * r * r;
+        } else {
+            const flowNorm = flowPctSigned / 100;
+            const dpNorm = (flowNorm >= 0 ? 1 : -1) * flowNorm * flowNorm;
+            const dpRng = calcGetDpRange(true);
+            if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
+                const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
+                u = (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
+            } else {
+                u = (dpNorm + 1) / 2;
+            }
+        }
+
+        if (actionMode === 'reverse') u = 1 - u;
+        return CALC_MA_MIN + u * CALC_MA_SPAN;
+    }
+
     function calcComputePV(mA, lrv, urv, fmMode) {
         const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
         const dpPct = actionMode === 'reverse' ? (CALC_MA_MAX - mA) / CALC_MA_SPAN : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
         const span = urv - lrv;
 
         if (fmMode === 'ln') {
-            return { result: lrv + dpPct * span, dpPct, flowPct: dpPct, cf: 1, valid: true, reason: '' };
+            return { result: lrv + dpPct * span, dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false, cf: 1, lfcActive: false, valid: true, reason: '' };
         }
 
-        const flowPct = Math.sqrt(Math.max(0, dpPct));
-        const baseFlow = lrv + flowPct * span;
+        const isBiDir = calc$('dpDir')?.value === 'bi';
         const comp = calcGetFlowCompensation(fmMode);
+        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
+        const hasLfc = !isNaN(lfcRaw) && lfcRaw > 0 && lfcRaw < 100;
+
+        if (!isBiDir) {
+            let flowPct = Math.sqrt(Math.max(0, dpPct));
+            let lfcActive = false;
+            if (hasLfc && flowPct * 100 < lfcRaw) {
+                flowPct = 0;
+                lfcActive = true;
+            }
+            const baseFlow = lrv + flowPct * span;
+            return {
+                result: comp.valid ? baseFlow * comp.cf : NaN,
+                dpPct,
+                dpNorm: dpPct,
+                flowPct,
+                isBiDir: false,
+                cf: comp.cf,
+                lfcActive,
+                valid: comp.valid,
+                reason: comp.reason
+            };
+        }
+
+        // Bidirectional DP Flow (-1 .. +1)
+        const dpRng = calcGetDpRange(true);
+        let dpNorm;
+        if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
+            const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
+            dpNorm = dpVal >= 0 ? (dpVal / dpRng.urv) : -(Math.abs(dpVal) / Math.abs(dpRng.lrv));
+        } else {
+            dpNorm = 2 * dpPct - 1;
+        }
+
+        let flowPct = (dpNorm >= 0 ? 1 : -1) * Math.sqrt(Math.abs(dpNorm));
+        let lfcActive = false;
+        if (hasLfc && Math.abs(flowPct) * 100 < lfcRaw) {
+            flowPct = 0;
+            lfcActive = true;
+        }
+
+        let baseFlow;
+        if (lrv < 0 && urv > 0) {
+            baseFlow = flowPct >= 0 ? flowPct * urv : flowPct * Math.abs(lrv);
+        } else {
+            const mid = (lrv + urv) / 2;
+            const halfSpan = span / 2;
+            baseFlow = mid + flowPct * halfSpan;
+        }
+
         return {
             result: comp.valid ? baseFlow * comp.cf : NaN,
             dpPct,
+            dpNorm,
             flowPct,
+            isBiDir: true,
             cf: comp.cf,
+            lfcActive,
             valid: comp.valid,
             reason: comp.reason
         };
@@ -712,25 +848,44 @@
         const span = urv - lrv;
         if (isNaN(pv) || span <= 0) return NaN;
         const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
+        const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
         let rawPct;
 
         if (fmMode === 'ln') {
             rawPct = (pv - lrv) / span;
-        } else {
+        } else if (!isBiDir) {
             const comp = calcGetFlowCompensation(fmMode);
             if (!comp.valid || comp.cf === 0) return NaN;
             const baseFlow = pv / comp.cf;
             const flowRatio = (baseFlow - lrv) / span;
             const sign = flowRatio >= 0 ? 1 : -1;
             rawPct = sign * flowRatio * flowRatio;
+        } else {
+            const comp = calcGetFlowCompensation(fmMode);
+            if (!comp.valid || comp.cf === 0) return NaN;
+            const baseFlow = pv / comp.cf;
+            let flowNorm;
+            if (lrv < 0 && urv > 0) {
+                flowNorm = baseFlow >= 0 ? (baseFlow / urv) : (baseFlow / Math.abs(lrv));
+            } else {
+                const mid = (lrv + urv) / 2;
+                const halfSpan = span / 2;
+                flowNorm = (baseFlow - mid) / halfSpan;
+            }
+            const dpNorm = (flowNorm >= 0 ? 1 : -1) * flowNorm * flowNorm;
+            const dpRng = calcGetDpRange(true);
+            if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
+                const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
+                rawPct = (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
+            } else {
+                rawPct = (dpNorm + 1) / 2;
+            }
         }
 
         if (actionMode === 'reverse') rawPct = 1 - rawPct;
         return calcClamp(CALC_MA_MIN + rawPct * CALC_MA_SPAN, 2.5, 22.5);
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        9. KALKULATOR - DAMPING (satu-satunya tempat, berlaku di semua mode sensor)
        ==================================================================== */
     // Filter low-pass orde satu:  output += (1 - e^(-dt/tau)) * (input - output)
@@ -893,10 +1048,30 @@
         return mode === 'pt' ? 'Ω' : isTcMode(mode) ? 'mV' : '';
     }
 
+    function calcSetBarSpan(barEl, signedRatio, isBiDir) {
+        if (!barEl) return;
+        if (!isBiDir) {
+            barEl.style.marginLeft = '0%';
+            barEl.style.width = (calcClamp(signedRatio, 0, 1) * 100) + '%';
+            return;
+        }
+        const r = calcClamp(signedRatio, -1, 1);
+        if (r >= 0) {
+            barEl.style.marginLeft = '50%';
+            barEl.style.width = (r * 50) + '%';
+        } else {
+            barEl.style.marginLeft = (50 + r * 50) + '%';
+            barEl.style.width = (Math.abs(r) * 50) + '%';
+        }
+    }
+
     function calcResetProgressBars() {
         ['progressBar', 'dpProgressBar', 'flowProgressBar'].forEach(id => {
             const bar = calc$(id);
-            if (bar) bar.style.width = '0%';
+            if (bar) {
+                bar.style.marginLeft = '0%';
+                bar.style.width = '0%';
+            }
         });
         ['dpPctDisplay', 'flowPctDisplay'].forEach(id => {
             const el = calc$(id);
@@ -969,44 +1144,49 @@
             if (progressLinear) progressLinear.style.display = 'none';
             if (progressFlow) progressFlow.style.display = 'block';
 
-            const flowPctVal = Math.min(1, pvData.flowPct);
             const dpBar = document.getElementById('dpProgressBar');
             const flowBar = document.getElementById('flowProgressBar');
             const dpPctEl = document.getElementById('dpPctDisplay');
             const flowPctEl = document.getElementById('flowPctDisplay');
 
-            if (dpBar) dpBar.style.width = (clampedPct * 100) + '%';
-            if (flowBar) flowBar.style.width = (flowPctVal * 100) + '%';
-            if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
-            if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
-
-            calcEl.pctDisplay.textContent = 'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (flowPctVal * 100).toFixed(1) + '%';
+            if (pvData.isBiDir) {
+                const dpShown = calcClamp(pvData.dpNorm, -1, 1) * 100;
+                const flwShown = calcClamp(pvData.flowPct, -1, 1) * 100;
+                calcSetBarSpan(dpBar, pvData.dpNorm, true);
+                calcSetBarSpan(flowBar, pvData.flowPct, true);
+                if (dpPctEl) dpPctEl.textContent = (dpShown > 0 ? '+' : '') + dpShown.toFixed(0) + '%';
+                if (flowPctEl) flowPctEl.textContent = (flwShown > 0 ? '+' : '') + flwShown.toFixed(0) + '%';
+                calcEl.pctDisplay.textContent =
+                    'DP: ' + (pvData.dpNorm > 0 ? '+' : '') + (pvData.dpNorm * 100).toFixed(1) + '% | ' +
+                    'Flow: ' + (pvData.flowPct > 0 ? '+' : '') + (pvData.flowPct * 100).toFixed(1) + '%' +
+                    (pvData.lfcActive ? ' (LFC)' : '');
+            } else {
+                const flowPctVal = Math.min(1, pvData.flowPct);
+                calcSetBarSpan(dpBar, clampedPct, false);
+                calcSetBarSpan(flowBar, flowPctVal, false);
+                if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
+                if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
+                calcEl.pctDisplay.textContent =
+                    'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (flowPctVal * 100).toFixed(1) + '%' +
+                    (pvData.lfcActive ? ' (LFC)' : '');
+            }
         } else {
             if (progressLinear) progressLinear.style.display = 'block';
             if (progressFlow) progressFlow.style.display = 'none';
 
             const bar = document.getElementById('progressBar');
-            if (bar) bar.style.width = (clampedPct * 100) + '%';
+            calcSetBarSpan(bar, clampedPct, false);
             calcEl.pctDisplay.textContent = (rawPct * 100).toFixed(1) + '%';
         }
 
         const dpShowMode = calc$('dpShowMode') ? calc$('dpShowMode').value : 'off';
         if (fmMode !== 'ln' && dpShowMode === 'on') {
-            const dpLrvRaw = calc$('dpLrv') ? calc$('dpLrv').value.trim() : '';
-            const dpUrvRaw = calc$('dpUrv') ? calc$('dpUrv').value.trim() : '';
-            const dpLrvVal = dpLrvRaw === '' ? 0 : calcToNum(dpLrvRaw);
-            const dpUrvVal = dpUrvRaw === '' ? 100 : calcToNum(dpUrvRaw);
-            if (!isNaN(dpLrvVal) && !isNaN(dpUrvVal) && dpUrvVal > dpLrvVal) {
-                const dpActualInfo = dpLrvVal + pvData.dpPct * (dpUrvVal - dpLrvVal);
-                const dpUnitVal = calc$('dpUnit') ? calc$('dpUnit').value.trim() : '';
-                const dpUnit = dpUnitVal !== '' ? dpUnitVal : 'mbar';
-                if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
-                if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
-                if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpUnit;
-                if (calc$('cfInfoText')) calc$('cfInfoText').innerText = '(CF: ×' + pvData.cf.toFixed(4) + ')';
-            } else {
-                calcHideDpInfo();
-            }
+            const dpRng = calcGetDpRange(pvData.isBiDir);
+            const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
+            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
+            if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
+            if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpRng.unit;
+            if (calc$('cfInfoText')) calc$('cfInfoText').innerText = '(CF: ×' + pvData.cf.toFixed(4) + (pvData.lfcActive ? ' · LFC' : '') + ')';
         } else {
             calcHideDpInfo();
         }
@@ -1056,6 +1236,7 @@
                     const span = fmtNum(urv - lrv);
                     const unitSafe = escapeHtml(unit);
                     const pvPrefix = calc$('sm').value === 'ma-rev' ? 'PV (Rev):' : 'PV:';
+                    const lfcTag = pvData.lfcActive ? ' (LFC)' : '';
                     if (fmMode === 'ln') {
                         const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
                         const pvDelta = pvData.dpPct * span;
@@ -1065,17 +1246,28 @@
                             const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
                             step3 = `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
                         }
+                    } else if (pvData.isBiDir) {
+                        const dpSignedStr = (pvData.dpNorm < 0 ? '-' : '') + '√' + (Math.abs(pvData.dpNorm) * 100).toFixed(2) + '%';
+                        const cfTxt = Math.abs(pvData.cf - 1) > 1e-4 ? ` × ${pvData.cf.toFixed(4)}` : '';
+                        if (lrv < 0 && urv > 0) {
+                            const refLim = pvData.flowPct >= 0 ? urv : Math.abs(lrv);
+                            step3 = `${pvPrefix} ${dpSignedStr} × ${refLim}${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+                        } else {
+                            const mid = fmtNum((lrv + urv) / 2);
+                            const halfSpan = fmtNum(span / 2);
+                            step3 = `${pvPrefix} (${mid} + ${dpSignedStr}×${halfSpan})${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+                        }
                     } else {
                         const dpPctStr = (Math.max(0, pvData.dpPct) * 100).toFixed(2) + '%';
                         const pvDelta = pvData.flowPct * span;
                         const hasCf = Math.abs(pvData.cf - 1) > 1e-4;
                         if (hasCf) {
-                            step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                            step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
                         } else if (lrv === 0) {
-                            step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                            step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
                         } else {
                             const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
-                            step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+                            step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
                         }
                     }
                 }
@@ -1090,7 +1282,6 @@
     }
 
     function calcUpdateTable(lrv, urv, unit, fmMode) {
-        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
         if (isNaN(lrv) || isNaN(urv)) {
             calcEl.tb.innerHTML = '';
             calcEl.thRaw.style.display = 'none';
@@ -1103,10 +1294,11 @@
         calcEl.thRaw.textContent = rawLabel;
 
         const isFlow = isFlowMode(fmMode);
+        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
+        const tablePts = isBiDir ? [-100, -50, 0, 50, 100] : CALC_TABLE_POINTS;
         let html = '';
-        CALC_TABLE_POINTS.forEach(p => {
-            const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
-            const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
+        tablePts.forEach(p => {
+            const cm = calcFlowTargetToMA(p, fmMode);
             const pvData = calcComputePV(cm, lrv, urv, fmMode);
             const cr = pvData.result;
 
@@ -1115,7 +1307,7 @@
                 const rawVal = calcSensorTempToRaw(smR, cr, comp.cjc, comp.lead);
                 rawCell = '<td class="calc-td">' + (isNaN(rawVal) ? '--' : rawVal.toFixed(3)) + '</td>';
             }
-            const pctLabel = isFlow ? ('F' + p + '%') : (p + '%');
+            const pctLabel = isFlow ? ('F' + (isBiDir && p > 0 ? '+' : '') + p + '%') : (p + '%');
             html += '<tr class="calc-tr"><td class="calc-td">' + pctLabel + '</td><td class="calc-td">' + cm.toFixed(2) + '</td><td class="calc-td">' + (isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(unit)) + '</td>' + rawCell + '</tr>';
         });
         calcEl.tb.innerHTML = html;
@@ -1165,14 +1357,26 @@
         updateStickyPvHud();
         calcSaveStateDebounced();
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        11. KALKULATOR - MODE, INPUT & KUNCI
        ==================================================================== */
     // Nilai Actual PV yang sedang dikunci tidak boleh terhapus
     function calcClearActualPV() {
         if (!calcState.locked2) calcEl.actualPV.value = '';
+    }
+
+    function calcClearActualDP() {
+        if (calcEl.actualDP) calcEl.actualDP.value = '';
+    }
+
+    function calcSyncActualDpBox() {
+        const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
+        if (calcEl.actualDPbox) calcEl.actualDPbox.style.display = show ? 'flex' : 'none';
+        if (calcEl.actualDP) calcEl.actualDP.disabled = calcState.locked1;
+        if (calcEl.actualDpUnitLbl) {
+            const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
+            calcEl.actualDpUnitLbl.textContent = dpRng.unit;
+        }
     }
 
     function calcTglS() {
@@ -1198,6 +1402,7 @@
             if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = (mode === 'pt') ? 'block' : 'none';
             calcEl.actualPVbox.style.display = 'none';
             calcClearActualPV();
+            calcClearActualDP();
             calcEl.mi.disabled = true;
             calc$('calibBox').style.display = 'block';
             if (adcDacBox) adcDacBox.style.display = 'block';
@@ -1216,6 +1421,7 @@
 
             if (calibMode === 'target') { calcCalibToRaw(); } else { calcMvToTarget(); }
         }
+        calcSyncActualDpBox();
         calcBuildRegularButtons();
         calcSyncStepperState();
         calcResetNamurState();
@@ -1225,7 +1431,10 @@
     }
 
     function calcBuildRegularButtons() {
-        const set = isFlowMode(calc$('fm').value) ? CALC_PCT_BUTTONS.flow : CALC_PCT_BUTTONS.linear;
+        const fmMode = calc$('fm').value;
+        const isFlow = isFlowMode(fmMode);
+        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
+        const set = !isFlow ? CALC_PCT_BUTTONS.linear : (isBiDir ? CALC_PCT_BUTTONS.flowBi : CALC_PCT_BUTTONS.flow);
         const disabled = calcState.locked1 || !isMaMode(calc$('sm').value);
         calcEl.btnGrid.textContent = '';
         set.forEach(([pct, label]) => {
@@ -1261,11 +1470,11 @@
         if (calcState.locked1 || !isMaMode(smVal)) return;
         calcClearPctButtons();
         if (btn) btn.classList.add('active');
-        const isRev = (smVal === 'ma-rev');
-        const ma = isRev ? (CALC_MA_MAX - (pct / 100) * CALC_MA_SPAN) : (CALC_MA_MIN + (pct / 100) * CALC_MA_SPAN);
+        const ma = calcFlowTargetToMA(pct, calc$('fm').value);
         calcEl.mi.value = ma.toFixed(3);
         calcState.lockVal1 = ma;
         calcClearActualPV();
+        calcClearActualDP();
         calcDamping.refresh();
     }
 
@@ -1278,6 +1487,7 @@
         calcClearPctButtons();
         calcState.lockVal1 = v;
         calcClearActualPV();
+        calcClearActualDP();
         calcDamping.refresh();
     }
 
@@ -1299,20 +1509,56 @@
 
         calcEl.mi.value = maTarget.toFixed(3);
         calcState.lockVal1 = maTarget;
+        calcClearActualDP();
         calcClearPctButtons();
         calcDamping.refresh();
+    }
+
+    function calcActualDPToMA() {
+        if (calcState.locked1) return;
+        const dpVal = calcToNum(calcEl.actualDP?.value.trim());
+        if (isNaN(dpVal)) return;
+
+        const fmMode = calc$('fm').value;
+        if (!isFlowMode(fmMode)) return;
+        const isBiDir = calc$('dpDir')?.value === 'bi';
+        const dpRng = calcGetDpRange(isBiDir);
+        const dpSpan = dpRng.urv - dpRng.lrv;
+        if (!(dpSpan > 0)) return;
+
+        let u = (dpVal - dpRng.lrv) / dpSpan;
+        if (calc$('sm').value === 'ma-rev') u = 1 - u;
+
+        const maTarget = calcClamp(CALC_MA_MIN + u * CALC_MA_SPAN, 2.5, 22.5);
+        calcEl.mi.value = maTarget.toFixed(3);
+        calcState.lockVal1 = maTarget;
+        calcClearActualPV();
+        calcClearPctButtons();
+        calcDamping.refresh();
+    }
+
+    function calcOnDpDirChange() {
+        vibrate(15);
+        calcBuildRegularButtons();
+        calcRefreshCustomTable();
+        calcOnParamChange();
     }
 
     function calcTglF() {
         vibrate(15);
         const m = calc$('fm').value;
         const isFlow = isFlowMode(m);
+        const isComp = (m === 'ol' || m === 'gs' || m === 'dn');
         calc$('ca').style.display = isFlow ? 'block' : 'none';
         calc$('dpRangeBlock').style.display = isFlow ? 'block' : 'none';
+        if (calc$('flowBasisRow')) calc$('flowBasisRow').style.display = isComp ? 'flex' : 'none';
         if (calc$('tempCompRow')) calc$('tempCompRow').style.display = (m === 'ol' || m === 'gs') ? 'flex' : 'none';
         if (calc$('oilBetaRow')) calc$('oilBetaRow').style.display = (m === 'ol') ? 'flex' : 'none';
         calc$('go').style.display = (m === 'gs') ? 'flex' : 'none';
+        if (calc$('gasZRow')) calc$('gasZRow').style.display = (m === 'gs') ? 'flex' : 'none';
+        if (calc$('densityCompRow')) calc$('densityCompRow').style.display = (m === 'dn') ? 'flex' : 'none';
         calc$('ff').style.display = isFlow ? 'flex' : 'none';
+        calcSyncActualDpBox();
         calcBuildRegularButtons();
         calcRefreshCustomTable();
         calcScheduleUpdate();
@@ -1329,6 +1575,7 @@
         document.querySelectorAll('#customInputsContainer .custom-entry-unit').forEach(sp => {
             sp.textContent = unit;
         });
+        calcSyncActualDpBox();
         calcRefreshCustomTable();
         const smVal = calc$('sm').value;
         if (!isMaMode(smVal)) {
@@ -1366,6 +1613,7 @@
             calcState.lockVal1 = !isNaN(parsed) ? parsed : CALC_MA_MIN;
             calcEl.mi.disabled = true;
             calcEl.actualPV.disabled = true;
+            if (calcEl.actualDP) calcEl.actualDP.disabled = true;
             pb.forEach(b => b.disabled = true);
             calcEl.lockBtn1.textContent = '🔒';
             calcEl.lockBtn1.classList.add('locked');
@@ -1373,6 +1621,7 @@
             const isMa = isMaMode(calc$('sm').value);
             calcEl.mi.disabled = !isMa;
             calcEl.actualPV.disabled = calcState.locked2;
+            if (calcEl.actualDP) calcEl.actualDP.disabled = false;
             pb.forEach(b => b.disabled = !isMa);
             calcEl.lockBtn1.textContent = '🔓';
             calcEl.lockBtn1.classList.remove('locked');
@@ -1521,11 +1770,16 @@
                     const span = urv - lrv;
                     const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
                     const maPctText = spanPct.toFixed(2) + '%';
+                    const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
 
                     if (fmMode === 'ln') {
                         const rawSpanPct = ((targetValue - lrv) / span) * 100;
                         const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
                         mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+                    } else if (isBiDir) {
+                        const comp = calcGetFlowCompensation(fmMode);
+                        const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
+                        mcuFlowLine = `MCU (Bi-Dir): ${baseFlow.toFixed(2)} ${escapeHtml(calc$('unit').value || 'Unit')} → ${maPctText}`;
                     } else {
                         const comp = calcGetFlowCompensation(fmMode);
                         const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
@@ -1799,7 +2053,6 @@
     }
 
     function calcGetRefTablePoints() {
-        const smMode = calc$('sm').value;
         const fmMode = calc$('fm').value;
 
         if (calcRefMode === 'custom') {
@@ -1831,16 +2084,16 @@
             };
         }
 
-        const actionMode = (smMode === 'ma-rev') ? 'reverse' : 'direct';
         const isFlow = isFlowMode(fmMode);
+        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
         const comp = isFlow ? calcGetFlowCompensation(fmMode) : { cf: 1, valid: true, reason: '' };
         if (!comp.valid) {
             return { ok: false, reason: comp.reason || 'Invalid Flow Compensation in Converter.' };
         }
 
-        const points = CALC_TABLE_POINTS.map(p => {
-            const cp = isFlow ? Math.pow(p / 100, 2) : (p / 100);
-            const cm = actionMode === 'reverse' ? CALC_MA_MAX - cp * CALC_MA_SPAN : CALC_MA_MIN + cp * CALC_MA_SPAN;
+        const stdPts = isBiDir ? [-100, -50, 0, 50, 100] : CALC_TABLE_POINTS;
+        const points = stdPts.map(p => {
+            const cm = calcFlowTargetToMA(p, fmMode);
             const pvData = calcComputePV(cm, lrv, urv, fmMode);
             if (!pvData.valid || isNaN(pvData.result)) return null;
             return { value: Number(pvData.result.toFixed(4)) };
@@ -1878,7 +2131,7 @@
 
     function calcResetAllData() {
         vibrate(50);
-        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'actualPV', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
+        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'zd', 'za', 'rhoD', 'rhoA', 'lfcPct', 'actualPV', 'actualDP', 'ffc', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit'].forEach(id => {
             const e = calc$(id);
             if (e) e.value = '';
         });
@@ -1892,6 +2145,9 @@
         calcEl.lockBtn2.classList.remove('locked');
 
         if (calc$('oilBeta')) calc$('oilBeta').value = '0.00085';
+        if (calc$('pAtm')) calc$('pAtm').value = '1.01325';
+        if (calc$('flowBasis')) calc$('flowBasis').value = 'mass';
+        if (calc$('dpDir')) calc$('dpDir').value = 'uni';
         if (calc$('leadOhm')) calc$('leadOhm').value = '0';
         calc$('cjcTemp').value = '25';
         calc$('unit').value = '';
@@ -1908,6 +2164,7 @@
         calcTglS();
         calcEl.mi.disabled = false;
         calcEl.actualPV.disabled = false;
+        if (calcEl.actualDP) calcEl.actualDP.disabled = false;
         calcEl.pvVal.innerText = '0.00';
         calcEl.pvUnit.innerText = '';
         calcEl.pr.innerText = '0';
@@ -1917,6 +2174,7 @@
         calc$('cjcBox').style.display = 'none';
         document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.disabled = false);
         calcEl.actualPVbox.style.display = 'flex';
+        calcSyncActualDpBox();
         calcBuildRegularButtons();
         calcResetNamurState();
         calcResetDamping();
@@ -1947,9 +2205,7 @@
         calcScheduleUpdate();
         showToast('Calculator data cleared');
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        15. LOG - PENGATURAN & PENYIMPANAN
        ==================================================================== */
     function logGetCJ() {
@@ -2170,7 +2426,7 @@
         if (log$('log-leadRow')) log$('log-leadRow').style.display = (m === 'pt') ? 'flex' : 'none';
         const unitInput = log$('log-unit');
         const wasLocked = unitInput.disabled;
-        if (m === 'ma' || m === 'dp-flow') {
+        if (m === 'ma') {
             unitInput.disabled = false;
             unitInput.style.background = 'var(--input)';
             unitInput.style.borderColor = 'var(--border2)';
@@ -2210,11 +2466,6 @@
         const s = logGetSpan();
         if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
         if (m === 'ma') return ((act - lrv) / s) * 16 + 4;
-        if (m === 'dp-flow') {
-            const f = (act - lrv) / s;
-            const sign = f >= 0 ? 1 : -1;
-            return 4 + sign * f * f * 16;
-        }
         if (m === 'pt') return calcPT100_TtoR(act, logGetLead());
         if (isTcMode(m)) return calcSensorTempToRaw(m, act, logGetCJ(), 0);
         return NaN;
@@ -2226,11 +2477,6 @@
         const s = logGetSpan();
         if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
         if (m === 'ma') return ((meas - 4) / 16) * s + lrv;
-        if (m === 'dp-flow') {
-            const frac = (meas - 4) / 16;
-            const root = frac >= 0 ? Math.sqrt(frac) : -Math.sqrt(-frac);
-            return lrv + root * s;
-        }
         if (m === 'pt') return calcPT100_RtoT(meas, logGetLead());
         if (isTcMode(m)) return calcSensorRawToTemp(m, meas, logGetCJ(), 0);
         return NaN;
@@ -2240,7 +2486,7 @@
         const m = log$('log-vMode').value,
               act = calcToNum(log$('log-actIn').value);
         const unit = logGetDispUnit(),
-              uOut = ((m === 'ma' || m === 'dp-flow') ? 'mA' : m === 'pt' ? 'Ω' : 'mV');
+              uOut = (m === 'ma' ? 'mA' : m === 'pt' ? 'Ω' : 'mV');
         log$('log-th-in').innerText = `INPUT (${unit})`;
         log$('log-th-meas').innerText = `MEAS (${uOut})`;
         log$('log-th-pv').innerText = `PV (${unit})`;
@@ -2583,17 +2829,25 @@
         const cLrv = calcToNum(calc$('lrv').value);
         const cUrv = calcToNum(calc$('urv').value);
         if (isNaN(cLrv) || isNaN(cUrv) || cUrv <= cLrv) {
+            if (!silent) showToast('Set valid LRV & URV in Converter first');
             return false;
         }
         const sm = calc$('sm').value;
         const fm = calc$('fm').value;
+        if (isFlowMode(fm)) {
+            if (!silent) showToast('Flow √ΔP is process calc — use LINEAR in Converter to sync');
+            return false;
+        }
+        if (sm === 'ma-rev') {
+            if (!silent) showToast('Verification Log only supports Direct 4-20 mA');
+            return false;
+        }
         let targetMode = 'ma';
         if (sm === 'pt' || sm === 'tk' || sm === 'ts') targetMode = sm;
-        else if (isFlowMode(fm)) targetMode = 'dp-flow';
         log$('log-vMode').value = targetMode;
         log$('log-lrv').value = calc$('lrv').value;
         log$('log-urv').value = calc$('urv').value;
-        if (targetMode === 'ma' || targetMode === 'dp-flow') {
+        if (targetMode === 'ma') {
             log$('log-unit').value = calc$('unit').value;
         }
         if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
@@ -2620,6 +2874,16 @@
 
     function logImportRefTable() {
         vibrate(25);
+        const sm = calc$('sm').value;
+        const fm = calc$('fm').value;
+        if (isFlowMode(fm)) {
+            showToast('Flow √ΔP is process calc — switch Converter to LINEAR to import');
+            return;
+        }
+        if (sm === 'ma-rev') {
+            showToast('Verification Log only supports Direct 4-20 mA');
+            return;
+        }
         const res = calcGetRefTablePoints();
         if (!res.ok) {
             showToast(res.reason);
@@ -2659,11 +2923,7 @@
             setTimeout(() => inputs[startIdx].focus(), 180);
         }
 
-        if ((res.fmMode === 'ol' || res.fmMode === 'gs') && Math.abs(res.cf - 1) > 1e-4) {
-            showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}, CF ×${res.cf.toFixed(3)})`);
-        } else {
-            showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}) to Log`);
-        }
+        showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}) to Log`);
     }
 
     function logAddLog() {
@@ -2769,9 +3029,7 @@
         }
         logSetAutoRef(lrv, s, logAutoStepIdx);
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        19. LOG - GRAFIK ERROR
        ==================================================================== */
     function logDrawChart() {
@@ -3273,7 +3531,7 @@
             syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
             syncBtn.onclick = () => {
                 vibrate(20);
-                if (!logSyncConfigFromConverter()) showToast('Set valid LRV & URV in Converter first');
+                logSyncConfigFromConverter(false);
             };
             logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
         }
@@ -3438,7 +3696,8 @@
         // konverter tekanan
         convertUnit, swapConvUnit,
         // kalkulator
-        calcSp, calcOnMiInput, calcActualToMA, calcOnParamChange, calcOnCjcChange,
+        calcSp, calcOnMiInput, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
+        calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
         toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
         calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
