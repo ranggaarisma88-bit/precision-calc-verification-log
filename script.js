@@ -56,6 +56,7 @@
     };
 
     const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
+    let flowPopupOpen = false; // status popup alur konversi flow
     const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
     const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16384;
     // Siemens S7 4-20 mA: modul tetap membaca di luar 0..27648 (under-range / over-range)
@@ -1553,6 +1554,11 @@
     }
 
     function calcUpd() {
+        calcUpdMain();
+        if (flowPopupOpen) flowPopRender();
+    }
+
+    function calcUpdMain() {
         const mA = calcDamping.current(),
               lrv = calcToNum(calc$('lrv').value),
               urv = calcToNum(calc$('urv').value),
@@ -3608,6 +3614,172 @@
 
 
     /* ====================================================================
+       20b. POPUP ALUR KONVERSI FLOW (mA -> DP% -> Flow% -> PV)
+       Pola sama dengan pipeline ADC -> MCU -> DAC pada mode RTD,
+       tetapi tampil sebagai popup yang bisa dibuka / ditutup.
+       ==================================================================== */
+    function flowPopStage(title, val, sub, cls) {
+        return `<div class="flow-pop-stage">
+            <div class="flow-pop-stage-t ${cls}">${title}</div>
+            <div class="flow-pop-stage-v ${cls}">${val}</div>
+            <div class="flow-pop-stage-s">${sub}</div>
+        </div>`;
+    }
+
+    function flowPopStep(tag, cls, html, isResult) {
+        return `<div class="flow-pop-step">
+            <span class="flow-pop-tag ${cls}">${tag}</span>
+            <span class="flow-pop-txt${isResult ? ' flow-pop-res ' + cls : ''}">${html}</span>
+        </div>`;
+    }
+
+    function flowPopEmpty(msg) {
+        return `<div class="flow-pop-empty">${msg}</div>`;
+    }
+
+    function flowPopRender() {
+        const body = document.getElementById('flowPopupBody');
+        if (!body) return;
+
+        const fmMode = calc$('fm').value;
+        if (!isFlowMode(fmMode)) {
+            closeFlowPopup();
+            return;
+        }
+
+        const mA = calcDamping.current();
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        const unit = escapeHtml(calc$('unit').value || 'Unit');
+        const ejxActive = isEjxMvActive();
+
+        if (isNaN(mA)) {
+            body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.');
+            return;
+        }
+        if (calcNamurStatus(mA).status === 'fault') {
+            body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.');
+            return;
+        }
+        if (!ejxActive && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
+            body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).');
+            return;
+        }
+
+        const pv = calcComputePV(mA, lrv, urv, fmMode);
+        if (!pv.valid || isNaN(pv.result)) {
+            body.innerHTML = flowPopEmpty('Kompensasi tidak valid: ' + escapeHtml(pv.reason || 'cek parameter'));
+            return;
+        }
+
+        const reverse = calc$('sm').value === 'ma-rev';
+        const pct = v => (v * 100).toFixed(2) + '%';
+        const neg = v => (v < 0 ? `(${v})` : `${v}`);
+        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
+        const lfcTxt = pv.lfcActive ? ` → LFC (&lt; ${lfcRaw}%) = 0%` : '';
+
+        // --- Pipeline ringkas ---
+        const grid = `<div class="flow-pop-grid">
+            ${flowPopStage('LOOP IN', mA.toFixed(3) + ' mA', reverse ? '20–4 mA (rev)' : '4–20 mA', 'c-blue')}
+            <span class="flow-pop-arrow">→</span>
+            ${flowPopStage('DP', pct(pv.dpNorm), pv.isBiDir ? '±ΔP' : 'ΔP', 'c-orange')}
+            <span class="flow-pop-arrow">→</span>
+            ${flowPopStage('FLOW', pct(pv.flowPct), pv.isBiDir ? '±√ΔP' : '√ΔP', 'c-green')}
+            <span class="flow-pop-arrow">→</span>
+            ${flowPopStage('PV', pv.result.toFixed(2), unit, 'c-gold')}
+        </div>`;
+
+        // --- Langkah rinci ---
+        const steps = [];
+
+        steps.push(flowPopStep('mA→DP', 'c-blue',
+            reverse
+                ? `DP%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
+                : `DP%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
+
+        const dpRng = pv.ejx ? null : calcGetDpRange(pv.isBiDir);
+        if (dpRng) {
+            const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
+            const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
+            steps.push(flowPopStep('ΔP', 'c-orange',
+                `ΔP: ${neg(dpRng.lrv)} + (${pct(pv.dpPct)} × ${dpSpan}) = ${dpActual.toFixed(2)} ${escapeHtml(dpRng.unit)}`));
+        }
+
+        if (pv.isBiDir) {
+            steps.push(flowPopStep('√', 'c-green',
+                `Flow%: ${pv.dpNorm < 0 ? '−' : '+'}√|${pct(pv.dpNorm)}| = ${pv.flowPct < 0 ? '−' : ''}${pct(Math.abs(pv.flowPct))}${lfcTxt}`));
+        } else {
+            steps.push(flowPopStep('√', 'c-green',
+                `Flow%: √${pct(Math.max(0, pv.dpPct))} = ${pct(pv.flowPct)}${lfcTxt}`));
+        }
+
+        if (pv.ejx) {
+            const e = pv.ejx;
+            const ffTxt = Math.abs(e.ffFactor - 1) > 1e-4 ? ` × ${e.ffFactor.toFixed(4)}` : '';
+            steps.push(flowPopStep('EJX-MV', 'c-gold',
+                `Q: ${e.cFixed} × √((${neg(+e.dpActual_kPa.toFixed(3))} × ${e.pAbsBar.toFixed(3)}) ÷ (${e.tAbsK.toFixed(2)} × ${e.zAct}))${ffTxt}`));
+        } else {
+            const cfOk = pv.cf !== 0 && isFinite(pv.cf);
+            const baseFlow = cfOk ? pv.result / pv.cf : pv.result;
+            const span = fmtNum(urv - lrv);
+            let baseTxt;
+            if (pv.isBiDir && lrv < 0 && urv > 0) {
+                const ref = pv.flowPct >= 0 ? urv : Math.abs(lrv);
+                baseTxt = `Base: ${pct(pv.flowPct)} × ${ref} = ${baseFlow.toFixed(2)} ${unit}`;
+            } else if (pv.isBiDir) {
+                baseTxt = `Base: ${fmtNum((lrv + urv) / 2)} + (${pct(pv.flowPct)} × ${fmtNum(span / 2)}) = ${baseFlow.toFixed(2)} ${unit}`;
+            } else {
+                baseTxt = `Base: ${neg(lrv)} + (${pct(pv.flowPct)} × ${span}) = ${baseFlow.toFixed(2)} ${unit}`;
+            }
+            steps.push(flowPopStep('BASE', 'c-gold', baseTxt));
+
+            if (Math.abs(pv.cf - 1) > 1e-4) {
+                steps.push(flowPopStep('CF', 'c-orange',
+                    `Kompensasi: ${baseFlow.toFixed(2)} × ${pv.cf.toFixed(4)} = ${pv.result.toFixed(2)} ${unit}`));
+            }
+        }
+
+        steps.push(flowPopStep('PV', 'c-gold', `PV = ${pv.result.toFixed(2)} ${unit}`, true));
+
+        body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+    }
+
+    function flowPopSyncButton() {
+        const btn = document.getElementById('flowPopOpenBtn');
+        const lbl = document.getElementById('flowPopOpenLabel');
+        if (btn) btn.classList.toggle('open', flowPopupOpen);
+        if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
+    }
+
+    function openFlowPopup() {
+        const pop = document.getElementById('flowPopup');
+        if (!pop) return;
+        flowPopupOpen = true;
+        pop.classList.add('show');
+        flowPopSyncButton();
+        flowPopRender();
+    }
+
+    function closeFlowPopup() {
+        const pop = document.getElementById('flowPopup');
+        flowPopupOpen = false;
+        if (pop) pop.classList.remove('show');
+        flowPopSyncButton();
+    }
+
+    function toggleFlowPopup() {
+        vibrate(15);
+        if (flowPopupOpen) closeFlowPopup(); else openFlowPopup();
+    }
+
+    function initFlowPopup() {
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && flowPopupOpen) closeFlowPopup();
+        });
+    }
+
+
+    /* ====================================================================
        21. UI TAMBAHAN (HUD, stepper mA, tombol copy/sync, saklar alur rumus)
        ==================================================================== */
     function injectStyles() {
@@ -3995,6 +4167,7 @@
         calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
         toggleEjxFlowFixed,
+        toggleFlowPopup, openFlowPopup, closeFlowPopup,
         toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
         calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
         calcSetCalibMode, calcCalibToRaw, calcMvToTarget, calcApplyCalib,
@@ -4082,4 +4255,5 @@
     window.addEventListener('beforeunload', persistAll);
     initPWA();
     initFlowStepsSwitch();
+    initFlowPopup();
 })();

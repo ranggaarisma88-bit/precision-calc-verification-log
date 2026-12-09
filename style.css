@@ -652,3 +652,33 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
     line-height: 1.45;
     color: var(--text3);
 }
+/* ==================== FLOW CONVERSION POPUP ==================== */
+.flow-pop-open-btn { width:100%; padding:9px 10px; margin-bottom:10px; background:var(--gold-tint); border:1px dashed var(--gold); border-radius:10px; color:var(--gold); font-family:var(--font-sans); font-size:10px; font-weight:700; letter-spacing:.9px; text-transform:uppercase; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; transition:all .2s; }
+.flow-pop-open-btn:hover, .flow-pop-open-btn.open { background:var(--gold); color:var(--active-text); border-style:solid; }
+
+.flow-popup { position:fixed; left:50%; bottom:14px; transform:translate(-50%,130%); width:calc(100% - 24px); max-width:500px; max-height:58vh; display:flex; flex-direction:column; background:var(--card); border:1.5px solid var(--gold); border-radius:16px; box-shadow:0 16px 44px rgba(0,0,0,.55); z-index:9970; opacity:0; visibility:hidden; pointer-events:none; transition:transform .3s cubic-bezier(.22,1,.36,1), opacity .22s ease, visibility 0s linear .3s; }
+.flow-popup.show { transform:translate(-50%,0); opacity:1; visibility:visible; pointer-events:auto; transition:transform .3s cubic-bezier(.22,1,.36,1), opacity .22s ease; }
+.flow-popup-header { display:flex; align-items:center; justify-content:space-between; padding:10px 12px; background:var(--surface); border-bottom:1px solid var(--border2); border-radius:14px 14px 0 0; flex-shrink:0; }
+.flow-popup-title { display:inline-flex; align-items:center; gap:7px; font-size:10.5px; font-weight:800; letter-spacing:1.3px; text-transform:uppercase; color:var(--gold); }
+.flow-popup-close { width:28px; height:28px; border-radius:50%; background:var(--surface-alt); border:1px solid var(--border2); color:var(--text3); cursor:pointer; display:flex; align-items:center; justify-content:center; transition:all .2s; }
+.flow-popup-close:hover { border-color:var(--red); color:var(--red); background:var(--danger-bg); }
+.flow-popup-body { padding:10px 12px 12px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+.flow-popup-body::-webkit-scrollbar { width:5px; }
+.flow-popup-body::-webkit-scrollbar-thumb { background:var(--border2); border-radius:3px; }
+
+.flow-pop-grid { display:flex; align-items:center; gap:4px; text-align:center; background:var(--surface); border:1px solid var(--green-border); border-radius:12px; padding:9px 6px; margin-bottom:8px; }
+.flow-pop-stage { flex:1; min-width:0; }
+.flow-pop-stage-t { font-size:8px; font-weight:700; letter-spacing:.3px; }
+.flow-pop-stage-v { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:10.5px; font-weight:700; margin:2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.flow-pop-stage-s { font-size:7.5px; color:var(--text3); }
+.flow-pop-arrow { color:var(--text3); font-size:11px; flex-shrink:0; }
+.flow-popup .c-blue{color:var(--blue)} .flow-popup .c-orange{color:var(--orange)} .flow-popup .c-green{color:var(--green)} .flow-popup .c-gold{color:var(--gold)} .flow-popup .c-red{color:var(--red)}
+
+.flow-pop-steps { display:flex; flex-direction:column; gap:5px; }
+.flow-pop-step { display:flex; gap:8px; align-items:flex-start; padding:7px 8px; background:var(--surface); border:1px solid var(--border1); border-radius:9px; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:10px; line-height:1.45; color:var(--text1); }
+.flow-pop-tag { flex-shrink:0; min-width:44px; text-align:center; padding:1px 5px; border-radius:5px; font-family:var(--font-sans); font-size:8px; font-weight:800; letter-spacing:.5px; border:1px solid currentColor; }
+.flow-pop-txt { min-width:0; word-break:break-word; }
+.flow-pop-res { font-weight:800; }
+.flow-pop-empty { text-align:center; color:var(--text3); font-size:10.5px; padding:14px 6px; line-height:1.5; }
+
+@media print { .flow-popup, .flow-pop-open-btn { display:none !important; } }

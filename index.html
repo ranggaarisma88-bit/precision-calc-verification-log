@@ -328,6 +328,12 @@
                         <option value="dn">DENSITY COMP (ρ)</option>
                     </select>
                     <div id="ca" class="calc-comp-box">
+                        <button type="button" class="flow-pop-open-btn" id="flowPopOpenBtn" onclick="toggleFlowPopup()">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+                            </svg>
+                            <span id="flowPopOpenLabel">ALUR KONVERSI FLOW</span>
+                        </button>
                         <div id="dpRangeBlock" style="display:none;">
                             <div class="calc-row">
                                 <div class="calc-col">
@@ -918,6 +924,25 @@
         <span class="shared-sig-support">designed by</span>
         <span class="shared-sig-name">necessity</span>
     </footer>
+</div>
+
+<!-- Flow Conversion Popup -->
+<div class="flow-popup" id="flowPopup" role="dialog" aria-label="Alur Konversi Flow">
+    <div class="flow-popup-header">
+        <span class="flow-popup-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+            </svg>
+            Alur Konversi Flow
+        </span>
+        <button type="button" class="flow-popup-close" onclick="closeFlowPopup()" aria-label="Tutup">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+        </button>
+    </div>
+    <div class="flow-popup-body" id="flowPopupBody"></div>
 </div>
 
 <!-- Theme Popup -->
