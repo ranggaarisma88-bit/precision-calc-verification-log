@@ -537,6 +537,7 @@
                 ejxFixedMode: calc$('ejxFixedMode') ? calc$('ejxFixedMode').value : 'off',
                 flowCalcFixed: calc$('flowCalcFixed') ? calc$('flowCalcFixed').value : '',
                 ejxBenchMode: calc$('ejxBenchMode') ? calc$('ejxBenchMode').value : 'off',
+                ejxSpOffset: calc$('ejxSpOffset') ? calc$('ejxSpOffset').value : '0',
                 ejxBaseTemp: calc$('ejxBaseTemp') ? calc$('ejxBaseTemp').value : '4',
                 ejxBasePress: calc$('ejxBasePress') ? calc$('ejxBasePress').value : '100',
                 dpDir: calc$('dpDir') ? calc$('dpDir').value : 'uni',
@@ -621,6 +622,7 @@
             }
             if (data.flowCalcFixed !== undefined && calc$('flowCalcFixed')) calc$('flowCalcFixed').value = data.flowCalcFixed;
             if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = data.ejxBenchMode === 'on' ? 'on' : 'off';
+            if (data.ejxSpOffset !== undefined && calc$('ejxSpOffset')) calc$('ejxSpOffset').value = data.ejxSpOffset;
             if (data.ejxBaseTemp !== undefined && calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = data.ejxBaseTemp;
             if (data.ejxBasePress !== undefined && calc$('ejxBasePress')) calc$('ejxBasePress').value = data.ejxBasePress;
             if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
@@ -797,13 +799,18 @@
         const bench = isEjxBenchActive();
 
         let paGauge;
+        let spOffset = 0;
+        let dpInBar = 0;
         if (bench) {
             // SP = DP: port Low terbuka ke atmosfer, jadi tekanan statis (gauge) = DP yang diberikan.
-            // DP negatif (bi-dir) dianggap 0 bar·g karena tekanan statis tidak bisa di bawah atmosfer.
+            // DP negatif (bi-dir) dianggap 0 bar karena tekanan statis tidak bisa di bawah atmosfer.
+            // SP Zero Offset (bar): pembacaan SP pada HART saat pompa 0 mbar / atmosfer (mis. -0.118).
             if (isNaN(dpBarFactor) || dpBarFactor <= 0) {
                 return { valid: false, reason: 'Invalid DP Unit for Bench P' };
             }
-            paGauge = (typeof dpActual === 'number' && isFinite(dpActual)) ? Math.max(0, dpActual) * dpBarFactor : 0;
+            spOffset = calcEjxSpOffset();
+            dpInBar = (typeof dpActual === 'number' && isFinite(dpActual)) ? Math.max(0, dpActual) * dpBarFactor : 0;
+            paGauge = spOffset + dpInBar;
         } else {
             paGauge = calcToNum(calc$('pa')?.value);
             if (isNaN(paGauge)) {
@@ -841,6 +848,8 @@
             pBaseKpa,
             pBaseBar,
             paGauge,
+            spOffset,
+            dpInBar,
             patmBar,
             pAbsBar,
             zAct,
@@ -849,6 +858,11 @@
             bench,
             ffFactor
         };
+    }
+
+    // SP Zero Offset (bar) untuk Bench Test Mode; kosong / tidak valid dianggap 0
+    function calcEjxSpOffset() {
+        return calcReadNum('ejxSpOffset', 0);
     }
 
     // Teks rumus EJX910A dengan angka aktual (dipakai alur PLC dan popup alur konversi)
@@ -1035,6 +1049,8 @@
                     pBaseKpa: ejx.pBaseKpa,
                     pBaseBar: ejx.pBaseBar,
                     paGauge: ejx.paGauge,
+                    spOffset: ejx.spOffset,
+                    dpInBar: ejx.dpInBar,
                     patmBar: ejx.patmBar,
                     pAbsBar: ejx.pAbsBar,
                     zAct: ejx.zAct,
@@ -1126,14 +1142,17 @@
             if (!ejx.bench) {
                 dpVal = sign * q2 / (G * ejx.pAbsBar);
             } else if (sign > 0) {
-                // Bench: P_abs = f·ΔP + Patm  →  G·f·ΔP² + G·Patm·ΔP − Q² = 0 (bentuk stabil untuk Q kecil)
-                const a = G * ejx.dpBarFactor, b = G * ejx.patmBar;
+                // Bench: P_abs = f·ΔP + (SP offset + Patm)  →  G·f·ΔP² + G·(Patm+offset)·ΔP − Q² = 0
+                // (bentuk stabil untuk Q kecil)
+                const a = G * ejx.dpBarFactor, b = G * (ejx.patmBar + ejx.spOffset);
                 const den = b + Math.sqrt(b * b + 4 * a * q2);
                 if (!(den > 0)) return NaN;
                 dpVal = 2 * q2 / den;
             } else {
-                // Bench, DP negatif: tekanan statis dianggap atmosfer (0 bar·g)
-                dpVal = -q2 / (G * ejx.patmBar);
+                // Bench, DP negatif: tekanan statis = SP offset (tanpa kontribusi DP)
+                const pBench = ejx.patmBar + ejx.spOffset;
+                if (!(pBench > 0)) return NaN;
+                dpVal = -q2 / (G * pBench);
             }
             if (!isFinite(dpVal)) return NaN;
 
@@ -1719,6 +1738,8 @@
         calc$('ejxBenchToggle')?.classList.toggle('calc-toggle-off', !benchOn);
         if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
         calcApplyEjxBenchLock(benchOn);
+        // SP Zero Offset hanya tampil saat Bench Test Mode ON
+        if (calc$('ejxSpOffsetRow')) calc$('ejxSpOffsetRow').style.display = benchOn ? 'flex' : 'none';
     }
 
     // Kunci / lepas kolom Actual P. Nilai manual disimpan dan dikembalikan saat bench OFF.
@@ -1755,7 +1776,11 @@
             ? (CALC_MA_MAX - mA) / CALC_MA_SPAN
             : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
         const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-        paEl.value = String(Number((Math.max(0, dpVal) * factor).toFixed(6)));
+        // Actual P (bar·g) = SP Zero Offset + ΔP dalam bar
+        const spOffset = calcEjxSpOffset();
+        const dpInBar = Math.max(0, dpVal) * factor;
+        const actualPBarG = spOffset + dpInBar;
+        paEl.value = String(Number(actualPBarG.toFixed(6)));
     }
 
     function toggleEjxFlowFixed() {
@@ -2547,6 +2572,7 @@
         if (calc$('leadOhm')) calc$('leadOhm').value = '0';
         if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = 'off';
         if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = 'off';
+        if (calc$('ejxSpOffset')) calc$('ejxSpOffset').value = '0';
         if (calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = '4';
         if (calc$('ejxBasePress')) calc$('ejxBasePress').value = '100';
         ejxPaBackup = ''; // supaya Actual P tidak dikembalikan ke nilai lama saat kunci bench dilepas
@@ -3852,8 +3878,11 @@
                 `T_base: ${neg(e.tBaseC)} + 273.15 = ${e.tBaseK.toFixed(2)} K · T_act: ${neg(e.tActC)} + 273.15 = ${e.tActK.toFixed(2)} K`));
             steps.push(flowPopStep('P BASE', 'c-blue',
                 `P_base: ${e.pBaseKpa} kPa abs ÷ 100 = ${e.pBaseBar.toFixed(4)} bar`));
+            const benchPaTxt = e.spOffset !== 0
+                ? `Bench SP=DP: Offset ${e.spOffset.toFixed(5)} + ΔP ${e.dpInBar.toFixed(5)} = ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
+                : `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`;
             steps.push(flowPopStep('P ACT', 'c-orange', e.bench
-                ? `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
+                ? benchPaTxt
                 : `P_act: ${neg(fmtNum(e.paGauge))} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`));
             steps.push(flowPopStep('EJX-MV', 'c-gold',
                 `Q = ${ejxFormulaText(e, pv.isBiDir)}${pv.lfcActive ? ' → LFC = 0' : ''}`));

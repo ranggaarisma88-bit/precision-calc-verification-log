@@ -405,6 +405,13 @@
                                     </label>
                                 </div>
                                 <div class="sensor-range-hint" style="margin-top:4px;">ON: Actual P otomatis = DP saat ini (bar·g) dan terkunci. Untuk uji pompa tangan, port Low terbuka ke atmosfer.</div>
+                                <div id="ejxSpOffsetRow" class="calc-row" style="display:none;margin-top:8px;">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxSpOffset">SP ZERO OFFSET (BAR)</label>
+                                        <input type="text" id="ejxSpOffset" value="0" step="any" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0.000" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                        <div class="sensor-range-hint" style="margin-top:4px;">Pembacaan SP pada HART saat pompa 0 mbar / atmosfer, misal -0.118</div>
+                                    </div>
+                                </div>
                             </div>
                             <select id="ejxFixedMode" style="display:none;">
                                 <option value="off">OFF</option>
