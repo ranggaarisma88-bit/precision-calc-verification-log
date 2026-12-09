@@ -24,7 +24,6 @@
     <style>
         .calc-row { align-items: flex-end; }
         .calc-sim-row-bottom + .calc-sim-row-bottom { margin-top: 8px; }
-        .calc-lock-spacer { visibility: hidden; pointer-events: none; }
     </style>
 </head>
 <body>
@@ -288,7 +287,6 @@
                                 <input type="text" id="mi" placeholder="4.000" step="0.001" oninput="calcSanitizeInput(this);calcOnMiInput()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                                 <span class="calc-sim-unit">mA</span>
                             </div>
-                            <button class="calc-lock-btn" id="lockBtn1" onclick="calcToggleLock1()" title="Lock mA" aria-label="Lock mA"></button>
                         </div>
                         <div class="calc-damped-display" id="dampedDisplay"></div>
                         <div class="calc-sim-row calc-sim-row-bottom" id="actualPVbox">
@@ -300,7 +298,6 @@
                                 <input type="text" id="actualPV" placeholder="Input PV..." step="0.01" oninput="calcSanitizeInput(this);calcActualToMA()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                                 <span class="calc-sim-unit" id="actualUnitLbl">°C</span>
                             </div>
-                            <button class="calc-lock-btn" id="lockBtn2" onclick="calcToggleLock2()" title="Lock PV" aria-label="Lock PV"></button>
                         </div>
                         <div class="calc-sim-row calc-sim-row-bottom" id="actualDPbox" style="display:none;">
                             <div class="calc-sim-label">
@@ -311,7 +308,6 @@
                                 <input type="text" id="actualDP" placeholder="Input DP..." step="0.01" oninput="calcSanitizeInput(this);calcActualDPToMA()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                                 <span class="calc-sim-unit" id="actualDpUnitLbl">mbar</span>
                             </div>
-                            <span class="calc-lock-btn calc-lock-spacer" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="calc-btn-grid" id="btnGrid"></div>

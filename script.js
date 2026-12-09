@@ -4,7 +4,7 @@
    PETA ISI
      1 Konstanta          9 Damping              17 Log: tabel & ringkasan
      2 State             10 Tampilan hasil       18 Log: import & auto step
-     3 Utilitas          11 Mode, input, kunci   19 Log: grafik
+     3 Utilitas          11 Mode & input         19 Log: grafik
      4 Tema & modal      12 Kalibrasi sensor     20 Log: cetak / PDF
      5 Konverter tekanan 13 Tabel referensi      21 UI tambahan
      6 Matematika sensor 14 Reset                22 PWA
@@ -30,7 +30,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.0.7';
+    const APP_VERSION = '2.0.9';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -62,6 +62,8 @@
     // Siemens S7 4-20 mA: modul tetap membaca di luar 0..27648 (under-range / over-range)
     const CALC_SIEMENS_UNDER = -4864, CALC_SIEMENS_OVER = 32511;
     const CALC_NAMUR = { faultLow: 3.6, low: 3.8, high: 20.5, faultHigh: 21.0 };
+    // Undo mA: jendela satu rangkaian perubahan (ms) & toleransi "nilai sama" (mA)
+    const CALC_UNDO_WINDOW_MS = 700, CALC_UNDO_EPS = 0.0005;
     const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
     const CALC_TC_S_LOW = [0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8, 3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17, -1.25068871393e-20, 2.71443176145e-24];
     // NIST ITS-90 Type S: semua rentang memakai pangkat T (bukan T - 1064.18)
@@ -104,11 +106,16 @@
     // Kalkulator
     let calcRefMode = 'custom';
     let calibMode = 'target';
-    const calcState = { locked1: false, lockVal1: CALC_MA_MIN, locked2: false, lockVal2: 0 };
     let calcUpdatePending = false;
     let calcSaveTimer = null;
     let calcClrArmed = false;
     let calcClrTimer = null;
+
+    // Undo mA: satu langkah, tidak disimpan ke localStorage
+    let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
+    let calcPrevMaOpen = false;  // true selama rangkaian perubahan itu masih berjalan
+    let calcPrevMaTimer = null;
+    let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
 
     // EJX-MV Bench Test (SP = DP)
     let ejxBenchActive = false; // true selama mode bench ON (kolom Actual P tetap bebas diketik)
@@ -146,7 +153,7 @@
         dampedDisplay: calc$('dampedDisplay'), namurLed: calc$('namurLed'),
         actualPVbox: calc$('actualPVbox'), actualPV: calc$('actualPV'), actualUnitLbl: calc$('actualUnitLbl'),
         actualDPbox: calc$('actualDPbox'), actualDP: calc$('actualDP'), actualDpUnitLbl: calc$('actualDpUnitLbl'),
-        lockBtn1: calc$('lockBtn1'), lockBtn2: calc$('lockBtn2'), btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
+        btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
     };
 
     const isMaMode = mode => mode === 'ma' || mode === 'ma-rev';
@@ -561,10 +568,6 @@
                 dpUrv: calc$('dpUrv').value,
                 dpUnit: calc$('dpUnit').value,
                 dpShowMode: calc$('dpShowMode').value,
-                locked1: calcState.locked1,
-                lockVal1: calcState.lockVal1,
-                locked2: calcState.locked2,
-                lockVal2: calcState.lockVal2,
                 refMode: calcRefMode,
                 refTableOpen: refContent ? refContent.style.display !== 'none' : true,
                 calibMode: calibMode,
@@ -648,21 +651,6 @@
             if (data.calibTarget !== undefined && calc$('calibTarget')) calc$('calibTarget').value = data.calibTarget;
             if (data.calibSensorMv !== undefined && calc$('calibSensorMv')) calc$('calibSensorMv').value = data.calibSensorMv;
 
-            if (data.locked1) {
-                calcState.locked1 = true;
-                calcState.lockVal1 = (typeof data.lockVal1 === 'number' && !isNaN(data.lockVal1)) ? data.lockVal1 : CALC_MA_MIN;
-                calcEl.lockBtn1.textContent = '🔒';
-                calcEl.lockBtn1.classList.add('locked');
-                calcEl.actualPV.disabled = true;
-                if (calcEl.actualDP) calcEl.actualDP.disabled = true;
-            }
-            if (data.locked2) {
-                calcState.locked2 = true;
-                calcState.lockVal2 = (typeof data.lockVal2 === 'number' && !isNaN(data.lockVal2)) ? data.lockVal2 : 0;
-                calcEl.lockBtn2.textContent = '🔒';
-                calcEl.lockBtn2.classList.add('locked');
-                calcEl.actualPV.disabled = true;
-            }
             if (data.refMode) {
                 calcRefMode = data.refMode;
                 document.getElementById('refModeStandard').classList.toggle('active', data.refMode === 'standard');
@@ -1225,7 +1213,7 @@
         let frame = null;           // requestAnimationFrame yang sedang berjalan
         let lastTime = 0;
 
-        const readInput = () => calcState.locked1 ? calcState.lockVal1 : calcToNum(calcEl.mi.value);
+        const readInput = () => calcToNum(calcEl.mi.value);
         const readTau = () => calcToNum(calc$('damping').value);
         const isEnabled = () => calc$('dampingMode').value === 'on';
 
@@ -1683,6 +1671,7 @@
               ejxActive = isEjxMvActive();
         calcEl.actualUnitLbl.textContent = unit;
         calcSyncEjxBenchPa(mA);
+        calcSyncUndoState();
         calcEl.rangeError.style.display = (!ejxActive && !isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
 
         if (isNaN(mA)) {
@@ -1723,11 +1712,10 @@
 
 
     /* ====================================================================
-       11. KALKULATOR - MODE, INPUT & KUNCI
+       11. KALKULATOR - MODE & INPUT
        ==================================================================== */
-    // Nilai Actual PV yang sedang dikunci tidak boleh terhapus
     function calcClearActualPV() {
-        if (!calcState.locked2) calcEl.actualPV.value = '';
+        calcEl.actualPV.value = '';
     }
 
     function calcClearActualDP() {
@@ -1737,7 +1725,6 @@
     function calcSyncActualDpBox() {
         const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
         if (calcEl.actualDPbox) calcEl.actualDPbox.style.display = show ? 'flex' : 'none';
-        if (calcEl.actualDP) calcEl.actualDP.disabled = calcState.locked1;
         if (calcEl.actualDpUnitLbl) {
             const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
             calcEl.actualDpUnitLbl.textContent = dpRng.unit;
@@ -1861,8 +1848,9 @@
             calc$('cjcBox').style.display = 'none';
             if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = 'none';
             calcEl.actualPVbox.style.display = 'flex';
-            calcEl.mi.disabled = calcState.locked1;
-            calcEl.actualPV.disabled = calcState.locked1 || calcState.locked2;
+            calcEl.mi.disabled = false;
+            calcEl.actualPV.disabled = false;
+            if (calcEl.actualDP) calcEl.actualDP.disabled = false;
             calc$('calibBox').style.display = 'none';
             if (adcDacBox) adcDacBox.style.display = 'none';
             updateADCDisplay(NaN, NaN);
@@ -1905,7 +1893,7 @@
         const isFlow = isFlowMode(fmMode);
         const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
         const set = !isFlow ? CALC_PCT_BUTTONS.linear : (isBiDir ? CALC_PCT_BUTTONS.flowBi : CALC_PCT_BUTTONS.flow);
-        const disabled = calcState.locked1 || !isMaMode(calc$('sm').value);
+        const disabled = !isMaMode(calc$('sm').value);
         calcEl.btnGrid.textContent = '';
         set.forEach(([pct, label]) => {
             const btn = document.createElement('button');
@@ -1937,12 +1925,11 @@
     function calcSp(pct, btn) {
         vibrate(15);
         const smVal = calc$('sm').value;
-        if (calcState.locked1 || !isMaMode(smVal)) return;
+        if (!isMaMode(smVal)) return;
         calcClearPctButtons();
         if (btn) btn.classList.add('active');
         const ma = calcFlowTargetToMA(pct, calc$('fm').value);
-        calcEl.mi.value = ma.toFixed(3);
-        calcState.lockVal1 = ma;
+        calcWriteMa(ma);
         calcClearActualPV();
         calcClearActualDP();
         calcDamping.refresh();
@@ -1955,17 +1942,84 @@
             return;
         }
         calcClearPctButtons();
-        calcState.lockVal1 = v;
         calcClearActualPV();
         calcClearActualDP();
         calcDamping.refresh();
     }
 
-    function calcActualToMA() {
-        if (calcState.locked2 || calcState.locked1) {
-            if (calcState.locked2) calcEl.actualPV.value = calcState.lockVal2.toFixed(2);
-            return;
+    /* ---- Undo mA: kembali ke mA sebelum perubahan terakhir (satu langkah, bisa bolak-balik) ---- */
+    function calcCloseUndoSession() {
+        clearTimeout(calcPrevMaTimer);
+        calcPrevMaOpen = false;
+    }
+
+    function calcUndoFieldFocused() {
+        const a = document.activeElement;
+        return a === calcEl.mi || a === calcEl.actualPV || a === calcEl.actualDP;
+    }
+
+    // Dipanggil setiap mA berubah. before = mA sebelum perubahan, after = sesudahnya.
+    // Perubahan beruntun (mengetik, ketukan cepat) dihitung SATU rangkaian: yang disimpan
+    // hanya nilai sebelum rangkaian itu dimulai. Selama kolom input masih fokus,
+    // rangkaian tetap terbuka; ia ditutup saat blur atau saat jeda > CALC_UNDO_WINDOW_MS.
+    function calcMarkMaChange(before, after) {
+        if (!calcPrevMaOpen) {
+            if (isNaN(before) || (!isNaN(after) && Math.abs(before - after) < CALC_UNDO_EPS)) return;
+            calcPrevMa = before;
+            calcPrevMaOpen = true;
         }
+        clearTimeout(calcPrevMaTimer);
+        calcPrevMaTimer = setTimeout(() => {
+            if (!calcUndoFieldFocused()) calcCloseUndoSession();
+        }, CALC_UNDO_WINDOW_MS);
+    }
+
+    // Satu pintu untuk menulis mA dari tombol persen, stepper, Actual PV/DP, dan kalibrasi,
+    // supaya Undo mA ikut mencatatnya. Ketikan langsung di #mi dicatat lewat initMaUndo().
+    function calcWriteMa(val) {
+        const text = val.toFixed(3);
+        const after = Number(text);
+        calcMarkMaChange(calcToNum(calcEl.mi.value), after);
+        calcEl.mi.value = text;
+        calcMaSnap = after;
+    }
+
+    function calcSyncUndoState() {
+        const btn = calc$('undoMaBtn');
+        if (!btn) return;
+        const cur = calcToNum(calcEl.mi.value);
+        const usable = isMaMode(calc$('sm').value) && calcPrevMa !== null &&
+            (isNaN(cur) || Math.abs(calcPrevMa - cur) >= CALC_UNDO_EPS);
+        const tip = calcPrevMa !== null ? 'Undo mA (' + calcPrevMa.toFixed(3) + ')' : 'Undo mA';
+        btn.disabled = !usable;
+        btn.title = tip;
+        btn.setAttribute('aria-label', tip);
+    }
+
+    function calcUndoMa() {
+        vibrate(15);
+        if (!isMaMode(calc$('sm').value) || calcPrevMa === null) return;
+        const cur = calcToNum(calcEl.mi.value);
+        const target = calcPrevMa;
+        calcPrevMa = isNaN(cur) ? null : cur; // ketuk lagi = kembali ke nilai tadi
+        calcCloseUndoSession();
+        calcEl.mi.value = target.toFixed(3);
+        calcMaSnap = target;
+        calcClearPctButtons();
+        calcClearActualPV();
+        calcClearActualDP();
+        calcDamping.refresh();
+        showToast('mA back to ' + target.toFixed(3));
+    }
+
+    function calcResetUndo() {
+        calcCloseUndoSession();
+        calcPrevMa = null;
+        calcMaSnap = NaN;
+        calcSyncUndoState();
+    }
+
+    function calcActualToMA() {
         const pv = calcToNum(calcEl.actualPV.value.trim());
         if (isNaN(pv)) return;
         const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
@@ -1977,15 +2031,13 @@
         const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
         if (isNaN(maTarget)) return;
 
-        calcEl.mi.value = maTarget.toFixed(3);
-        calcState.lockVal1 = maTarget;
+        calcWriteMa(maTarget);
         calcClearActualDP();
         calcClearPctButtons();
         calcDamping.refresh();
     }
 
     function calcActualDPToMA() {
-        if (calcState.locked1) return;
         const dpVal = calcToNum(calcEl.actualDP?.value.trim());
         if (isNaN(dpVal)) return;
 
@@ -2000,8 +2052,7 @@
         if (calc$('sm').value === 'ma-rev') u = 1 - u;
 
         const maTarget = calcClamp(CALC_MA_MIN + u * CALC_MA_SPAN, 2.5, 22.5);
-        calcEl.mi.value = maTarget.toFixed(3);
-        calcState.lockVal1 = maTarget;
+        calcWriteMa(maTarget);
         calcClearActualPV();
         calcClearPctButtons();
         calcDamping.refresh();
@@ -2071,50 +2122,6 @@
             c.style.display = 'none';
             l.textContent = 'OFF';
             t.classList.add('calc-toggle-off');
-        }
-        calcSaveStateDebounced();
-    }
-
-    function calcToggleLock1() {
-        vibrate(15);
-        calcState.locked1 = !calcState.locked1;
-        const pb = document.querySelectorAll('#tab-calc .calc-btn-pct');
-        if (calcState.locked1) {
-            const parsed = calcToNum(calcEl.mi.value);
-            calcState.lockVal1 = !isNaN(parsed) ? parsed : CALC_MA_MIN;
-            calcEl.mi.disabled = true;
-            calcEl.actualPV.disabled = true;
-            if (calcEl.actualDP) calcEl.actualDP.disabled = true;
-            pb.forEach(b => b.disabled = true);
-            calcEl.lockBtn1.textContent = '🔒';
-            calcEl.lockBtn1.classList.add('locked');
-        } else {
-            const isMa = isMaMode(calc$('sm').value);
-            calcEl.mi.disabled = !isMa;
-            calcEl.actualPV.disabled = calcState.locked2;
-            if (calcEl.actualDP) calcEl.actualDP.disabled = false;
-            pb.forEach(b => b.disabled = !isMa);
-            calcEl.lockBtn1.textContent = '🔓';
-            calcEl.lockBtn1.classList.remove('locked');
-        }
-        calcSyncStepperState();
-        calcScheduleUpdate();
-        calcSaveStateDebounced();
-    }
-
-    function calcToggleLock2() {
-        vibrate(15);
-        calcState.locked2 = !calcState.locked2;
-        if (calcState.locked2) {
-            const parsed = calcToNum(calcEl.actualPV.value);
-            calcState.lockVal2 = !isNaN(parsed) ? parsed : 0;
-            calcEl.actualPV.disabled = true;
-            calcEl.lockBtn2.textContent = '🔒';
-            calcEl.lockBtn2.classList.add('locked');
-        } else {
-            calcEl.actualPV.disabled = calcState.locked1;
-            calcEl.lockBtn2.textContent = '🔓';
-            calcEl.lockBtn2.classList.remove('locked');
         }
         calcSaveStateDebounced();
     }
@@ -2368,10 +2375,6 @@
     function calcWriteCalibToInput() {
         const mode = calc$('sm').value;
         if (isMaMode(mode)) return;
-        if (calcState.locked1) {
-            showToast('mA is locked!');
-            return;
-        }
 
         const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
 
@@ -2403,8 +2406,7 @@
         const fmMode = calc$('fm').value;
         const displayMA = calcInvertPVtoMA(target, lrv, urv, fmMode);
         if (isNaN(displayMA)) return;
-        calcEl.mi.value = displayMA.toFixed(3);
-        calcState.lockVal1 = displayMA;
+        calcWriteMa(displayMA);
 
         updateADCDisplay(raw, target);
         calcScheduleUpdate();
@@ -2602,15 +2604,7 @@
             const e = calc$(id);
             if (e) e.value = '';
         });
-        calcState.lockVal1 = CALC_MA_MIN;
-        calcState.locked1 = false;
-        calcEl.lockBtn1.textContent = '🔓';
-        calcEl.lockBtn1.classList.remove('locked');
-        calcState.lockVal2 = 0;
-        calcState.locked2 = false;
-        calcEl.lockBtn2.textContent = '🔓';
-        calcEl.lockBtn2.classList.remove('locked');
-
+        calcResetUndo();
         if (calc$('oilBeta')) calc$('oilBeta').value = '0.00085';
         if (calc$('pAtm')) calc$('pAtm').value = '1.01325';
         if (calc$('flowBasis')) calc$('flowBasis').value = 'mass';
@@ -4009,11 +4003,13 @@
             .sticky-pv-sep{width:1px;height:14px;background:var(--border2);}
             .sticky-pv-ma{font-size:11.5px;font-weight:700;color:var(--blue);white-space:nowrap;}
             .sticky-pv-pct{font-size:10.5px;font-weight:700;color:var(--gold);white-space:nowrap;}
-            .ma-stepper-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;}
-            .ma-step-btn{padding:8px 0;background:var(--surface-alt);border:1px solid var(--border2);border-radius:8px;color:var(--blue);font-family:var(--font-mono);font-size:10.5px;font-weight:700;cursor:pointer;transition:all .15s;}
+            .ma-stepper-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px;}
+            .ma-step-btn,.ma-undo-btn{padding:8px 0;background:var(--surface-alt);border:1px solid var(--border2);border-radius:8px;color:var(--blue);font-family:var(--font-mono);font-size:10.5px;font-weight:700;cursor:pointer;transition:all .15s;}
             .ma-step-btn:hover:not(:disabled){border-color:var(--blue);background:rgba(0,212,255,0.1);}
-            .ma-step-btn:active:not(:disabled){transform:scale(0.95);}
-            .ma-step-btn:disabled{opacity:0.35;cursor:not-allowed;}
+            .ma-undo-btn{color:var(--gold);display:inline-flex;align-items:center;justify-content:center;}
+            .ma-undo-btn:hover:not(:disabled){border-color:var(--gold);background:var(--gold-tint);}
+            .ma-step-btn:active:not(:disabled),.ma-undo-btn:active:not(:disabled){transform:scale(0.95);}
+            .ma-step-btn:disabled,.ma-undo-btn:disabled{opacity:0.35;cursor:not-allowed;}
             .copy-host{position:relative;}
             .copy-mini-btn{position:absolute;top:7px;right:7px;width:26px;height:26px;border-radius:7px;background:var(--surface-alt);border:1px solid var(--border2);color:var(--text3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .18s;z-index:2;}
             .copy-mini-btn:hover{border-color:var(--gold);color:var(--gold);background:var(--gold-tint);}
@@ -4171,6 +4167,19 @@
             const row = document.createElement('div');
             row.className = 'ma-stepper-row';
             row.id = 'maStepperRow';
+
+            // Undo mA: kembali ke mA sebelum perubahan terakhir; ketuk lagi untuk bolak-balik
+            const undoBtn = document.createElement('button');
+            undoBtn.type = 'button';
+            undoBtn.className = 'ma-undo-btn';
+            undoBtn.id = 'undoMaBtn';
+            undoBtn.disabled = true;
+            undoBtn.title = 'Undo mA';
+            undoBtn.setAttribute('aria-label', 'Undo mA');
+            undoBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+            undoBtn.onclick = calcUndoMa;
+            row.appendChild(undoBtn);
+
             [-1, -0.1, 0.1, 1].forEach(delta => {
                 const b = document.createElement('button');
                 b.type = 'button';
@@ -4179,11 +4188,11 @@
                 b.onclick = () => {
                     vibrate(12);
                     const smVal = calc$('sm').value;
-                    if (calcState.locked1 || !isMaMode(smVal)) return;
+                    if (!isMaMode(smVal)) return;
                     const cur = calcToNum(calcEl.mi.value);
                     const base = isNaN(cur) ? CALC_MA_MIN : cur;
                     const next = calcClamp(base + delta, 3.5, 21.5);
-                    calcEl.mi.value = next.toFixed(3);
+                    calcWriteMa(next);
                     calcOnMiInput();
                 };
                 row.appendChild(b);
@@ -4193,8 +4202,21 @@
     }
 
     function calcSyncStepperState() {
-        const disabled = calcState.locked1 || !isMaMode(calc$('sm').value);
+        const disabled = !isMaMode(calc$('sm').value);
         document.querySelectorAll('#maStepperRow .ma-step-btn').forEach(b => b.disabled = disabled);
+        calcSyncUndoState();
+    }
+
+    // Pencatat Undo mA untuk ketikan langsung di kolom; tombol/stepper/Actual lewat calcWriteMa
+    function initMaUndo() {
+        [calcEl.mi, calcEl.actualPV, calcEl.actualDP].filter(Boolean)
+            .forEach(el => el.addEventListener('blur', calcCloseUndoSession));
+        calcEl.mi.addEventListener('focus', () => { calcMaSnap = calcToNum(calcEl.mi.value); });
+        calcEl.mi.addEventListener('input', () => {
+            const v = calcToNum(calcEl.mi.value);
+            calcMarkMaChange(calcMaSnap, v);
+            calcMaSnap = v;
+        });
     }
 
     function initCopyButtons() {
@@ -4379,7 +4401,7 @@
         // kalkulator
         calcSp, calcOnMiInput, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
         calcOnParamChange, calcOnCjcChange,
-        calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
+        calcTglS, calcTglF, calcTglP, calcClr,
         toggleEjxFlowFixed, toggleEjxBenchMode,
         toggleFlowPopup, openFlowPopup, closeFlowPopup,
         toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
@@ -4461,6 +4483,7 @@
     injectStyles();
     initStickyHud();
     initMaStepper();
+    initMaUndo();
     initCopyButtons();
     initLogSyncButton();
     loadTheme();
