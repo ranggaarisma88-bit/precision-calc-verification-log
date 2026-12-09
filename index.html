@@ -393,11 +393,8 @@
                                 <div class="calc-row">
                                     <div class="calc-col">
                                         <label class="calc-label" for="ejxBaseTemp">Base Temp (°C)</label>
-                                        <input type="text" id="ejxBaseTemp" value="4" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="4" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
-                                    </div>
-                                    <div class="calc-col">
-                                        <label class="calc-label" for="ejxBasePress">Base Press (kPa abs)</label>
-                                        <input type="text" id="ejxBasePress" value="100" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="100" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                        <input type="text" id="ejxBaseTemp" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                        <div class="sensor-range-hint" style="margin-top:4px;">P_base = Patm (bar) pada kolom Patm di bawah</div>
                                     </div>
                                 </div>
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -407,7 +404,7 @@
                                         <span class="toggle-status-txt" id="ejxBenchToggleLabel">OFF</span>
                                     </label>
                                 </div>
-                                <div class="sensor-range-hint" style="margin-top:4px;">ON: Actual P otomatis = DP saat ini (bar·g) dan terkunci. Untuk uji pompa tangan, port Low terbuka ke atmosfer.</div>
+                                <div class="sensor-range-hint" style="margin-top:4px;">ON: Actual P otomatis = SP Offset + DP saat ini (bar·g). Untuk uji pompa tangan, port Low terbuka ke atmosfer.</div>
                                 <div id="ejxSpOffsetRow" class="calc-row" style="display:none;margin-top:8px;">
                                     <div class="calc-col">
                                         <label class="calc-label" for="ejxSpOffset">SP ZERO OFFSET (BAR)</label>
@@ -1048,7 +1045,7 @@
             <div class="spec-item">Yokogawa EJX910A Basic Flow Calculation</div>
             <div class="spec-formula">EJX-MV Fixed: Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z_act))</div>
             <div class="spec-item-sub">ΔP dipakai langsung sesuai DP Unit (tanpa konversi ke kPa)</div>
-            <div class="spec-item-sub">T_base = Base Temp + 273.15 K (default 4 °C) · P_base = Base Press ÷ 100 bar (default 100 kPa abs)</div>
+            <div class="spec-item-sub">T_base = Base Temp + 273.15 K (default 0 °C) · P_base = Patm (bar abs, default 1.01325)</div>
             <div class="spec-item-sub">P_act = P_gauge (bar·g) + Patm (bar) · T_act = Actual T + 273.15 K</div>
             <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = ΔP dalam bar·g (port Low terbuka ke atmosfer)</div>
             <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>

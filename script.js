@@ -111,7 +111,8 @@
     let calcClrTimer = null;
 
     // EJX-MV Bench Test (SP = DP)
-    let ejxBenchLocked = false; // true selama kolom Actual P dikunci oleh mode bench
+    let ejxBenchActive = false; // true selama mode bench ON (kolom Actual P tetap bebas diketik)
+    let ejxBenchAutoKey = '';   // kunci input terakhir yang mengisi Actual P otomatis
     let ejxPaBackup = '';       // nilai Actual P manual sebelum mode bench dinyalakan
 
     // Log verifikasi
@@ -538,8 +539,7 @@
                 flowCalcFixed: calc$('flowCalcFixed') ? calc$('flowCalcFixed').value : '',
                 ejxBenchMode: calc$('ejxBenchMode') ? calc$('ejxBenchMode').value : 'off',
                 ejxSpOffset: calc$('ejxSpOffset') ? calc$('ejxSpOffset').value : '0',
-                ejxBaseTemp: calc$('ejxBaseTemp') ? calc$('ejxBaseTemp').value : '4',
-                ejxBasePress: calc$('ejxBasePress') ? calc$('ejxBasePress').value : '100',
+                ejxBaseTemp: calc$('ejxBaseTemp') ? calc$('ejxBaseTemp').value : '0',
                 dpDir: calc$('dpDir') ? calc$('dpDir').value : 'uni',
                 flowBasis: calc$('flowBasis') ? calc$('flowBasis').value : 'mass',
                 lfcPct: calc$('lfcPct') ? calc$('lfcPct').value : '',
@@ -547,7 +547,7 @@
                 ta: calc$('ta').value,
                 pd: calc$('pd').value,
                 // saat bench aktif, simpan nilai manual (bukan nilai otomatis dari DP)
-                pa: ejxBenchLocked ? ejxPaBackup : calc$('pa').value,
+                pa: ejxBenchActive ? ejxPaBackup : calc$('pa').value,
                 zd: calc$('zd') ? calc$('zd').value : '',
                 za: calc$('za') ? calc$('za').value : '',
                 pAtm: calc$('pAtm') ? calc$('pAtm').value : '1.01325',
@@ -624,7 +624,6 @@
             if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = data.ejxBenchMode === 'on' ? 'on' : 'off';
             if (data.ejxSpOffset !== undefined && calc$('ejxSpOffset')) calc$('ejxSpOffset').value = data.ejxSpOffset;
             if (data.ejxBaseTemp !== undefined && calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = data.ejxBaseTemp;
-            if (data.ejxBasePress !== undefined && calc$('ejxBasePress')) calc$('ejxBasePress').value = data.ejxBasePress;
             if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
             if (data.flowBasis && calc$('flowBasis')) calc$('flowBasis').value = data.flowBasis;
             if (data.lfcPct !== undefined && calc$('lfcPct')) calc$('lfcPct').value = data.lfcPct;
@@ -783,16 +782,14 @@
             return { valid: false, reason: 'Temp must be > -273.15°C' };
         }
 
-        // Kondisi dasar Yokogawa: default 4 °C dan 100 kPa abs. Base Temp 0 °C tetap sah.
+        // Kondisi dasar: default 0 °C. Base Temp 0 °C sah (diperiksa dengan isNaN, bukan ||).
+        // Tekanan dasar absolut (P_base) = Patm (bar) dari input PATM, lihat di bawah.
         const tBaseR = calc$('ejxBaseTemp') ? calcToNum(calc$('ejxBaseTemp').value) : NaN;
-        const tBaseC = isNaN(tBaseR) ? 4 : tBaseR;
+        const tBaseC = isNaN(tBaseR) ? 0 : tBaseR;
         const tBaseK = tBaseC + 273.15;
         if (tBaseK <= 0) {
             return { valid: false, reason: 'Base T must be > -273.15°C' };
         }
-        const pBaseR = calc$('ejxBasePress') ? calcToNum(calc$('ejxBasePress').value) : NaN;
-        const pBaseKpa = (!isNaN(pBaseR) && pBaseR > 0) ? pBaseR : 100;
-        const pBaseBar = pBaseKpa / 100;
 
         const dpRng = calcGetDpRange(isBiDir);
         const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
@@ -819,6 +816,13 @@
         }
         const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
         const patmBar = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : 1.01325;
+        // P_base = Patm (bar abs); dipakai sebagai pembagi sehingga harus > 0
+        if (patmBar <= 0) {
+            return { valid: false, reason: 'Patm must be > 0' };
+        }
+        const basePressBar = patmBar;
+        const pBaseBar = basePressBar;
+        const pBaseKpa = basePressBar * 100;
         const pAbsBar = paGauge + patmBar;
         if (pAbsBar <= 0) {
             return { valid: false, reason: 'Abs pressure must be > 0' };
@@ -1758,36 +1762,41 @@
         const benchOn = isOn && calc$('ejxBenchMode')?.value === 'on';
         calc$('ejxBenchToggle')?.classList.toggle('calc-toggle-off', !benchOn);
         if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
-        calcApplyEjxBenchLock(benchOn);
+        calcTrackEjxBench(benchOn);
         // SP Zero Offset hanya tampil saat Bench Test Mode ON
         if (calc$('ejxSpOffsetRow')) calc$('ejxSpOffsetRow').style.display = benchOn ? 'flex' : 'none';
     }
 
-    // Kunci / lepas kolom Actual P. Nilai manual disimpan dan dikembalikan saat bench OFF.
-    function calcApplyEjxBenchLock(benchOn) {
+    // Catat status bench. Kolom Actual P TIDAK dikunci; nilai manual hanya disimpan
+    // dan dikembalikan saat bench OFF (supaya tidak hilang oleh isian otomatis).
+    function calcTrackEjxBench(benchOn) {
         const paEl = calc$('pa');
         if (!paEl) return;
-        if (benchOn && !ejxBenchLocked) {
+        if (benchOn && !ejxBenchActive) {
             ejxPaBackup = paEl.value;
-            ejxBenchLocked = true;
-            paEl.disabled = true;
-        } else if (!benchOn && ejxBenchLocked) {
+            ejxBenchActive = true;
+            ejxBenchAutoKey = '';
+        } else if (!benchOn && ejxBenchActive) {
             paEl.value = ejxPaBackup;
             ejxPaBackup = '';
-            ejxBenchLocked = false;
-            paEl.disabled = false;
+            ejxBenchActive = false;
+            ejxBenchAutoKey = '';
         }
     }
 
-    // Mode bench: Actual P (bar·g) = ΔP aktual yang sudah dikonversi ke bar
+    // Mode bench: Actual P (bar·g) = SP offset + ΔP aktual (bar), diisi otomatis hanya saat
+    // mA / rentang DP / unit / offset berubah. Mengetik di kolom Actual P tidak ditimpa.
     function calcSyncEjxBenchPa(mA) {
         const paEl = calc$('pa');
-        if (!paEl || !ejxBenchLocked) return;
+        if (!paEl || !ejxBenchActive) return;
+        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
+        const key = [mA, dpRng.lrv, dpRng.urv, dpRng.unit, calcEjxSpOffset(), calc$('sm').value].join('|');
+        if (key === ejxBenchAutoKey) return;
+        ejxBenchAutoKey = key;
         if (isNaN(mA)) {
             paEl.value = '';
             return;
         }
-        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
         const factor = calcDpUnitToBarFactor(dpRng.unit);
         if (isNaN(factor)) {
             paEl.value = '';
@@ -1802,6 +1811,22 @@
         const dpInBar = Math.max(0, dpVal) * factor;
         const actualPBarG = spOffset + dpInBar;
         paEl.value = String(Number(actualPBarG.toFixed(6)));
+    }
+
+    // Auto-off: mengetik manual di Actual P saat Bench ON mematikan Bench, supaya angka
+    // yang diketik dipakai konsisten (mA → Flow dan PV → mA). Listener capture di document
+    // berjalan SEBELUM handler inline oninput, jadi perhitungan sudah memakai mode OFF.
+    function initEjxBenchAutoOff() {
+        document.addEventListener('input', e => {
+            const paEl = calc$('pa');
+            if (!paEl || e.target !== paEl || !ejxBenchActive) return;
+            calcSanitizeInput(paEl);
+            ejxPaBackup = paEl.value;                 // simpan ketikan agar tidak ditimpa saat restore
+            calc$('ejxBenchMode').value = 'off';
+            calcSyncEjxUi();                          // toggle, baris offset, dan status bench ikut OFF
+            calcSaveStateDebounced();
+            showToast('Bench Test OFF: manual Actual P used');
+        }, true);
     }
 
     function toggleEjxFlowFixed() {
@@ -2594,9 +2619,9 @@
         if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = 'off';
         if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = 'off';
         if (calc$('ejxSpOffset')) calc$('ejxSpOffset').value = '0';
-        if (calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = '4';
-        if (calc$('ejxBasePress')) calc$('ejxBasePress').value = '100';
-        ejxPaBackup = ''; // supaya Actual P tidak dikembalikan ke nilai lama saat kunci bench dilepas
+        if (calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = '0';
+        ejxPaBackup = ''; // supaya Actual P tidak dikembalikan ke nilai lama saat bench dimatikan
+        ejxBenchAutoKey = '';
         calc$('cjcTemp').value = '25';
         calc$('unit').value = '';
         calc$('ffm').value = 'off';
@@ -3898,7 +3923,7 @@
             steps.push(flowPopStep('T', 'c-blue',
                 `T_base: ${neg(e.tBaseC)} + 273.15 = ${e.tBaseK.toFixed(2)} K · T_act: ${neg(e.tActC)} + 273.15 = ${e.tActK.toFixed(2)} K`));
             steps.push(flowPopStep('P BASE', 'c-blue',
-                `P_base: ${e.pBaseKpa} kPa abs ÷ 100 = ${e.pBaseBar.toFixed(4)} bar`));
+                `P_base = Patm = ${e.pBaseBar.toFixed(5)} bar abs (${fmtNum(e.pBaseKpa)} kPa abs)`));
             const benchPaTxt = e.spOffset !== 0
                 ? `Bench SP=DP: Offset ${e.spOffset.toFixed(5)} + ΔP ${e.dpInBar.toFixed(5)} = ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
                 : `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`;
@@ -4445,4 +4470,5 @@
     initPWA();
     initFlowStepsSwitch();
     initFlowPopup();
+    initEjxBenchAutoOff();
 })();
