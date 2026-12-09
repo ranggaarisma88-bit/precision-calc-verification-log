@@ -30,7 +30,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.0.6';
+    const APP_VERSION = '2.0.7';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -109,6 +109,10 @@
     let calcSaveTimer = null;
     let calcClrArmed = false;
     let calcClrTimer = null;
+
+    // EJX-MV Bench Test (SP = DP)
+    let ejxBenchLocked = false; // true selama kolom Actual P dikunci oleh mode bench
+    let ejxPaBackup = '';       // nilai Actual P manual sebelum mode bench dinyalakan
 
     // Log verifikasi
     let logData = [];
@@ -532,13 +536,17 @@
                 fm: calc$('fm').value,
                 ejxFixedMode: calc$('ejxFixedMode') ? calc$('ejxFixedMode').value : 'off',
                 flowCalcFixed: calc$('flowCalcFixed') ? calc$('flowCalcFixed').value : '',
+                ejxBenchMode: calc$('ejxBenchMode') ? calc$('ejxBenchMode').value : 'off',
+                ejxBaseTemp: calc$('ejxBaseTemp') ? calc$('ejxBaseTemp').value : '4',
+                ejxBasePress: calc$('ejxBasePress') ? calc$('ejxBasePress').value : '100',
                 dpDir: calc$('dpDir') ? calc$('dpDir').value : 'uni',
                 flowBasis: calc$('flowBasis') ? calc$('flowBasis').value : 'mass',
                 lfcPct: calc$('lfcPct') ? calc$('lfcPct').value : '',
                 td: calc$('td').value,
                 ta: calc$('ta').value,
                 pd: calc$('pd').value,
-                pa: calc$('pa').value,
+                // saat bench aktif, simpan nilai manual (bukan nilai otomatis dari DP)
+                pa: ejxBenchLocked ? ejxPaBackup : calc$('pa').value,
                 zd: calc$('zd') ? calc$('zd').value : '',
                 za: calc$('za') ? calc$('za').value : '',
                 pAtm: calc$('pAtm') ? calc$('pAtm').value : '1.01325',
@@ -612,6 +620,9 @@
                 calc$('ejxFixedMode').value = 'off';
             }
             if (data.flowCalcFixed !== undefined && calc$('flowCalcFixed')) calc$('flowCalcFixed').value = data.flowCalcFixed;
+            if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = data.ejxBenchMode === 'on' ? 'on' : 'off';
+            if (data.ejxBaseTemp !== undefined && calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = data.ejxBaseTemp;
+            if (data.ejxBasePress !== undefined && calc$('ejxBasePress')) calc$('ejxBasePress').value = data.ejxBasePress;
             if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
             if (data.flowBasis && calc$('flowBasis')) calc$('flowBasis').value = data.flowBasis;
             if (data.lfcPct !== undefined && calc$('lfcPct')) calc$('lfcPct').value = data.lfcPct;
@@ -700,6 +711,10 @@
         return calc$('fm')?.value === 'gs' && calc$('ejxFixedMode')?.value === 'on';
     }
 
+    function isEjxBenchActive() {
+        return isEjxMvActive() && calc$('ejxBenchMode')?.value === 'on';
+    }
+
     function calcDpUnitToBarFactor(unitStr) {
         const raw = String(unitStr || '').trim();
         if (!raw) return pressureToBar.mbar;
@@ -747,7 +762,11 @@
         };
     }
 
-    function calcGetEjxGasParams(isBiDir) {
+    // Parameter EJX910A Basic Flow Calculation:
+    //   Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z))
+    // ΔP dipakai apa adanya sesuai DP UNIT (tidak dikonversi ke kPa).
+    // dpActual (opsional) = ΔP aktual dalam DP UNIT; dibutuhkan mode Bench (SP = DP).
+    function calcGetEjxGasParams(isBiDir, dpActual) {
         const cFixed = calc$('flowCalcFixed') ? calcToNum(calc$('flowCalcFixed').value) : NaN;
         if (isNaN(cFixed) || cFixed <= 0) {
             return { valid: false, reason: 'Enter Flow Calc Fixed > 0' };
@@ -757,18 +776,43 @@
         if (isNaN(taR)) {
             return { valid: false, reason: 'Enter Actual T (°C)' };
         }
-        const tAbsK = taR + 273.15;
-        if (tAbsK <= 0) {
+        const tActK = taR + 273.15;
+        if (tActK <= 0) {
             return { valid: false, reason: 'Temp must be > -273.15°C' };
         }
 
-        const paR = calcToNum(calc$('pa')?.value);
-        if (isNaN(paR)) {
-            return { valid: false, reason: 'Enter Actual P (bar·g)' };
+        // Kondisi dasar Yokogawa: default 4 °C dan 100 kPa abs. Base Temp 0 °C tetap sah.
+        const tBaseR = calc$('ejxBaseTemp') ? calcToNum(calc$('ejxBaseTemp').value) : NaN;
+        const tBaseC = isNaN(tBaseR) ? 4 : tBaseR;
+        const tBaseK = tBaseC + 273.15;
+        if (tBaseK <= 0) {
+            return { valid: false, reason: 'Base T must be > -273.15°C' };
+        }
+        const pBaseR = calc$('ejxBasePress') ? calcToNum(calc$('ejxBasePress').value) : NaN;
+        const pBaseKpa = (!isNaN(pBaseR) && pBaseR > 0) ? pBaseR : 100;
+        const pBaseBar = pBaseKpa / 100;
+
+        const dpRng = calcGetDpRange(isBiDir);
+        const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
+        const bench = isEjxBenchActive();
+
+        let paGauge;
+        if (bench) {
+            // SP = DP: port Low terbuka ke atmosfer, jadi tekanan statis (gauge) = DP yang diberikan.
+            // DP negatif (bi-dir) dianggap 0 bar·g karena tekanan statis tidak bisa di bawah atmosfer.
+            if (isNaN(dpBarFactor) || dpBarFactor <= 0) {
+                return { valid: false, reason: 'Invalid DP Unit for Bench P' };
+            }
+            paGauge = (typeof dpActual === 'number' && isFinite(dpActual)) ? Math.max(0, dpActual) * dpBarFactor : 0;
+        } else {
+            paGauge = calcToNum(calc$('pa')?.value);
+            if (isNaN(paGauge)) {
+                return { valid: false, reason: 'Enter Actual P (bar·g)' };
+            }
         }
         const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
-        const patm = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : 1.01325;
-        const pAbsBar = paR + patm;
+        const patmBar = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : 1.01325;
+        const pAbsBar = paGauge + patmBar;
         if (pAbsBar <= 0) {
             return { valid: false, reason: 'Abs pressure must be > 0' };
         }
@@ -778,13 +822,6 @@
         if (zAct <= 0) {
             return { valid: false, reason: 'Z factor must be > 0' };
         }
-
-        const dpRng = calcGetDpRange(isBiDir);
-        const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
-        if (isNaN(dpBarFactor) || dpBarFactor <= 0) {
-            return { valid: false, reason: 'Invalid DP Unit for kPa' };
-        }
-        const dpToKpa = dpBarFactor * 100;
 
         let ffFactor = 1;
         if (calc$('ffm')?.value === 'on') {
@@ -797,13 +834,29 @@
             valid: true,
             reason: '',
             cFixed,
-            tAbsK,
+            tBaseC,
+            tBaseK,
+            tActC: taR,
+            tActK,
+            pBaseKpa,
+            pBaseBar,
+            paGauge,
+            patmBar,
             pAbsBar,
             zAct,
             dpRng,
-            dpToKpa,
+            dpBarFactor,
+            bench,
             ffFactor
         };
+    }
+
+    // Teks rumus EJX910A dengan angka aktual (dipakai alur PLC dan popup alur konversi)
+    function ejxFormulaText(e, isBiDir) {
+        const sgn = (isBiDir && e.dpActual < 0) ? '−' : '';
+        const dpEff = isBiDir ? Math.abs(e.dpActual) : Math.max(0, e.dpActual);
+        const ffTxt = Math.abs(e.ffFactor - 1) > 1e-4 ? ` × ${e.ffFactor.toFixed(4)}` : '';
+        return `${sgn}${e.cFixed} × √(${Number(dpEff.toFixed(3))} × (${e.tBaseK.toFixed(2)} ÷ ${e.tActK.toFixed(2)}) × (${e.pAbsBar.toFixed(5)} ÷ ${e.pBaseBar.toFixed(4)}) × (1 ÷ ${e.zAct}))${ffTxt}`;
     }
 
     function calcGetFlowCompensation(fmMode) {
@@ -910,8 +963,10 @@
         const hasLfc = !isNaN(lfcRaw) && lfcRaw > 0 && lfcRaw < 100;
 
         if (fmMode === 'gs' && isEjxMvActive()) {
-            const ejx = calcGetEjxGasParams(isBiDir);
-            const dpRng = ejx.valid ? ejx.dpRng : calcGetDpRange(isBiDir);
+            const dpRng = calcGetDpRange(isBiDir);
+            // ΔP aktual dalam DP UNIT apa adanya (tanpa konversi ke kPa)
+            const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
+            const ejx = calcGetEjxGasParams(isBiDir, dpActual);
 
             let dpNorm;
             let flowPct;
@@ -949,18 +1004,14 @@
                 };
             }
 
-            const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-            const dpActual_kPa = dpActual * ejx.dpToKpa;
-
+            // Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z)) × FlowFix
             let qResult = 0;
             if (!lfcActive) {
-                if (!isBiDir) {
-                    const dpEffKpa = Math.max(0, dpActual_kPa);
-                    qResult = ejx.cFixed * Math.sqrt((dpEffKpa * ejx.pAbsBar) / (ejx.tAbsK * ejx.zAct)) * ejx.ffFactor;
-                } else {
-                    const dpSign = dpActual_kPa >= 0 ? 1 : -1;
-                    qResult = dpSign * ejx.cFixed * Math.sqrt((Math.abs(dpActual_kPa) * ejx.pAbsBar) / (ejx.tAbsK * ejx.zAct)) * ejx.ffFactor;
-                }
+                const dpEff = isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual);
+                const qSign = (isBiDir && dpActual < 0) ? -1 : 1;
+                qResult = qSign * ejx.cFixed * Math.sqrt(
+                    dpEff * (ejx.tBaseK / ejx.tActK) * (ejx.pAbsBar / ejx.pBaseBar) * (1 / ejx.zAct)
+                ) * ejx.ffFactor;
             }
 
             return {
@@ -975,11 +1026,20 @@
                 reason: '',
                 ejx: {
                     cFixed: ejx.cFixed,
-                    dpActual_kPa,
+                    dpActual,
+                    dpUnit: dpRng.unit,
+                    tBaseC: ejx.tBaseC,
+                    tBaseK: ejx.tBaseK,
+                    tActC: ejx.tActC,
+                    tActK: ejx.tActK,
+                    pBaseKpa: ejx.pBaseKpa,
+                    pBaseBar: ejx.pBaseBar,
+                    paGauge: ejx.paGauge,
+                    patmBar: ejx.patmBar,
                     pAbsBar: ejx.pAbsBar,
-                    tAbsK: ejx.tAbsK,
                     zAct: ejx.zAct,
-                    ffFactor: ejx.ffFactor
+                    ffFactor: ejx.ffFactor,
+                    bench: ejx.bench
                 }
             };
         }
@@ -1057,11 +1117,25 @@
             const dpSpan = ejx.dpRng.urv - ejx.dpRng.lrv;
             if (!(dpSpan > 0)) return NaN;
 
+            // Balik dari Q² = G × ΔP × P_abs  dengan  G = C² × (T_base/T_act) × (1/Z) / P_base
             const qBase = pv / ejx.ffFactor;
             const sign = qBase >= 0 ? 1 : -1;
-            const ratio = Math.abs(qBase) / ejx.cFixed;
-            const dpActual_kPa = sign * (ratio * ratio) * (ejx.tAbsK * ejx.zAct) / ejx.pAbsBar;
-            const dpVal = dpActual_kPa / ejx.dpToKpa;
+            const q2 = qBase * qBase;
+            const G = ejx.cFixed * ejx.cFixed * (ejx.tBaseK / ejx.tActK) / (ejx.zAct * ejx.pBaseBar);
+            let dpVal;
+            if (!ejx.bench) {
+                dpVal = sign * q2 / (G * ejx.pAbsBar);
+            } else if (sign > 0) {
+                // Bench: P_abs = f·ΔP + Patm  →  G·f·ΔP² + G·Patm·ΔP − Q² = 0 (bentuk stabil untuk Q kecil)
+                const a = G * ejx.dpBarFactor, b = G * ejx.patmBar;
+                const den = b + Math.sqrt(b * b + 4 * a * q2);
+                if (!(den > 0)) return NaN;
+                dpVal = 2 * q2 / den;
+            } else {
+                // Bench, DP negatif: tekanan statis dianggap atmosfer (0 bar·g)
+                dpVal = -q2 / (G * ejx.patmBar);
+            }
+            if (!isFinite(dpVal)) return NaN;
 
             let rawPct = (dpVal - ejx.dpRng.lrv) / dpSpan;
             if (actionMode === 'reverse') rawPct = 1 - rawPct;
@@ -1474,9 +1548,7 @@
                     const lfcTag = pvData.lfcActive ? ' (LFC)' : '';
                     if (pvData.ejx) {
                         const e = pvData.ejx;
-                        const ffTxt = Math.abs(e.ffFactor - 1) > 1e-4 ? ` × ${e.ffFactor.toFixed(4)}` : '';
-                        const dpKpaTxt = e.dpActual_kPa < 0 ? `(${e.dpActual_kPa.toFixed(3)})` : e.dpActual_kPa.toFixed(3);
-                        step3 = `${pvPrefix} ${e.cFixed} × √((${dpKpaTxt}×${e.pAbsBar.toFixed(3)}) ÷ (${e.tAbsK.toFixed(2)}×${e.zAct}))${ffTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+                        step3 = `${pvPrefix} ${ejxFormulaText(e, pvData.isBiDir)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
                     } else if (fmMode === 'ln') {
                         const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
                         const pvDelta = pvData.dpPct * span;
@@ -1566,6 +1638,7 @@
               fmMode = calc$('fm').value,
               ejxActive = isEjxMvActive();
         calcEl.actualUnitLbl.textContent = unit;
+        calcSyncEjxBenchPa(mA);
         calcEl.rangeError.style.display = (!ejxActive && !isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
 
         if (isNaN(mA)) {
@@ -1640,11 +1713,64 @@
         if (calc$('td')?.parentElement) calc$('td').parentElement.style.display = isOn ? 'none' : '';
         if (calc$('pd')?.parentElement) calc$('pd').parentElement.style.display = isOn ? 'none' : '';
         if (calc$('zd')?.parentElement) calc$('zd').parentElement.style.display = isOn ? 'none' : '';
+
+        // Bench Test Mode (SP = DP): hanya berlaku saat EJX-MV ON
+        const benchOn = isOn && calc$('ejxBenchMode')?.value === 'on';
+        calc$('ejxBenchToggle')?.classList.toggle('calc-toggle-off', !benchOn);
+        if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
+        calcApplyEjxBenchLock(benchOn);
+    }
+
+    // Kunci / lepas kolom Actual P. Nilai manual disimpan dan dikembalikan saat bench OFF.
+    function calcApplyEjxBenchLock(benchOn) {
+        const paEl = calc$('pa');
+        if (!paEl) return;
+        if (benchOn && !ejxBenchLocked) {
+            ejxPaBackup = paEl.value;
+            ejxBenchLocked = true;
+            paEl.disabled = true;
+        } else if (!benchOn && ejxBenchLocked) {
+            paEl.value = ejxPaBackup;
+            ejxPaBackup = '';
+            ejxBenchLocked = false;
+            paEl.disabled = false;
+        }
+    }
+
+    // Mode bench: Actual P (bar·g) = ΔP aktual yang sudah dikonversi ke bar
+    function calcSyncEjxBenchPa(mA) {
+        const paEl = calc$('pa');
+        if (!paEl || !ejxBenchLocked) return;
+        if (isNaN(mA)) {
+            paEl.value = '';
+            return;
+        }
+        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
+        const factor = calcDpUnitToBarFactor(dpRng.unit);
+        if (isNaN(factor)) {
+            paEl.value = '';
+            return;
+        }
+        const dpPct = calc$('sm').value === 'ma-rev'
+            ? (CALC_MA_MAX - mA) / CALC_MA_SPAN
+            : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
+        const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
+        paEl.value = String(Number((Math.max(0, dpVal) * factor).toFixed(6)));
     }
 
     function toggleEjxFlowFixed() {
         vibrate(15);
         const modeEl = calc$('ejxFixedMode');
+        if (!modeEl) return;
+        modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
+        calcSyncEjxUi();
+        calcOnParamChange();
+        calcSaveStateDebounced();
+    }
+
+    function toggleEjxBenchMode() {
+        vibrate(15);
+        const modeEl = calc$('ejxBenchMode');
         if (!modeEl) return;
         modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
         calcSyncEjxUi();
@@ -2420,6 +2546,10 @@
         if (calc$('dpDir')) calc$('dpDir').value = 'uni';
         if (calc$('leadOhm')) calc$('leadOhm').value = '0';
         if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = 'off';
+        if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = 'off';
+        if (calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = '4';
+        if (calc$('ejxBasePress')) calc$('ejxBasePress').value = '100';
+        ejxPaBackup = ''; // supaya Actual P tidak dikembalikan ke nilai lama saat kunci bench dilepas
         calc$('cjcTemp').value = '25';
         calc$('unit').value = '';
         calc$('ffm').value = 'off';
@@ -3697,8 +3827,8 @@
                 ? `DP%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
                 : `DP%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
 
-        const dpRng = pv.ejx ? null : calcGetDpRange(pv.isBiDir);
-        if (dpRng) {
+        const dpRng = calcGetDpRange(pv.isBiDir);
+        {
             const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
             const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
             steps.push(flowPopStep('ΔP', 'c-orange',
@@ -3715,9 +3845,18 @@
 
         if (pv.ejx) {
             const e = pv.ejx;
-            const ffTxt = Math.abs(e.ffFactor - 1) > 1e-4 ? ` × ${e.ffFactor.toFixed(4)}` : '';
+            const dpUnitTxt = escapeHtml(e.dpUnit);
+            steps.push(flowPopStep('RUMUS', 'c-blue',
+                `Yokogawa EJX910A: Q = C × √(ΔP × (T_base ÷ T_act) × (P_act ÷ P_base) × (1 ÷ Z)) · ΔP dalam ${dpUnitTxt} (tanpa konversi kPa)`));
+            steps.push(flowPopStep('T', 'c-blue',
+                `T_base: ${neg(e.tBaseC)} + 273.15 = ${e.tBaseK.toFixed(2)} K · T_act: ${neg(e.tActC)} + 273.15 = ${e.tActK.toFixed(2)} K`));
+            steps.push(flowPopStep('P BASE', 'c-blue',
+                `P_base: ${e.pBaseKpa} kPa abs ÷ 100 = ${e.pBaseBar.toFixed(4)} bar`));
+            steps.push(flowPopStep('P ACT', 'c-orange', e.bench
+                ? `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
+                : `P_act: ${neg(fmtNum(e.paGauge))} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`));
             steps.push(flowPopStep('EJX-MV', 'c-gold',
-                `Q: ${e.cFixed} × √((${neg(+e.dpActual_kPa.toFixed(3))} × ${e.pAbsBar.toFixed(3)}) ÷ (${e.tAbsK.toFixed(2)} × ${e.zAct}))${ffTxt}`));
+                `Q = ${ejxFormulaText(e, pv.isBiDir)}${pv.lfcActive ? ' → LFC = 0' : ''}`));
         } else {
             const cfOk = pv.cf !== 0 && isFinite(pv.cf);
             const baseFlow = cfOk ? pv.result / pv.cf : pv.result;
@@ -4166,7 +4305,7 @@
         calcSp, calcOnMiInput, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
         calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcToggleLock1, calcToggleLock2, calcClr,
-        toggleEjxFlowFixed,
+        toggleEjxFlowFixed, toggleEjxBenchMode,
         toggleFlowPopup, openFlowPopup, closeFlowPopup,
         toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
         calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,

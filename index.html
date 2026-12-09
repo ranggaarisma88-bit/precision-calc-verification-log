@@ -380,15 +380,37 @@
                                 </label>
                             </div>
                             <div id="ejxFixedContent" class="toggle-panel-body" style="display:none;margin-top:8px;">
-                                <div class="calc-row calc-row--flush">
+                                <div class="calc-row">
                                     <div class="calc-col">
                                         <label class="calc-label" for="flowCalcFixed">Flow Calc Fixed</label>
                                         <input type="text" id="flowCalcFixed" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="7610.27" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input calc-input--gold">
-                                        <div class="sensor-range-hint" style="margin-top:4px;">Q = C × √((ΔP_kPa × P_abs_bar) / (T_abs_K × Z_act))</div>
+                                        <div class="sensor-range-hint" style="margin-top:4px;">Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z)) · ΔP sesuai DP Unit (tanpa konversi kPa)</div>
                                     </div>
                                 </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxBaseTemp">Base Temp (°C)</label>
+                                        <input type="text" id="ejxBaseTemp" value="4" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="4" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxBasePress">Base Press (kPa abs)</label>
+                                        <input type="text" id="ejxBasePress" value="100" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="100" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                </div>
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                    <label class="calc-label" style="margin-bottom:0;color:var(--gold);">Bench Test Mode (SP = DP)</label>
+                                    <label class="calc-toggle-mini calc-toggle-off" id="ejxBenchToggle" onclick="toggleEjxBenchMode()">
+                                        <span class="calc-toggle-track-mini"></span>
+                                        <span class="toggle-status-txt" id="ejxBenchToggleLabel">OFF</span>
+                                    </label>
+                                </div>
+                                <div class="sensor-range-hint" style="margin-top:4px;">ON: Actual P otomatis = DP saat ini (bar·g) dan terkunci. Untuk uji pompa tangan, port Low terbuka ke atmosfer.</div>
                             </div>
                             <select id="ejxFixedMode" style="display:none;">
+                                <option value="off">OFF</option>
+                                <option value="on">ON</option>
+                            </select>
+                            <select id="ejxBenchMode" style="display:none;">
                                 <option value="off">OFF</option>
                                 <option value="on">ON</option>
                             </select>
@@ -1013,7 +1035,12 @@
             <div class="spec-formula">Basis: Mass/Std CF = √(ρ_a / ρ_d) · Actual Vol CF = √(ρ_d / ρ_a)</div>
             <div class="spec-formula">Oil Thermal: ρ_a / ρ_d = 1 / (1 + β·(T_a - T_d))</div>
             <div class="spec-formula">Gas/Steam: ρ_a / ρ_d = ((T_d+273.15)/(T_a+273.15)) × ((P_a+P_atm)/(P_d+P_atm)) × (Z_d/Z_a)</div>
-            <div class="spec-formula">EJX-MV Fixed: Q = FlowCalcFixed × √((ΔP_kPa × P_abs_bar) / (T_abs_K × Z_act))</div>
+            <div class="spec-item">Yokogawa EJX910A Basic Flow Calculation</div>
+            <div class="spec-formula">EJX-MV Fixed: Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z_act))</div>
+            <div class="spec-item-sub">ΔP dipakai langsung sesuai DP Unit (tanpa konversi ke kPa)</div>
+            <div class="spec-item-sub">T_base = Base Temp + 273.15 K (default 4 °C) · P_base = Base Press ÷ 100 bar (default 100 kPa abs)</div>
+            <div class="spec-item-sub">P_act = P_gauge (bar·g) + Patm (bar) · T_act = Actual T + 273.15 K</div>
+            <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = ΔP dalam bar·g (port Low terbuka ke atmosfer)</div>
             <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
             <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
             <div class="spec-section">Damping Simulation</div>
