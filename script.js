@@ -1397,6 +1397,25 @@
 
     function calcHideDpInfo() {
         if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
+        calcHideAoFlow();
+    }
+
+    function calcHideAoFlow() {
+        if (calc$('aoFlowLine')) calc$('aoFlowLine').style.display = 'none';
+    }
+
+    // AO Flow (mA): arus output analog linear terhadap PV akhir (untuk dicocokkan dengan multimeter)
+    // Tampil hanya pada mode GAS / STEAM (termasuk EJX-MV) dan bila URV > LRV.
+    function calcUpdateAoFlow(finalPV, lrv, urv, fmMode) {
+        const line = calc$('aoFlowLine');
+        if (!line) return;
+        if (fmMode !== 'gs' || !isFinite(finalPV) || isNaN(lrv) || isNaN(urv) || !(urv > lrv)) {
+            line.style.display = 'none';
+            return;
+        }
+        const aoFlowMa = CALC_MA_MIN + ((finalPV - lrv) / (urv - lrv)) * CALC_MA_SPAN;
+        if (calc$('aoFlowVal')) calc$('aoFlowVal').textContent = aoFlowMa.toFixed(3);
+        line.style.display = 'block';
     }
 
     function calcClearPlcRange() {
@@ -1495,6 +1514,8 @@
             calcEl.pctDisplay.textContent = (rawPct * 100).toFixed(1) + '%';
         }
 
+        calcUpdateAoFlow(pvData.result, lrv, urv, fmMode);
+
         const dpShowMode = calc$('dpShowMode') ? calc$('dpShowMode').value : 'off';
         if (fmMode !== 'ln' && dpShowMode === 'on') {
             const dpRng = calcGetDpRange(pvData.isBiDir);
@@ -1511,7 +1532,7 @@
                 }
             }
         } else {
-            calcHideDpInfo();
+            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
         }
 
         return pvData.dpPct;
