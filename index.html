@@ -383,16 +383,42 @@
                                     <div class="calc-col">
                                         <label class="calc-label" for="flowCalcFixed">Flow Calc Fixed</label>
                                         <input type="text" id="flowCalcFixed" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="7610.27" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input calc-input--gold">
-                                        <div class="sensor-range-hint" style="margin-top:4px;">Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z)) · ΔP sesuai DP Unit (tanpa konversi kPa)</div>
                                     </div>
                                 </div>
+                                <div class="sensor-range-hint" style="margin-top:-4px;margin-bottom:8px;">Q = C × Y × Fa × √(ΔP × (T_base/T_act) × (P_act/P_base) × (Z_base/Z_act)) · ΔP sesuai DP Unit</div>
                                 <div class="calc-row">
                                     <div class="calc-col">
                                         <label class="calc-label" for="ejxBaseTemp">Base Temp (°C)</label>
                                         <input type="text" id="ejxBaseTemp" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
-                                        <div class="sensor-range-hint" style="margin-top:4px;">P_base = Patm (bar) pada kolom Patm di bawah</div>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxPBase">Base P (bar·a)</label>
+                                        <input type="text" id="ejxPBase" value="1.01325" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.01325" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                                     </div>
                                 </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxZBase">Base Z (Zb)</label>
+                                        <input type="text" id="ejxZBase" value="1" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxPressType">Static P Type</label>
+                                        <select id="ejxPressType" onchange="calcOnParamChange()" class="calc-select calc-select--sm">
+                                            <option value="gauge">Gauge (+Patm)</option>
+                                            <option value="abs">Absolute (bar·a)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxAdvComp">Y &amp; Fa / PR-EOS</label>
+                                        <select id="ejxAdvComp" onchange="calcOnParamChange()" class="calc-select calc-select--sm">
+                                            <option value="off">OFF (Basic EJX)</option>
+                                            <option value="on">ON (ISO Y·Fa + EOS)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="sensor-range-hint" style="margin-top:-2px;margin-bottom:8px;">Base P &amp; Z_base independen (default 1.01325 bar·a, Zb=1); Patm lokal di kolom Patm</div>
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                                     <label class="calc-label" style="margin-bottom:0;color:var(--gold);">Bench Test Mode (SP = DP)</label>
                                     <label class="calc-toggle-mini calc-toggle-off" id="ejxBenchToggle" onclick="toggleEjxBenchMode()">
@@ -446,12 +472,12 @@
                         </div>
                         <div id="go" class="calc-row" style="display:none;">
                             <div class="calc-col">
-                                <label class="calc-label" for="pd">Design P (bar·g)</label>
-                                <input type="text" id="pd" placeholder="bar(g)" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <label class="calc-label" for="pd">Design P (bar)</label>
+                                <input type="text" id="pd" placeholder="bar" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                             </div>
                             <div class="calc-col">
-                                <label class="calc-label" for="pa">Actual P (bar·g)</label>
-                                <input type="text" id="pa" placeholder="bar(g)" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <label class="calc-label" for="pa">Actual P (bar)</label>
+                                <input type="text" id="pa" placeholder="bar" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
                             </div>
                         </div>
                         <div id="gasZRow" class="calc-row" style="display:none;">
@@ -489,6 +515,226 @@
                                     <option value="off">OFF</option>
                                     <option value="on">ON</option>
                                 </select>
+                            </div>
+                        </div>
+
+                        <!-- GLOBAL DP STANDARD (ISO 5167 / ASME MFC-3M / ROSEMOUNT 3051SMV / YOKOGAWA EJX910A) -->
+                        <div id="gDpStdBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                <div>
+                                    <label class="calc-label" style="margin-bottom:0;color:var(--gold);">Global DP Standard (ISO 5167 / 3051SMV)</label>
+                                    <div class="sensor-range-hint" style="margin-top:2px;">Cd(ReD) · Gas Exp Y · Thermal Fa · PR-EOS</div>
+                                </div>
+                                <label class="calc-toggle-mini calc-toggle-off" id="gDpStdToggle" onclick="toggleGlobalDpStd()">
+                                    <span class="calc-toggle-track-mini"></span>
+                                    <span class="toggle-status-txt" id="gDpStdToggleLabel">OFF</span>
+                                </label>
+                            </div>
+                            <select id="gDpStdMode" style="display:none;">
+                                <option value="off">OFF</option>
+                                <option value="on">ON</option>
+                            </select>
+
+                            <div id="gDpStdContent" class="toggle-panel-body" style="display:none;margin-top:8px;">
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpOutType">Calc Output Mode</label>
+                                        <select id="gDpOutType" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="ratio">Ratio Comp (LRV–URV)</option>
+                                            <option value="kgh">Mass Flow (kg/h)</option>
+                                            <option value="th">Mass Flow (t/h)</option>
+                                            <option value="lbh">Mass Flow (lb/h)</option>
+                                            <option value="nm3h">Normal Vol (Nm³/h)</option>
+                                            <option value="sm3h">Standard Vol (Sm³/h)</option>
+                                            <option value="scfm">Standard Vol (SCFM)</option>
+                                            <option value="m3h">Actual Vol (m³/h)</option>
+                                            <option value="gpm">Actual Vol (GPM)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPressType">Static P Type</label>
+                                        <select id="gDpPressType" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="gauge">Gauge (+Patm)</option>
+                                            <option value="abs">Absolute (bar·a)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpElement">Primary Element (ISO 5167 / ASME)</label>
+                                        <select id="gDpElement" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="orifice_flange">Orifice - Flange Taps (ISO 5167-2 / AGA-3)</option>
+                                            <option value="orifice_corner">Orifice - Corner Taps (ISO 5167-2)</option>
+                                            <option value="orifice_dd2">Orifice - D &amp; D/2 Taps (ISO 5167-2)</option>
+                                            <option value="nozzle_isa">ISA 1932 Nozzle (ISO 5167-3)</option>
+                                            <option value="nozzle_lr">Long-Radius Nozzle (ISO 5167-3)</option>
+                                            <option value="venturi_machined">Venturi Machined (ISO 5167-4, Cd 0.995)</option>
+                                            <option value="venturi_cast">Venturi Rough-Cast (ISO 5167-4, Cd 0.984)</option>
+                                            <option value="venturi_welded">Venturi Rough-Welded (ISO 5167-4, Cd 0.985)</option>
+                                            <option value="vcone">V-Cone / Cone Meter (ISO 5167-5)</option>
+                                            <option value="pitot">Averaging Pitot / Annubar (K-Factor)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPipeD">Pipe D (mm)</label>
+                                        <input type="text" id="gDpPipeD" value="102.26" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col" id="gDpBoreWrap">
+                                        <label class="calc-label" id="gDpBoreLbl" for="gDpBoreD">Bore d (mm)</label>
+                                        <input type="text" id="gDpBoreD" value="50" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpCdOverride">Cd / K</label>
+                                        <input type="text" id="gDpCdOverride" placeholder="Auto ISO" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPipeMat">Pipe Mat.</label>
+                                        <select id="gDpPipeMat" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="ss316">316 / 316L SS</option>
+                                            <option value="ss304">304 / 304L SS</option>
+                                            <option value="cs" selected>Carbon Steel</option>
+                                            <option value="crmo">Cr-Mo Alloy</option>
+                                            <option value="monel">Monel 400</option>
+                                            <option value="hastelloy">Hastelloy C276</option>
+                                            <option value="none">None (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPlateMat">Elem. Mat.</label>
+                                        <select id="gDpPlateMat" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="ss316" selected>316 / 316L SS</option>
+                                            <option value="ss304">304 / 304L SS</option>
+                                            <option value="cs">Carbon Steel</option>
+                                            <option value="crmo">Cr-Mo Alloy</option>
+                                            <option value="monel">Monel 400</option>
+                                            <option value="hastelloy">Hastelloy C276</option>
+                                            <option value="none">None (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpRefTemp">Ref T (°C)</label>
+                                        <input type="text" id="gDpRefTemp" value="20" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpFluid">Fluid Library</label>
+                                        <select id="gDpFluid" onchange="onGlobalDpFluidChange(false)" class="calc-select calc-select--sm">
+                                            <option value="custom">Custom Fluid (Manual / Design)</option>
+                                            <option value="air">Air (Dry)</option>
+                                            <option value="methane">Methane (CH4)</option>
+                                            <option value="natgas">Natural Gas (Typ.)</option>
+                                            <option value="n2">Nitrogen (N2)</option>
+                                            <option value="o2">Oxygen (O2)</option>
+                                            <option value="co2">Carbon Dioxide (CO2)</option>
+                                            <option value="h2">Hydrogen (H2)</option>
+                                            <option value="steam">Steam (H2O Vapor)</option>
+                                            <option value="water">Water (Liquid)</option>
+                                            <option value="diesel">Diesel / Gas Oil</option>
+                                            <option value="crude">Light Crude Oil</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpEosMode">Z &amp; Density Model</label>
+                                        <select id="gDpEosMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="manual">Manual Z / Design</option>
+                                            <option value="pr_eos">Peng-Robinson EOS</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpMw">Mw (g/mol)</label>
+                                        <input type="text" id="gDpMw" value="28.9647" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpKappa">κ (Cp/Cv)</label>
+                                        <input type="text" id="gDpKappa" value="1.40" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpMu">Visc. μ (cP)</label>
+                                        <input type="text" id="gDpMu" value="0.0185" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div id="gDpEosRow" style="display:none;">
+                                    <div class="calc-row">
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpTc">Tc (K)</label>
+                                            <input type="text" id="gDpTc" value="132.53" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpPc">Pc (bar a)</label>
+                                            <input type="text" id="gDpPc" value="37.86" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpOmega">Acentric ω</label>
+                                            <input type="text" id="gDpOmega" value="0.0335" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div id="gDpBaseRow">
+                                    <div class="calc-row">
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpPBase">Base P (bar a)</label>
+                                            <input type="text" id="gDpPBase" value="1.01325" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpTBase">Base T (°C)</label>
+                                            <input type="text" id="gDpTBase" value="0" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpZBase">Base Zb</label>
+                                            <input type="text" id="gDpZBase" value="1" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpExpOn">Gas Exp. Factor Y</label>
+                                        <select id="gDpExpOn" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="on">ON (ISO 5167)</option>
+                                            <option value="off">OFF (Y = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpFaOn">Thermal Exp. Fa</label>
+                                        <select id="gDpFaOn" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="on">ON (ASME/ISO)</option>
+                                            <option value="off">OFF (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row calc-row--flush">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpLfcMode">Low Flow Cutoff</label>
+                                        <select id="gDpLfcMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="zero">Zero Drop (Rosemount/EJX)</option>
+                                            <option value="linear">Linear Ramp (Yokogawa)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpVcfMode">Liquid Thermal VCF</label>
+                                        <select id="gDpVcfMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="api">API MPMS 11.1 (Exp)</option>
+                                            <option value="linear">Linear 1/(1+βΔT)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div id="gDpDiagBox" class="gdp-diag"></div>
                             </div>
                         </div>
                     </div>
@@ -1005,7 +1251,7 @@
 <div class="modal-overlay" id="specModal" onclick="closeSpecModal(event)">
     <div class="modal-content" onclick="event.stopPropagation()">
         <div class="modal-header">
-            <span class="modal-title">Technical Specifications</span>
+            <span class="modal-title">Technical Specifications (v2.1.0)</span>
             <button class="modal-close" onclick="closeSpecModal()" aria-label="Close">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18"/>
@@ -1030,20 +1276,24 @@
             <div class="spec-item">Type K (-270 to +1372°C) · Type S (-50 to +1768°C)</div>
             <div class="spec-item">Cold Junction Compensation (CJC) on all TC types</div>
             <div class="spec-formula">V_meas = E(T_hot) - E(T_cjc)</div>
-            <div class="spec-section">Flow Compensation (ISO 5167 / AGA-3 / API MPMS)</div>
-            <div class="spec-item">ISO 5167-1 (Orifice, Venturi, Nozzle) + Low-Flow Cutoff</div>
-            <div class="spec-item">AGA-3 (Real Gas P, T, Z) &amp; API MPMS (Liquid Thermal Expansion)</div>
-            <div class="spec-formula">Base Flow: Q = LRV + √(DP%) × (URV - LRV) (Q = LRV if Flow% &lt; LFC%)</div>
+            <div class="spec-section">Flow Compensation (ISO 5167 / ASME MFC-3M / AGA-3 / API MPMS)</div>
+            <div class="spec-item">Yokogawa EJX910A &amp; Rosemount 3051SMV Global Flow Engine</div>
+            <div class="spec-formula">Master: q_m = Cd(Re_D) · E · Y · Fa · (π/4)·d² · √(2 · ρ_f · ΔP)</div>
+            <div class="spec-formula">Orifice Cd: Reader-Harris/Gallagher (ISO 5167-2:2003 Flange, Corner, D &amp; D/2 + D&lt;71.12mm)</div>
+            <div class="spec-formula">Nozzle / Venturi / V-Cone: ISO 5167-3 / 5167-4 / 5167-5 &amp; Averaging Pitot (K)</div>
+            <div class="spec-formula">Expansion Y: 1 − (0.351 + 0.256β⁴ + 0.93β⁸)[1 − (P₂/P₁)^(1/κ)] (Orifice)</div>
+            <div class="spec-formula">Thermal Fa: d_f = d₀[1 + α_d(T_f − T_ref)] · D_f = D₀[1 + α_D(T_f − T_ref)]</div>
+            <div class="spec-formula">Real Gas EOS: Peng-Robinson Cubic Z(P,T), ρ_f = (P·Mw)/(Z·R·T) + Wagner-Pruss Steam Check</div>
+            <div class="spec-formula">Base Flow &amp; LFC: Zero Drop (Rosemount/EJX) atau Linear Ramp (Yokogawa: ΔP%/LFC%)</div>
             <div class="spec-formula">Bi-Dir Flow: Q_norm = sgn(DP_norm) × √|DP_norm| (Zero at ΔP = 0)</div>
             <div class="spec-formula">Basis: Mass/Std CF = √(ρ_a / ρ_d) · Actual Vol CF = √(ρ_d / ρ_a)</div>
-            <div class="spec-formula">Oil Thermal: ρ_a / ρ_d = 1 / (1 + β·(T_a - T_d))</div>
-            <div class="spec-formula">Gas/Steam: ρ_a / ρ_d = ((T_d+273.15)/(T_a+273.15)) × ((P_a+P_atm)/(P_d+P_atm)) × (Z_d/Z_a)</div>
-            <div class="spec-item">Yokogawa EJX910A Basic Flow Calculation</div>
-            <div class="spec-formula">EJX-MV Fixed: Q = C × √(ΔP × (T_base/T_act) × (P_act/P_base) × (1/Z_act))</div>
-            <div class="spec-item-sub">ΔP dipakai langsung sesuai DP Unit (tanpa konversi ke kPa)</div>
-            <div class="spec-item-sub">T_base = Base Temp + 273.15 K (default 0 °C) · P_base = Patm (bar abs, default 1.01325)</div>
-            <div class="spec-item-sub">P_act = P_gauge (bar·g) + Patm (bar) · T_act = Actual T + 273.15 K</div>
-            <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = ΔP dalam bar·g (port Low terbuka ke atmosfer)</div>
+            <div class="spec-formula">Oil Thermal (API MPMS 11.1): ρ_a/ρ_d = exp[−β·ΔT·(1 + 0.8·β·ΔT)] (atau Linear)</div>
+            <div class="spec-formula">Gas/Steam Ratio: ρ_a/ρ_d = ((T_d+273.15)/(T_a+273.15)) × (P_a_abs/P_d_abs) × (Z_d/Z_a)</div>
+            <div class="spec-item">Yokogawa EJX910A Flow Calculation</div>
+            <div class="spec-formula">EJX-MV Fixed: Q = C × Y × Fa × √(ΔP × (T_base/T_act) × (P_act/P_base) × (Z_base/Z_act))</div>
+            <div class="spec-item-sub">ΔP dipakai langsung sesuai DP Unit · P_base independen (default 1.01325 bar·a)</div>
+            <div class="spec-item-sub">Static P mendukung Gauge (+Patm) maupun Absolute (bar·a)</div>
+            <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = SP Offset + ΔP dalam bar·g</div>
             <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
             <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
             <div class="spec-section">Damping Simulation</div>
@@ -1114,10 +1364,13 @@
     <option value="mmHg">
     <option value="m³/h">
     <option value="Nm³/h">
+    <option value="Sm³/h">
+    <option value="SCFM">
     <option value="L/min">
     <option value="L/h">
     <option value="kg/h">
     <option value="t/h">
+    <option value="lb/h">
     <option value="GPM">
     <option value="%">
     <option value="mm">
