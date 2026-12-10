@@ -2,15 +2,15 @@
    script.js - Signal Converter, Global DP Flow & Verification Log
 
    PETA ISI
-     1 Konstanta          8B Skala & flow       17 Log: tabel & ringkasan
-     2 State              9  Damping            18 Log: import & auto step
-     3 Utilitas           10 Tampilan hasil     19 Log: grafik
-     4 Tema & modal       11 Mode & input       20 Log: cetak / PDF
-     5 Konverter tekanan  12 Kalibrasi sensor   20b Popup alur flow
-     6 Matematika sensor  13 Tabel referensi    21 UI tambahan & Global DP
-     7 Simpan & muat      14 Reset              22 PWA
-     8A Termo & ISO 5167  15 Log: pengaturan    23 API publik
-                          16 Log: range & PV    24 Init
+     1 Konstanta          8B Flow engine       17 Log: tabel & ringkasan
+     2 State              9  Damping           18 Log: import & auto step
+     3 Utilitas           10 Tampilan hasil    19 Log: grafik
+     4 Tema & modal       11 Mode & input      20 Log: cetak / PDF
+     5 Konverter tekanan  12 Kalibrasi sensor  20b Popup alur flow
+     6 Matematika sensor  13 Tabel referensi   21 UI tambahan & Global DP
+     7 Simpan & muat      14 Reset             22 PWA
+     8A Termo & ISO 5167  15 Log: pengaturan   23 API publik
+                          16 Log: range & PV   24 Init
 
    ATURAN SAAT UPGRADE
    - Semua kode ada di dalam satu fungsi pembungkus (tidak bocor ke global).
@@ -56,8 +56,45 @@
         atm: 1.01325
     };
 
+    const DP_UNIT_ALIASES = Object.freeze({
+        bar: pressureToBar.bar,
+        mbar: pressureToBar.mbar,
+        kpa: pressureToBar.kPa,
+        pa: pressureToBar.Pa,
+        mpa: pressureToBar.MPa,
+        psi: pressureToBar.psi,
+        mmhg: pressureToBar.mmHg,
+        torr: pressureToBar.mmHg,
+        mmh2o: pressureToBar.mmH2O,
+        mmaq: pressureToBar.mmH2O,
+        inh2o: pressureToBar.inH2O,
+        inwc: pressureToBar.inH2O,
+        kgcm2: pressureToBar.kgcm2,
+        kgfcm2: pressureToBar.kgcm2,
+        atm: pressureToBar.atm
+    });
+
+    const FLOW_OUT_UNITS = Object.freeze({
+        kgh: 'kg/h',
+        th: 't/h',
+        lbh: 'lb/h',
+        nm3h: 'Nm³/h',
+        sm3h: 'Sm³/h',
+        scfm: 'SCFM',
+        m3h: 'm³/h',
+        gpm: 'GPM'
+    });
+
+    const GLOBAL_DP_FIELD_IDS = [
+        'ejxPBase', 'ejxZBase', 'ejxPressType', 'ejxAdvComp',
+        'gDpStdMode', 'gDpOutType', 'gDpElement', 'gDpPipeD', 'gDpBoreD',
+        'gDpCdOverride', 'gDpPipeMat', 'gDpPlateMat', 'gDpRefTemp',
+        'gDpFluid', 'gDpEosMode', 'gDpMw', 'gDpTc', 'gDpPc', 'gDpOmega',
+        'gDpKappa', 'gDpMu', 'gDpPressType', 'gDpPBase', 'gDpTBase',
+        'gDpZBase', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'
+    ];
+
     const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
-    let flowPopupOpen = false; // status popup alur konversi flow
     const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
     const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16384;
     // Siemens S7 4-20 mA: modul tetap membaca di luar 0..27648 (under-range / over-range)
@@ -115,13 +152,13 @@
 
     // Koefisien ekspansi termal linear rata-rata material (1/°C), ASME MFC-3M / ISO 5167
     const PIPE_MATERIALS = {
-        ss316:     { label: '316 / 316L SS', alpha: 16.0e-6 },
-        ss304:     { label: '304 / 304L SS', alpha: 17.3e-6 },
-        cs:        { label: 'Carbon Steel',  alpha: 11.5e-6 },
-        crmo:      { label: 'Cr-Mo Alloy',   alpha: 12.1e-6 },
-        monel:     { label: 'Monel 400',     alpha: 13.9e-6 },
+        ss316:     { label: '316 / 316L SS',  alpha: 16.0e-6 },
+        ss304:     { label: '304 / 304L SS',  alpha: 17.3e-6 },
+        cs:        { label: 'Carbon Steel',   alpha: 11.5e-6 },
+        crmo:      { label: 'Cr-Mo Alloy',    alpha: 12.1e-6 },
+        monel:     { label: 'Monel 400',      alpha: 13.9e-6 },
         hastelloy: { label: 'Hastelloy C276', alpha: 11.2e-6 },
-        none:      { label: 'None (Fa = 1)', alpha: 0 }
+        none:      { label: 'None (Fa = 1)',  alpha: 0 }
     };
 
     // Elemen primer DP standar global (Yokogawa EJX910A & Rosemount 3051SMV)
@@ -140,18 +177,18 @@
 
     // Pustaka sifat fisik fluida (Reid/Poling/NIST + Peng-Robinson critical constants)
     const FLUID_LIBRARY = {
-        custom:     { label: 'Custom Fluid (Manual / Design)', phase: 'auto', mw: 28.9647, tc: 132.53, pc: 37.86, omega: 0.0335, kappa: 1.40, muCp: 0.0185, rhoRef: 840, tRef: 15, betaOil: 0.00085 },
-        air:        { label: 'Air (Dry)',           phase: 'gas',    mw: 28.9647, tc: 132.53,  pc: 37.860,  omega: 0.0335, kappa: 1.400, muCp: 0.0185 },
-        methane:    { label: 'Methane (CH4)',       phase: 'gas',    mw: 16.0425, tc: 190.564, pc: 45.992,  omega: 0.0114, kappa: 1.304, muCp: 0.0112 },
-        natgas:     { label: 'Natural Gas (Typ.)',  phase: 'gas',    mw: 17.8000, tc: 201.000, pc: 46.200,  omega: 0.0250, kappa: 1.290, muCp: 0.0115 },
-        n2:         { label: 'Nitrogen (N2)',       phase: 'gas',    mw: 28.0134, tc: 126.192, pc: 33.958,  omega: 0.0372, kappa: 1.400, muCp: 0.0178 },
-        o2:         { label: 'Oxygen (O2)',         phase: 'gas',    mw: 31.9988, tc: 154.581, pc: 50.430,  omega: 0.0222, kappa: 1.395, muCp: 0.0206 },
-        co2:        { label: 'Carbon Dioxide (CO2)',phase: 'gas',    mw: 44.0095, tc: 304.128, pc: 73.773,  omega: 0.2239, kappa: 1.289, muCp: 0.0150 },
-        h2:         { label: 'Hydrogen (H2)',       phase: 'gas',    mw: 2.01588, tc: 33.145,  pc: 12.964,  omega: -0.219, kappa: 1.405, muCp: 0.0089 },
-        steam:      { label: 'Steam (H2O Vapor)',   phase: 'steam',  mw: 18.0153, tc: 647.096, pc: 220.640, omega: 0.3443, kappa: 1.310, muCp: 0.0135 },
-        water:      { label: 'Water (Liquid)',      phase: 'liquid', mw: 18.0153, rhoRef: 999.10, tRef: 15, betaOil: 0.00021, muCp: 1.002 },
-        diesel:     { label: 'Diesel / Gas Oil',    phase: 'liquid', mw: 200.0,   rhoRef: 840.00, tRef: 15, betaOil: 0.00085, muCp: 3.000 },
-        crude:      { label: 'Light Crude Oil',     phase: 'liquid', mw: 180.0,   rhoRef: 860.00, tRef: 15, betaOil: 0.00080, muCp: 8.000 }
+        custom:  { label: 'Custom Fluid (Manual / Design)', phase: 'auto',   mw: 28.9647, tc: 132.53,  pc: 37.86,   omega: 0.0335, kappa: 1.40,  muCp: 0.0185, rhoRef: 840,    tRef: 15, betaOil: 0.00085 },
+        air:     { label: 'Air (Dry)',                      phase: 'gas',    mw: 28.9647, tc: 132.53,  pc: 37.860,  omega: 0.0335, kappa: 1.400, muCp: 0.0185 },
+        methane: { label: 'Methane (CH4)',                  phase: 'gas',    mw: 16.0425, tc: 190.564, pc: 45.992,  omega: 0.0114, kappa: 1.304, muCp: 0.0112 },
+        natgas:  { label: 'Natural Gas (Typ.)',             phase: 'gas',    mw: 17.8000, tc: 201.000, pc: 46.200,  omega: 0.0250, kappa: 1.290, muCp: 0.0115 },
+        n2:      { label: 'Nitrogen (N2)',                  phase: 'gas',    mw: 28.0134, tc: 126.192, pc: 33.958,  omega: 0.0372, kappa: 1.400, muCp: 0.0178 },
+        o2:      { label: 'Oxygen (O2)',                    phase: 'gas',    mw: 31.9988, tc: 154.581, pc: 50.430,  omega: 0.0222, kappa: 1.395, muCp: 0.0206 },
+        co2:     { label: 'Carbon Dioxide (CO2)',           phase: 'gas',    mw: 44.0095, tc: 304.128, pc: 73.773,  omega: 0.2239, kappa: 1.289, muCp: 0.0150 },
+        h2:      { label: 'Hydrogen (H2)',                  phase: 'gas',    mw: 2.01588, tc: 33.145,  pc: 12.964,  omega: -0.219, kappa: 1.405, muCp: 0.0089 },
+        steam:   { label: 'Steam (H2O Vapor)',              phase: 'steam',  mw: 18.0153, tc: 647.096, pc: 220.640, omega: 0.3443, kappa: 1.310, muCp: 0.0135 },
+        water:   { label: 'Water (Liquid)',                 phase: 'liquid', mw: 18.0153, rhoRef: 999.10, tRef: 15, betaOil: 0.00021, muCp: 1.002 },
+        diesel:  { label: 'Diesel / Gas Oil',               phase: 'liquid', mw: 200.0,   rhoRef: 840.00, tRef: 15, betaOil: 0.00085, muCp: 3.000 },
+        crude:   { label: 'Light Crude Oil',                phase: 'liquid', mw: 180.0,   rhoRef: 860.00, tRef: 15, betaOil: 0.00080, muCp: 8.000 }
     };
 
 
@@ -165,6 +202,7 @@
     let calcSaveTimer = null;
     let calcClrArmed = false;
     let calcClrTimer = null;
+    let flowPopupOpen = false; // status popup alur konversi flow
 
     // Undo mA: satu langkah, tidak disimpan ke localStorage
     let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
@@ -173,7 +211,7 @@
     let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
 
     // EJX-MV Bench Test (SP = DP)
-    let ejxBenchActive = false; // true selama mode bench ON (kolom Actual P tetap bebas diketik)
+    let ejxBenchActive = false; // true selama mode bench ON
     let ejxBenchAutoKey = '';   // kunci input terakhir yang mengisi Actual P otomatis
     let ejxPaBackup = '';       // nilai Actual P manual sebelum mode bench dinyalakan
 
@@ -214,8 +252,17 @@
     const isMaMode = mode => mode === 'ma' || mode === 'ma-rev';
     const isTcMode = mode => mode === 'tk' || mode === 'ts';
     const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs' || fm === 'dn';
+    const isReverseMa = () => calc$('sm')?.value === 'ma-rev';
+
+    const calcMaToDpPct = mA => isReverseMa()
+        ? (CALC_MA_MAX - mA) / CALC_MA_SPAN
+        : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
+
+    const calcDpPctToMa = dpPct =>
+        CALC_MA_MIN + (isReverseMa() ? 1 - dpPct : dpPct) * CALC_MA_SPAN;
 
     function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
+
     function calcToNum(s) {
         if (typeof s !== 'string') s = String(s ?? '');
         s = s.trim();
@@ -323,7 +370,6 @@
 
         document.querySelectorAll('.theme-option').forEach(btn => {
             btn.classList.remove('active');
-            // hanya badge DEFAULT buatan tema; badge lain di HTML (mis. OLED PRO) dibiarkan
             btn.querySelectorAll('.theme-badge').forEach(badge => {
                 if (badge.textContent === 'DEFAULT') badge.remove();
             });
@@ -551,9 +597,9 @@
         const lim = CALC_SENSOR_LIMITS[mode];
         if (!lim || !isFinite(raw)) return false;
         const cj = isFinite(cjcC) ? cjcC : 0;
-        let eff;
-        if (mode === 'pt') eff = raw - (isFinite(leadOhm) ? leadOhm : 0);
-        else eff = raw + (mode === 'tk' ? calcTcK_TtoV(cj) : calcTcS_TtoV(cj));
+        const eff = mode === 'pt'
+            ? raw - (isFinite(leadOhm) ? leadOhm : 0)
+            : raw + (mode === 'tk' ? calcTcK_TtoV(cj) : calcTcS_TtoV(cj));
         const EPS = 0.0005; // toleransi pembulatan 3 desimal
         return eff < calcSensorTempToRaw(mode, lim.minT, 0, 0) - EPS ||
                eff > calcSensorTempToRaw(mode, lim.maxT, 0, 0) + EPS;
@@ -576,18 +622,11 @@
         if (mode === 'ts') return calcTcS_VtoT(raw + calcTcS_TtoV(cj));
         return NaN;
     }
-/* ====================================================================
+
+
+    /* ====================================================================
        7. KALKULATOR - SIMPAN & MUAT
        ==================================================================== */
-    const GLOBAL_DP_FIELD_IDS = [
-        'ejxPBase', 'ejxZBase', 'ejxPressType', 'ejxAdvComp',
-        'gDpStdMode', 'gDpOutType', 'gDpElement', 'gDpPipeD', 'gDpBoreD',
-        'gDpCdOverride', 'gDpPipeMat', 'gDpPlateMat', 'gDpRefTemp',
-        'gDpFluid', 'gDpEosMode', 'gDpMw', 'gDpTc', 'gDpPc', 'gDpOmega',
-        'gDpKappa', 'gDpMu', 'gDpPressType', 'gDpPBase', 'gDpTBase',
-        'gDpZBase', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'
-    ];
-
     function calcSaveState() {
         try {
             const refContent = document.getElementById('refTableContent');
@@ -663,59 +702,61 @@
         if (!saved) return false;
         try {
             const data = JSON.parse(saved);
-            if (data.sm && Array.from(calc$('sm').options).some(o => o.value === data.sm)) {
-                calc$('sm').value = data.sm;
-            } else {
-                calc$('sm').value = 'ma';
-            }
-            if (data.cjcTemp !== undefined) calc$('cjcTemp').value = data.cjcTemp;
-            if (data.leadOhm !== undefined && calc$('leadOhm')) calc$('leadOhm').value = data.leadOhm;
-            if (data.lrv !== undefined) calc$('lrv').value = data.lrv;
-            if (data.urv !== undefined) calc$('urv').value = data.urv;
-            if (data.unit !== undefined) calc$('unit').value = data.unit;
+            const setSelect = (id, fallback) => {
+                const el = calc$(id);
+                if (!el) return;
+                const val = data[id];
+                if (val && Array.from(el.options).some(o => o.value === val)) el.value = val;
+                else if (fallback !== undefined) el.value = fallback;
+            };
+            const setVal = (id, key = id) => {
+                const el = calc$(id);
+                if (el && data[key] !== undefined) el.value = data[key];
+            };
+
+            setSelect('sm', 'ma');
+            setVal('cjcTemp');
+            setVal('leadOhm');
+            setVal('lrv');
+            setVal('urv');
+            setVal('unit');
             if (data.mi !== undefined) {
                 calc$('mi').value = data.mi;
                 calcDamping.seed(calcToNum(data.mi));
             }
-            if (data.actualPV !== undefined) calc$('actualPV').value = data.actualPV;
-            if (data.actualDP !== undefined && calc$('actualDP')) calc$('actualDP').value = data.actualDP;
-            if (data.damping !== undefined) calc$('damping').value = data.damping;
+            setVal('actualPV');
+            setVal('actualDP');
+            setVal('damping');
             if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
-            if (data.fm && Array.from(calc$('fm').options).some(o => o.value === data.fm)) {
-                calc$('fm').value = data.fm;
-            }
-            if (data.ejxFixedMode && calc$('ejxFixedMode')) {
-                calc$('ejxFixedMode').value = data.ejxFixedMode === 'on' ? 'on' : 'off';
-            } else if (calc$('ejxFixedMode')) {
-                calc$('ejxFixedMode').value = 'off';
-            }
-            if (data.flowCalcFixed !== undefined && calc$('flowCalcFixed')) calc$('flowCalcFixed').value = data.flowCalcFixed;
+            setSelect('fm');
+            if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = data.ejxFixedMode === 'on' ? 'on' : 'off';
+            setVal('flowCalcFixed');
             if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = data.ejxBenchMode === 'on' ? 'on' : 'off';
-            if (data.ejxSpOffset !== undefined && calc$('ejxSpOffset')) calc$('ejxSpOffset').value = data.ejxSpOffset;
-            if (data.ejxBaseTemp !== undefined && calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = data.ejxBaseTemp;
+            setVal('ejxSpOffset');
+            setVal('ejxBaseTemp');
             if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
             if (data.flowBasis && calc$('flowBasis')) calc$('flowBasis').value = data.flowBasis;
-            if (data.lfcPct !== undefined && calc$('lfcPct')) calc$('lfcPct').value = data.lfcPct;
-            if (data.td !== undefined) calc$('td').value = data.td;
-            if (data.ta !== undefined) calc$('ta').value = data.ta;
-            if (data.pd !== undefined) calc$('pd').value = data.pd;
-            if (data.pa !== undefined) calc$('pa').value = data.pa;
-            if (data.zd !== undefined && calc$('zd')) calc$('zd').value = data.zd;
-            if (data.za !== undefined && calc$('za')) calc$('za').value = data.za;
-            if (data.pAtm !== undefined && calc$('pAtm')) calc$('pAtm').value = data.pAtm;
-            if (data.rhoD !== undefined && calc$('rhoD')) calc$('rhoD').value = data.rhoD;
-            if (data.rhoA !== undefined && calc$('rhoA')) calc$('rhoA').value = data.rhoA;
-            if (data.oilBeta !== undefined && calc$('oilBeta')) calc$('oilBeta').value = data.oilBeta;
-            if (data.ffc !== undefined) calc$('ffc').value = data.ffc;
+            setVal('lfcPct');
+            setVal('td');
+            setVal('ta');
+            setVal('pd');
+            setVal('pa');
+            setVal('zd');
+            setVal('za');
+            setVal('pAtm');
+            setVal('rhoD');
+            setVal('rhoA');
+            setVal('oilBeta');
+            setVal('ffc');
             if (data.ffm) calc$('ffm').value = data.ffm;
             if (data.pb) calc$('pb').value = data.pb;
-            if (data.dpLrv !== undefined) calc$('dpLrv').value = data.dpLrv;
-            if (data.dpUrv !== undefined) calc$('dpUrv').value = data.dpUrv;
-            if (data.dpUnit !== undefined) calc$('dpUnit').value = data.dpUnit;
+            setVal('dpLrv');
+            setVal('dpUrv');
+            setVal('dpUnit');
             if (data.dpShowMode) calc$('dpShowMode').value = data.dpShowMode;
             if (data.calibMode) calibMode = data.calibMode;
-            if (data.calibTarget !== undefined && calc$('calibTarget')) calc$('calibTarget').value = data.calibTarget;
-            if (data.calibSensorMv !== undefined && calc$('calibSensorMv')) calc$('calibSensorMv').value = data.calibSensorMv;
+            setVal('calibTarget');
+            setVal('calibSensorMv');
 
             GLOBAL_DP_FIELD_IDS.forEach(id => {
                 const el = calc$(id);
@@ -749,7 +790,7 @@
                     if (el) el.value = data['customVal' + i];
                 }
             }
-            if (data.convInput !== undefined && calc$('convInput')) calc$('convInput').value = data.convInput;
+            setVal('convInput');
             if (data.convFrom && calc$('convFrom')) calc$('convFrom').value = data.convFrom;
             if (data.convTo && calc$('convTo')) calc$('convTo').value = data.convTo;
             convertUnit();
@@ -758,9 +799,7 @@
             return false;
         }
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        8A. TERMODINAMIKA FLUIDA & PERSAMAAN GLOBAL DP (ISO 5167 / YOKOGAWA / ROSEMOUNT)
        ==================================================================== */
     // Tekanan uap jenuh air/steam (bar abs) memakai IAPWS-95 Wagner-Pruss
@@ -794,7 +833,6 @@
     }
 
     // Peng-Robinson (1976) Cubic EOS untuk faktor kompresibilitas Z(P, T)
-    // Memilih akar berenergi bebas Gibbs (fugasitas) terendah untuk konsistensi fase
     function calcPengRobinsonZ(pBarAbs, tempC, tcK, pcBar, omega, preferVapor) {
         const T = tempC + 273.15;
         if (!isFinite(pBarAbs) || pBarAbs <= 0 || !isFinite(T) || T <= 0 ||
@@ -818,17 +856,14 @@
         const q = (2 * c2 * c2 * c2) / 27 - (c1 * c2) / 3 + c0;
         const disc = (q * q) / 4 + (p * p * p) / 27;
 
-        let roots = [];
+        const roots = [];
         if (disc > 0) {
             const sd = Math.sqrt(disc);
-            const u = Math.cbrt(-q / 2 + sd);
-            const v = Math.cbrt(-q / 2 - sd);
-            roots.push(u + v - c2 / 3);
+            roots.push(Math.cbrt(-q / 2 + sd) + Math.cbrt(-q / 2 - sd) - c2 / 3);
         } else {
             const m = 2 * Math.sqrt(Math.max(0, -p / 3));
             const den = Math.sqrt(Math.max(1e-30, Math.pow(-p / 3, 3)));
-            const arg = calcClamp(-q / (2 * den), -1, 1);
-            const phi = Math.acos(arg) / 3;
+            const phi = Math.acos(calcClamp(-q / (2 * den), -1, 1)) / 3;
             for (let k = 0; k < 3; k++) {
                 roots.push(m * Math.cos(phi - (2 * Math.PI * k) / 3) - c2 / 3);
             }
@@ -880,7 +915,6 @@
     }
 
     // Ekspansi termal elemen primer & pipa per ISO 5167 / ASME MFC-3M
-    // Mendukung material pipa dan orifice/nozzle yang berbeda
     function calcIsoGeometry(elemKey, d0_mm, D0_mm, alphaPlate, alphaPipe, tempC, refTempC, faEnabled) {
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
         if (!(D0_mm > 0)) return { valid: false, reason: 'Pipe ID D must be > 0' };
@@ -896,17 +930,9 @@
 
         if (elem.type === 'pitot') {
             return {
-                valid: true,
-                elemKey,
-                elem,
-                D0_mm,
-                d0_mm: D0_mm,
-                Df_mm,
-                df_mm: Df_mm,
-                dEff_m: Df_mm / 1000,
-                beta0: 1,
-                beta: 1,
-                E: 1,
+                valid: true, elemKey, elem,
+                D0_mm, d0_mm: D0_mm, Df_mm, df_mm: Df_mm,
+                dEff_m: Df_mm / 1000, beta0: 1, beta: 1, E: 1,
                 Fa: expPipe * expPipe
             };
         }
@@ -922,7 +948,6 @@
 
         let beta0, beta, dEff_mm, dEff0_mm;
         if (elem.type === 'vcone') {
-            // ISO 5167-5 V-Cone: β = √(1 - (dc/D)²), diameter aliran ekivalen = β·D
             beta0 = Math.sqrt(Math.max(1e-6, 1 - Math.pow(d0_mm / D0_mm, 2)));
             beta = Math.sqrt(Math.max(1e-6, 1 - Math.pow(df_mm / Df_mm, 2)));
             dEff0_mm = beta0 * D0_mm;
@@ -936,26 +961,18 @@
 
         const b4 = Math.pow(beta, 4);
         if (b4 >= 0.9999) return { valid: false, reason: 'Beta too close to 1.0' };
-        const E = 1 / Math.sqrt(1 - b4);
-        const Fa = Math.pow(dEff_mm / dEff0_mm, 2);
 
         return {
-            valid: true,
-            elemKey,
-            elem,
-            D0_mm,
-            d0_mm,
-            Df_mm,
-            df_mm,
+            valid: true, elemKey, elem,
+            D0_mm, d0_mm, Df_mm, df_mm,
             dEff_m: dEff_mm / 1000,
-            beta0,
-            beta,
-            E,
-            Fa
+            beta0, beta,
+            E: 1 / Math.sqrt(1 - b4),
+            Fa: Math.pow(dEff_mm / dEff0_mm, 2)
         };
     }
 
-    // Koefisien debit Cd(Re_D) sesuai ISO 5167-2:2003 (Reader-Harris/Gallagher), ISO 5167-3, ISO 5167-4, ISO 5167-5
+    // Koefisien debit Cd(Re_D) sesuai ISO 5167-2/3/4/5
     function calcIsoDischargeCoeff(elemKey, beta, Df_mm, reD, cdOverride) {
         if (isFinite(cdOverride) && cdOverride > 0) return cdOverride;
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
@@ -966,15 +983,13 @@
 
         if (elem.type === 'nozzle') {
             if (elem.tap === 'isa') {
-                // ISO 5167-3 ISA 1932 Nozzle
                 return 0.9900 - 0.2262 * Math.pow(b, 4.1) -
                     (0.00175 * b * b - 0.0033 * Math.pow(b, 4.15)) * Math.pow(1e6 / re, 1.15);
             }
-            // ISO 5167-3 Long-Radius Nozzle
             return 0.9965 - 0.00653 * Math.sqrt(b) * Math.sqrt(1e6 / re);
         }
 
-        // ISO 5167-2:2003 / AGA-3 Reader-Harris/Gallagher Orifice Equation
+        // ISO 5167-2:2003 Reader-Harris/Gallagher Orifice Equation
         let L1 = 0, L2p = 0;
         if (elem.tap === 'flange') {
             L1 = 25.4 / Df_mm;
@@ -996,14 +1011,13 @@
             (0.043 + 0.080 * Math.exp(-10 * L1) - 0.123 * Math.exp(-7 * L1)) * (1 - 0.11 * A) * (b4 / (1 - b4)) -
             0.031 * (M2p - 0.8 * Math.pow(M2p, 1.1)) * Math.pow(b, 1.3);
 
-        // Koreksi pipa kecil (D < 71.12 mm / 2.8 in) per ISO 5167-2:2003
         if (Df_mm < 71.12) {
             cd += 0.011 * (0.75 - b) * (2.8 - Df_mm / 25.4);
         }
         return calcClamp(cd, 0.45, 0.90);
     }
 
-    // Faktor ekspansi gas Y (ε) per ISO 5167-2:2003 / 5167-3 / 5167-4 / 5167-5
+    // Faktor ekspansi gas Y (ε) per ISO 5167-2/3/4/5
     function calcIsoExpansionFactor(elemKey, beta, kappa, dpBar, p1BarAbs, enabled) {
         if (!enabled || !isFinite(dpBar) || dpBar <= 0 || !isFinite(p1BarAbs) || p1BarAbs <= 0 ||
             !isFinite(kappa) || kappa <= 1) {
@@ -1012,7 +1026,7 @@
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
         const dpRatioRaw = dpBar / p1BarAbs;
         const dpRatio = calcClamp(dpRatioRaw, 0, 0.99);
-        const tau = 1 - dpRatio; // P2 / P1
+        const tau = 1 - dpRatio;
         const b = calcClamp(beta, 0.01, 0.95);
         const warn = dpRatioRaw > 0.25;
 
@@ -1021,8 +1035,7 @@
         let Y = 1;
         if (elem.type === 'orifice') {
             const b4 = Math.pow(b, 4);
-            const b8 = b4 * b4;
-            Y = 1 - (0.351 + 0.256 * b4 + 0.93 * b8) * (1 - Math.pow(tau, 1 / kappa));
+            Y = 1 - (0.351 + 0.256 * b4 + 0.93 * b4 * b4) * (1 - Math.pow(tau, 1 / kappa));
         } else if (elem.type === 'nozzle' || elem.type === 'venturi') {
             const b4 = Math.pow(b, 4);
             const tau2k = Math.pow(tau, 2 / kappa);
@@ -1033,7 +1046,6 @@
         } else if (elem.type === 'vcone') {
             Y = 1 - (0.649 + 0.696 * Math.pow(b, 4)) * (dpRatio / kappa);
         } else {
-            // Averaging Pitot / Annubar
             Y = 1 - 0.314 * (dpRatio / kappa);
         }
         return { Y: calcClamp(Y, 0.5, 1.05), dpOverP1: dpRatioRaw, warn };
@@ -1043,18 +1055,16 @@
     function calcIsoPermanentLossBar(elemKey, beta, cd, dpBar) {
         if (!isFinite(dpBar) || dpBar <= 0) return 0;
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
+        if (elem.type === 'venturi') return 0.12 * dpBar;
+        if (elem.type === 'pitot') return 0.05 * dpBar;
         const b = calcClamp(beta, 0.01, 0.95);
-        if (elem.type === 'venturi') return 0.12 * dpBar; // Venturi khas 10-15% ΔP
-        if (elem.type === 'pitot') return 0.05 * dpBar;   // Annubar sangat rendah
         const b2 = b * b;
-        const b4 = b2 * b2;
-        const rad = Math.sqrt(Math.max(0, 1 - b4 * (1 - cd * cd)));
+        const rad = Math.sqrt(Math.max(0, 1 - b2 * b2 * (1 - cd * cd)));
         const den = rad + cd * b2;
         return den > 0 ? dpBar * ((rad - cd * b2) / den) : dpBar;
     }
 
     // Solver penuh satu titik aliran berbasis ISO 5167 / ASME MFC-3M (iterasi Re_D <-> Cd)
-    // Mengembalikan kg/h, t/h, lb/h, Nm3/h, Sm3/h, m3/h, GPM serta seluruh diagnostik fisika
     function calcSolveIso5167Point(cfg) {
         const {
             dpBar, p1BarAbs, tempC, pBaseBar, tBaseC, zBaseIn,
@@ -1122,7 +1132,6 @@
         const mu_Pas = (isFinite(muCp) && muCp > 0 ? muCp : (isLiquid ? 1.0 : 0.015)) * 0.001;
         const D_m = geom.Df_mm / 1000;
 
-        // Tebakan awal Cd dan iterasi Re_D <-> Cd
         let cd = calcIsoDischargeCoeff(elemKey, geom.beta, geom.Df_mm, 1e6, cdOverride);
         let qm_kgs = 0;
         let reD = 0;
@@ -1132,7 +1141,7 @@
                 reD = (4 * qm_kgs) / (Math.PI * D_m * mu_Pas);
                 const cdNew = calcIsoDischargeCoeff(elemKey, geom.beta, geom.Df_mm, reD, cdOverride);
                 const diff = Math.abs(cdNew - cd);
-                cd = 0.7 * cdNew + 0.3 * cd; // under-relaxation halus agar selalu konvergen
+                cd = 0.7 * cdNew + 0.3 * cd;
                 if (diff < 1e-8) {
                     cd = cdNew;
                     qm_kgs = cd * geom.E * expRes.Y * area_m2 * Math.sqrt(2 * rhoF * dpPa);
@@ -1143,13 +1152,8 @@
         }
 
         const qm_kgh = qm_kgs * 3600;
-        const qm_th = qm_kgs * 3.6;
-        const qm_lbh = qm_kgh / 0.45359237;
         const qa_m3h = rhoF > 0 ? qm_kgh / rhoF : 0;
-        const qa_gpm = qa_m3h * 4.402867539;
         const qb_m3h = rhoB > 0 ? qm_kgh / rhoB : qa_m3h;
-        const qb_scfm = qb_m3h * 0.58857777;
-        const dpLossBar = calcIsoPermanentLossBar(elemKey, geom.beta, cd, dpAbsBar);
 
         const warnings = [];
         if (wetSteam) warnings.push(`Wet/Saturated Steam (T < Tsat ${tSatC.toFixed(1)}°C)`);
@@ -1178,20 +1182,22 @@
             zB,
             wetSteam,
             tSatC,
-            dpLossBar,
+            dpLossBar: calcIsoPermanentLossBar(elemKey, geom.beta, cd, dpAbsBar),
             qm_kgs,
             qm_kgh,
-            qm_th,
-            qm_lbh,
+            qm_th: qm_kgs * 3.6,
+            qm_lbh: qm_kgh / 0.45359237,
             qa_m3h,
-            qa_gpm,
+            qa_gpm: qa_m3h * 4.402867539,
             qb_m3h,
-            qb_scfm,
+            qb_scfm: qb_m3h * 0.58857777,
             warnings
         };
     }
-/* ====================================================================
-       8B. KALKULATOR - SKALA SINYAL & KOMPENSASI FLOW UTAMA
+
+
+    /* ====================================================================
+       8B. FLOW ENGINE — SKALA SINYAL, EJX910A-MV, ISO 5167 & KOMPENSASI
        ==================================================================== */
     function calcReadNum(id, fallback) {
         const el = calc$(id);
@@ -1220,29 +1226,8 @@
         const raw = String(unitStr || '').trim();
         if (!raw) return pressureToBar.mbar;
         if (Object.prototype.hasOwnProperty.call(pressureToBar, raw)) return pressureToBar[raw];
-        const norm = raw
-            .replace(/₂/g, '2')
-            .replace(/²/g, '2')
-            .replace(/[\/\s·\-]/g, '')
-            .toLowerCase();
-        const alias = {
-            bar: pressureToBar.bar,
-            mbar: pressureToBar.mbar,
-            kpa: pressureToBar.kPa,
-            pa: pressureToBar.Pa,
-            mpa: pressureToBar.MPa,
-            psi: pressureToBar.psi,
-            mmhg: pressureToBar.mmHg,
-            torr: pressureToBar.mmHg,
-            mmh2o: pressureToBar.mmH2O,
-            mmaq: pressureToBar.mmH2O,
-            inh2o: pressureToBar.inH2O,
-            inwc: pressureToBar.inH2O,
-            kgcm2: pressureToBar.kgcm2,
-            kgfcm2: pressureToBar.kgcm2,
-            atm: pressureToBar.atm
-        };
-        return alias[norm] || NaN;
+        const norm = raw.replace(/[₂²]/g, '2').replace(/[\/\s·\-]/g, '').toLowerCase();
+        return DP_UNIT_ALIASES[norm] || NaN;
     }
 
     function calcGetDpRange(isBiDir) {
@@ -1263,74 +1248,176 @@
         };
     }
 
-    // Membaca konfigurasi fluida & geometri Global DP (ISO 5167 / Yokogawa / Rosemount)
+    function calcReadFFFactor() {
+        if (calc$('ffm')?.value !== 'on') return 1;
+        const ffcVal = calcToNum(calc$('ffc')?.value);
+        return (!isNaN(ffcVal) && ffcVal > 0) ? (ffcVal / 100) : 1;
+    }
+
+    function calcReadLfcConfig() {
+        const raw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
+        return {
+            raw,
+            active: !isNaN(raw) && raw > 0 && raw < 100,
+            mode: calc$('gDpLfcMode')?.value || 'zero'
+        };
+    }
+
+    // Normalisasi %ΔP (0..1 span transmitter) -> { dpActual, dpNorm, flowPctRaw }
+    function calcNormalizeDp(dpPct, dpRng, isBiDir) {
+        const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
+        let dpNorm;
+        if (!isBiDir) {
+            dpNorm = (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0)
+                ? (Math.max(0, dpActual) / dpRng.urv)
+                : dpPct;
+        } else if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
+            dpNorm = dpActual >= 0
+                ? (dpActual / dpRng.urv)
+                : -(Math.abs(dpActual) / Math.abs(dpRng.lrv));
+        } else {
+            dpNorm = 2 * dpPct - 1;
+        }
+        const flowPctRaw = isBiDir
+            ? (dpNorm >= 0 ? 1 : -1) * Math.sqrt(Math.abs(dpNorm))
+            : Math.sqrt(Math.max(0, dpNorm));
+        return { dpActual, dpNorm, flowPctRaw };
+    }
+
+    // Konversi balik dpNorm (-1..1 / 0..1) -> fraksi span transmitter ΔP (0..1)
+    function calcDpNormToDpPct(dpNorm, dpRng, isBiDir) {
+        if (!isBiDir) {
+            if (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0) {
+                return (dpNorm * dpRng.urv - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
+            }
+            return dpNorm;
+        }
+        if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
+            const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
+            return (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
+        }
+        return (dpNorm + 1) / 2;
+    }
+
+    function calcScaleFlowToRange(flowPct, lrv, urv, isBiDir) {
+        const span = urv - lrv;
+        if (!isBiDir) return lrv + flowPct * span;
+        if (lrv < 0 && urv > 0) return flowPct >= 0 ? flowPct * urv : flowPct * Math.abs(lrv);
+        return (lrv + urv) / 2 + flowPct * (span / 2);
+    }
+
+    function calcUnscaleFlowFromRange(baseFlow, lrv, urv, isBiDir) {
+        const span = urv - lrv;
+        if (!isBiDir) return (baseFlow - lrv) / span;
+        if (lrv < 0 && urv > 0) return baseFlow >= 0 ? (baseFlow / urv) : (baseFlow / Math.abs(lrv));
+        return (baseFlow - (lrv + urv) / 2) / (span / 2);
+    }
+
+    // Low-Flow Cutoff (LFC): Zero Drop (Rosemount/Yokogawa default) atau Linear Ramp (EJX)
+    function calcApplyLfc(flowPct, dpNorm, lfc) {
+        if (!lfc || !lfc.active) {
+            return { flowPct, lfcActive: false, lfcMode: lfc?.mode || 'zero' };
+        }
+        if (Math.abs(flowPct) * 100 >= lfc.raw) {
+            return { flowPct, lfcActive: false, lfcMode: lfc.mode };
+        }
+        if (lfc.mode === 'linear') {
+            return { flowPct: dpNorm / (lfc.raw / 100), lfcActive: true, lfcMode: lfc.mode };
+        }
+        return { flowPct: 0, lfcActive: true, lfcMode: lfc.mode };
+    }
+
     function calcReadGlobalDpConfig(fmMode) {
         const fluidKey = calc$('gDpFluid')?.value || (fmMode === 'ol' ? 'diesel' : fmMode === 'gs' ? 'air' : 'custom');
         const lib = FLUID_LIBRARY[fluidKey] || FLUID_LIBRARY.custom;
         let fluidPhase = lib.phase;
-        if (fluidPhase === 'auto') {
-            fluidPhase = (fmMode === 'ol') ? 'liquid' : (fmMode === 'gs') ? 'gas' : 'gas';
-        }
-        const elemKey = calc$('gDpElement')?.value || 'orifice_flange';
+        if (fluidPhase === 'auto') fluidPhase = fmMode === 'ol' ? 'liquid' : 'gas';
+
         const pipeMat = PIPE_MATERIALS[calc$('gDpPipeMat')?.value || 'cs'] || PIPE_MATERIALS.cs;
         const plateMat = PIPE_MATERIALS[calc$('gDpPlateMat')?.value || 'ss316'] || PIPE_MATERIALS.ss316;
-        const eosMode = calc$('gDpEosMode')?.value || 'manual';
-        const pressType = calc$('gDpPressType')?.value || 'gauge';
-        const outType = calc$('gDpOutType')?.value || 'ratio';
-        const expEnabled = (calc$('gDpExpOn')?.value || 'on') === 'on';
-        const faEnabled = (calc$('gDpFaOn')?.value || 'on') === 'on';
-        const vcfMode = calc$('gDpVcfMode')?.value || 'api';
-
-        const mw = calcReadNum('gDpMw', lib.mw || 28.9647);
-        const tcK = calcReadNum('gDpTc', lib.tc || 132.53);
-        const pcBar = calcReadNum('gDpPc', lib.pc || 37.86);
-        const omega = calcReadNum('gDpOmega', lib.omega ?? 0.0335);
-        const kappa = calcReadNum('gDpKappa', lib.kappa || 1.40);
-        const muCp = calcReadNum('gDpMu', lib.muCp || (fluidPhase === 'liquid' ? 1.0 : 0.015));
-
-        const D0_mm = calcReadNum('gDpPipeD', 102.26);
-        const d0_mm = calcReadNum('gDpBoreD', 50.0);
         const cdRaw = calc$('gDpCdOverride') ? calcToNum(calc$('gDpCdOverride').value) : NaN;
-        const cdOverride = (!isNaN(cdRaw) && cdRaw > 0) ? cdRaw : NaN;
-        const refTempC = calcReadNum('gDpRefTemp', 20);
-
-        const patmBar = Math.max(0.01, calcReadNum('pAtm', STD_PATM_BAR));
         const pBaseBar = calcReadNum('gDpPBase', STD_PATM_BAR);
-        const tBaseC = calcReadNum('gDpTBase', 0);
         const zBaseIn = calcReadNum('gDpZBase', 1.0);
-
         const betaOilRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
-        const betaOil = (!isNaN(betaOilRaw) && betaOilRaw > 0) ? betaOilRaw : (lib.betaOil || 0.00085);
 
         return {
             fluidKey,
             fluidPhase,
-            elemKey,
-            D0_mm,
-            d0_mm,
-            cdOverride,
+            elemKey: calc$('gDpElement')?.value || 'orifice_flange',
+            D0_mm: calcReadNum('gDpPipeD', 102.26),
+            d0_mm: calcReadNum('gDpBoreD', 50.0),
+            cdOverride: (!isNaN(cdRaw) && cdRaw > 0) ? cdRaw : NaN,
             alphaPipe: pipeMat.alpha,
             alphaPlate: plateMat.alpha,
-            refTempC,
-            eosMode,
-            pressType,
-            outType,
-            expEnabled,
-            faEnabled,
-            vcfMode,
-            mw,
-            tcK,
-            pcBar,
-            omega,
-            kappa,
-            muCp,
-            patmBar,
+            refTempC: calcReadNum('gDpRefTemp', 20),
+            eosMode: calc$('gDpEosMode')?.value || 'manual',
+            pressType: calc$('gDpPressType')?.value || 'gauge',
+            outType: calc$('gDpOutType')?.value || 'ratio',
+            expEnabled: (calc$('gDpExpOn')?.value || 'on') === 'on',
+            faEnabled: (calc$('gDpFaOn')?.value || 'on') === 'on',
+            vcfMode: calc$('gDpVcfMode')?.value || 'api',
+            mw: calcReadNum('gDpMw', lib.mw || 28.9647),
+            tcK: calcReadNum('gDpTc', lib.tc || 132.53),
+            pcBar: calcReadNum('gDpPc', lib.pc || 37.86),
+            omega: calcReadNum('gDpOmega', lib.omega ?? 0.0335),
+            kappa: calcReadNum('gDpKappa', lib.kappa || 1.40),
+            muCp: calcReadNum('gDpMu', lib.muCp || (fluidPhase === 'liquid' ? 1.0 : 0.015)),
+            patmBar: Math.max(0.01, calcReadNum('pAtm', STD_PATM_BAR)),
             pBaseBar: pBaseBar > 0 ? pBaseBar : STD_PATM_BAR,
-            tBaseC,
+            tBaseC: calcReadNum('gDpTBase', 0),
             zBaseIn: zBaseIn > 0 ? zBaseIn : 1.0,
             rhoRef: lib.rhoRef || 840,
             tRefC: lib.tRef ?? 15,
-            betaOil
+            betaOil: (!isNaN(betaOilRaw) && betaOilRaw > 0) ? betaOilRaw : (lib.betaOil || 0.00085)
+        };
+    }
+
+    function calcPickIsoFlowOutput(solved, outType) {
+        const valMap = {
+            kgh: solved.qm_kgh,
+            th: solved.qm_th,
+            lbh: solved.qm_lbh,
+            nm3h: solved.qb_m3h,
+            sm3h: solved.qb_m3h,
+            scfm: solved.qb_scfm,
+            m3h: solved.qa_m3h,
+            gpm: solved.qa_gpm
+        };
+        const key = FLOW_OUT_UNITS[outType] ? outType : 'kgh';
+        return { val: valMap[key], lbl: FLOW_OUT_UNITS[key] };
+    }
+
+    function calcMakeIsoPointCfg(gCfg, dpBar, p1BarAbs, tempC, zManual, rhoManual) {
+        return {
+            dpBar,
+            p1BarAbs,
+            tempC,
+            pBaseBar: gCfg.pBaseBar,
+            tBaseC: gCfg.tBaseC,
+            zBaseIn: gCfg.zBaseIn,
+            elemKey: gCfg.elemKey,
+            d0_mm: gCfg.d0_mm,
+            D0_mm: gCfg.D0_mm,
+            cdOverride: gCfg.cdOverride,
+            alphaPlate: gCfg.alphaPlate,
+            alphaPipe: gCfg.alphaPipe,
+            refTempC: gCfg.refTempC,
+            fluidPhase: gCfg.fluidPhase,
+            mw: gCfg.mw,
+            tcK: gCfg.tcK,
+            pcBar: gCfg.pcBar,
+            omega: gCfg.omega,
+            kappa: gCfg.kappa,
+            muCp: gCfg.muCp,
+            rhoRef: gCfg.rhoRef,
+            tRefC: gCfg.tRefC,
+            betaOil: gCfg.betaOil,
+            vcfMode: gCfg.vcfMode,
+            eosMode: gCfg.eosMode,
+            zManual,
+            rhoManual,
+            expEnabled: gCfg.expEnabled,
+            faEnabled: gCfg.faEnabled
         };
     }
 
@@ -1338,56 +1425,35 @@
         return calcReadNum('ejxSpOffset', 0);
     }
 
-    // Parameter Yokogawa EJX910A Flow Calculation (IM 01C25T01-01EN):
-    //   Q = C × Y × Fa × √(ΔP × (T_base/T_act) × (P_act/P_base) × (Z_base/Z_act)) × FlowFix
-    // Memisahkan P_base (default 1.01325 bar abs) dari Patm lokal dan mendukung sensor Gauge/Abs.
+    // Parameter Yokogawa EJX910A Flow Calculation (IM 01C25T01-01EN)
     function calcGetEjxGasParams(isBiDir, dpActual) {
         const cFixed = calc$('flowCalcFixed') ? calcToNum(calc$('flowCalcFixed').value) : NaN;
-        if (isNaN(cFixed) || cFixed <= 0) {
-            return { valid: false, reason: 'Enter Flow Calc Fixed > 0' };
-        }
+        if (isNaN(cFixed) || cFixed <= 0) return { valid: false, reason: 'Enter Flow Calc Fixed > 0' };
 
         const taR = calcToNum(calc$('ta')?.value);
-        if (isNaN(taR)) {
-            return { valid: false, reason: 'Enter Actual T (°C)' };
-        }
+        if (isNaN(taR)) return { valid: false, reason: 'Enter Actual T (°C)' };
         const tActK = taR + 273.15;
-        if (tActK <= 0) {
-            return { valid: false, reason: 'Temp must be > -273.15°C' };
-        }
+        if (tActK <= 0) return { valid: false, reason: 'Temp must be > -273.15°C' };
 
         const tBaseR = calc$('ejxBaseTemp') ? calcToNum(calc$('ejxBaseTemp').value) : NaN;
         const tBaseC = isNaN(tBaseR) ? 0 : tBaseR;
         const tBaseK = tBaseC + 273.15;
-        if (tBaseK <= 0) {
-            return { valid: false, reason: 'Base T must be > -273.15°C' };
-        }
+        if (tBaseK <= 0) return { valid: false, reason: 'Base T must be > -273.15°C' };
 
         const dpRng = calcGetDpRange(isBiDir);
         const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
         const bench = isEjxBenchActive();
-
         const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
         const patmBar = (!isNaN(pAtmR) && pAtmR > 0) ? pAtmR : STD_PATM_BAR;
-
-        // P_base independen dari Patm lokal (default 1.01325 bar abs)
         const pBaseR = calc$('ejxPBase') ? calcToNum(calc$('ejxPBase').value) : NaN;
         const pBaseBar = !isNaN(pBaseR) ? pBaseR : STD_PATM_BAR;
-        if (pBaseBar <= 0) {
-            return { valid: false, reason: 'Base P must be > 0 bar abs' };
-        }
-        const pBaseKpa = pBaseBar * 100;
+        if (pBaseBar <= 0) return { valid: false, reason: 'Base P must be > 0 bar abs' };
 
         const ejxPressType = calc$('ejxPressType')?.value || 'gauge';
-        let paGauge;
-        let pAbsBar;
-        let spOffset = 0;
-        let dpInBar = 0;
+        let paGauge, pAbsBar, spOffset = 0, dpInBar = 0;
 
         if (bench) {
-            if (isNaN(dpBarFactor) || dpBarFactor <= 0) {
-                return { valid: false, reason: 'Invalid DP Unit for Bench P' };
-            }
+            if (isNaN(dpBarFactor) || dpBarFactor <= 0) return { valid: false, reason: 'Invalid DP Unit for Bench P' };
             spOffset = calcEjxSpOffset();
             dpInBar = (typeof dpActual === 'number' && isFinite(dpActual)) ? Math.max(0, dpActual) * dpBarFactor : 0;
             paGauge = spOffset + dpInBar;
@@ -1405,19 +1471,14 @@
                 pAbsBar = paGauge + patmBar;
             }
         }
-        if (pAbsBar <= 0) {
-            return { valid: false, reason: 'Abs pressure must be > 0' };
-        }
+        if (pAbsBar <= 0) return { valid: false, reason: 'Abs pressure must be > 0' };
 
         const advComp = calc$('ejxAdvComp')?.value === 'on';
         const zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN;
         const zbR = calc$('ejxZBase') ? calcToNum(calc$('ejxZBase').value) : NaN;
-        // Mode EJX910A Basic tidak memakai input live Actual Z / Base Z (selalu = 1)
         let zAct = (advComp && !isNaN(zaR)) ? zaR : 1;
         let zBase = (advComp && !isNaN(zbR)) ? zbR : 1;
-        let yFactor = 1;
-        let faFactor = 1;
-        let beta = NaN;
+        let yFactor = 1, faFactor = 1, beta = NaN;
 
         if (advComp) {
             const gCfg = calcReadGlobalDpConfig('gs');
@@ -1432,54 +1493,21 @@
                 beta = geom.beta;
                 faFactor = geom.Fa;
                 if (typeof dpActual === 'number' && isFinite(dpActual) && !isNaN(dpBarFactor)) {
-                    const dpBarAbs = Math.abs(dpActual) * dpBarFactor;
-                    const expRes = calcIsoExpansionFactor(gCfg.elemKey, geom.beta, gCfg.kappa, dpBarAbs, pAbsBar, gCfg.expEnabled);
-                    yFactor = expRes.Y;
+                    yFactor = calcIsoExpansionFactor(gCfg.elemKey, geom.beta, gCfg.kappa, Math.abs(dpActual) * dpBarFactor, pAbsBar, gCfg.expEnabled).Y;
                 }
             }
         }
-
-        if (zAct <= 0 || zBase <= 0) {
-            return { valid: false, reason: 'Z factor must be > 0' };
-        }
-
-        let ffFactor = 1;
-        if (calc$('ffm')?.value === 'on') {
-            const ffcVal = calcToNum(calc$('ffc')?.value);
-            const ff = (!isNaN(ffcVal) && ffcVal > 0) ? ffcVal : 100;
-            ffFactor = ff / 100;
-        }
+        if (zAct <= 0 || zBase <= 0) return { valid: false, reason: 'Z factor must be > 0' };
 
         return {
-            valid: true,
-            reason: '',
-            cFixed,
-            tBaseC,
-            tBaseK,
-            tActC: taR,
-            tActK,
-            pBaseKpa,
-            pBaseBar,
-            paGauge,
-            spOffset,
-            dpInBar,
-            patmBar,
-            pAbsBar,
-            pressType: ejxPressType,
-            zAct,
-            zBase,
-            yFactor,
-            faFactor,
-            beta,
-            advComp,
-            dpRng,
-            dpBarFactor,
-            bench,
-            ffFactor
+            valid: true, reason: '', cFixed,
+            tBaseC, tBaseK, tActC: taR, tActK,
+            pBaseKpa: pBaseBar * 100, pBaseBar, paGauge, spOffset, dpInBar, patmBar, pAbsBar,
+            pressType: ejxPressType, zAct, zBase, yFactor, faFactor, beta, advComp,
+            dpRng, dpBarFactor, bench, ffFactor: calcReadFFFactor()
         };
     }
 
-    // Teks rumus EJX910A dengan angka aktual (dipakai alur PLC dan popup alur konversi)
     function ejxFormulaText(e, isBiDir) {
         const sgn = (isBiDir && e.dpActual < 0) ? '−' : '';
         const dpEff = isBiDir ? Math.abs(e.dpActual) : Math.max(0, e.dpActual);
@@ -1493,37 +1521,27 @@
 
     // Kompensasi Ratio Dasar (ketika Global ISO 5167 & EJX Fixed tidak aktif)
     function calcGetFlowCompensation(fmMode) {
-        let cf = 1;
-        let rhoRatio = 1; // ρa / ρd
-        const basis = calc$('flowBasis') ? calc$('flowBasis').value : 'mass';
+        let cf = 1, rhoRatio = 1;
+        const basis = calc$('flowBasis')?.value || 'mass';
         const vcfMode = calc$('gDpVcfMode')?.value || 'api';
         const pressType = calc$('gDpPressType')?.value || 'gauge';
         const eosMode = calc$('gDpEosMode')?.value || 'manual';
 
         if (fmMode === 'ol') {
-            const tdR = calcToNum(calc$('td').value),
-                  taR = calcToNum(calc$('ta').value);
+            const tdR = calcToNum(calc$('td').value), taR = calcToNum(calc$('ta').value);
             if (!isNaN(tdR) && !isNaN(taR)) {
                 const betaRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
                 const beta = (!isNaN(betaRaw) && betaRaw > 0) ? betaRaw : 0.00085;
-                const dT = taR - tdR;
-                if (vcfMode === 'api') {
-                    rhoRatio *= Math.exp(-beta * dT * (1 + 0.8 * beta * dT));
-                } else {
-                    const denom = 1 + beta * dT;
-                    if (denom <= 0) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
-                    rhoRatio *= (1 / denom);
-                }
+                const rhoScaled = calcLiquidDensityKgM3(1, taR, tdR, beta, vcfMode);
+                if (isNaN(rhoScaled)) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
+                rhoRatio *= rhoScaled;
             }
         } else if (fmMode === 'gs') {
-            const tdR = calcToNum(calc$('td').value),
-                  taR = calcToNum(calc$('ta').value),
-                  pdR = calcToNum(calc$('pd').value),
-                  paR = calcToNum(calc$('pa').value),
-                  zdR = calc$('zd') ? calcToNum(calc$('zd').value) : NaN,
-                  zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN,
-                  pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
-
+            const tdR = calcToNum(calc$('td').value), taR = calcToNum(calc$('ta').value);
+            const pdR = calcToNum(calc$('pd').value), paR = calcToNum(calc$('pa').value);
+            const zdR = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
+            const zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN;
+            const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
             const patm = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : STD_PATM_BAR;
             let Td = NaN, Ta = NaN, Pd = NaN, Pa = NaN;
 
@@ -1551,8 +1569,8 @@
                 rhoRatio *= (Zd / Za);
             }
         } else if (fmMode === 'dn') {
-            const rhoDR = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN,
-                  rhoAR = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
+            const rhoDR = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN;
+            const rhoAR = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
             if (!isNaN(rhoDR) && !isNaN(rhoAR)) {
                 if (rhoDR <= 0 || rhoAR <= 0) return { cf: 1, valid: false, reason: 'Density must be > 0' };
                 rhoRatio *= (rhoAR / rhoDR);
@@ -1562,57 +1580,16 @@
         if (fmMode === 'ol' || fmMode === 'gs' || fmMode === 'dn') {
             cf *= (basis === 'vol') ? Math.sqrt(1 / rhoRatio) : Math.sqrt(rhoRatio);
         }
-
-        if (isFlowMode(fmMode) && calc$('ffm').value === 'on') {
-            const ffcVal = calcToNum(calc$('ffc').value);
-            const ff = (!isNaN(ffcVal) && ffcVal > 0) ? ffcVal : 100;
-            cf *= (ff / 100);
-        }
-
-        return { cf, valid: true, reason: '' };
+        return { cf: cf * calcReadFFFactor(), valid: true, reason: '' };
     }
 
     function calcFlowTargetToMA(flowPctSigned, fmMode) {
-        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
-        const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
-        let u;
-
-        if (!isFlowMode(fmMode)) {
-            u = flowPctSigned / 100;
-        } else if (!isBiDir) {
-            const r = flowPctSigned / 100;
-            u = (r >= 0 ? 1 : -1) * r * r;
-            const dpRng = calcGetDpRange(false);
-            if (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0) {
-                const dpTarget = u * dpRng.urv;
-                u = (dpTarget - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-            }
-        } else {
-            const flowNorm = flowPctSigned / 100;
-            const dpNorm = (flowNorm >= 0 ? 1 : -1) * flowNorm * flowNorm;
-            const dpRng = calcGetDpRange(true);
-            if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-                const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
-                u = (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-            } else {
-                u = (dpNorm + 1) / 2;
-            }
-        }
-
-        if (actionMode === 'reverse') u = 1 - u;
-        return CALC_MA_MIN + u * CALC_MA_SPAN;
-    }
-
-    // Pemotongan Low-Flow Cutoff (LFC): mendukung Zero (Rosemount/Yokogawa default) & Linear Slope (Yokogawa EJX)
-    function calcApplyLfc(flowPct, dpNorm, lfcRaw, hasLfc, lfcMode) {
-        if (!hasLfc) return { flowPct, lfcActive: false };
-        const absFlow = Math.abs(flowPct) * 100;
-        if (absFlow >= lfcRaw) return { flowPct, lfcActive: false };
-        if (lfcMode === 'linear') {
-            const c = lfcRaw / 100;
-            return { flowPct: dpNorm / c, lfcActive: true };
-        }
-        return { flowPct: 0, lfcActive: true };
+        if (!isFlowMode(fmMode)) return calcDpPctToMa(flowPctSigned / 100);
+        const isBiDir = calc$('dpDir')?.value === 'bi';
+        const r = flowPctSigned / 100;
+        const dpNorm = (r >= 0 ? 1 : -1) * r * r;
+        const dpPct = calcDpNormToDpPct(dpNorm, calcGetDpRange(isBiDir), isBiDir);
+        return calcDpPctToMa(dpPct);
     }
 
     // Evaluasi Aliran Global ISO 5167 / Rosemount 3051SMV / Yokogawa EJX910A
@@ -1624,145 +1601,44 @@
             return { valid: false, reason: 'Invalid DP Unit for ISO 5167' };
         }
 
-        const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
+        const { dpActual, dpNorm } = calcNormalizeDp(dpPct, dpRng, isBiDir);
         const dpBar = Math.abs(dpActual) * dpBarFactor;
         const dpSign = (isBiDir && dpActual < 0) ? -1 : 1;
 
-        // Hitung dpNorm & flowPct standar untuk progress bar
-        let dpNorm;
-        if (!isBiDir) {
-            dpNorm = (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0)
-                ? (Math.max(0, dpActual) / dpRng.urv)
-                : dpPct;
-        } else if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-            dpNorm = dpActual >= 0 ? (dpActual / dpRng.urv) : -(Math.abs(dpActual) / Math.abs(dpRng.lrv));
-        } else {
-            dpNorm = 2 * dpPct - 1;
-        }
-
-        // Kondisi Aktual (T_a, P_a, Z_a, ρ_a)
         const taIn = calcToNum(calc$('ta')?.value);
         const taC = !isNaN(taIn) ? taIn : 20;
         const paIn = calcToNum(calc$('pa')?.value);
-        let p1Bar = STD_PATM_BAR;
-        if (!isNaN(paIn)) {
-            p1Bar = gCfg.pressType === 'abs' ? paIn : (paIn + gCfg.patmBar);
-        }
+        const p1Bar = !isNaN(paIn) ? (gCfg.pressType === 'abs' ? paIn : paIn + gCfg.patmBar) : STD_PATM_BAR;
         const zaIn = calc$('za') ? calcToNum(calc$('za').value) : NaN;
         const rhoAIn = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
+        const zActMan = (fmMode === 'gs' && !isNaN(zaIn)) ? zaIn : NaN;
+        const rhoActMan = (fmMode === 'dn' && !isNaN(rhoAIn)) ? rhoAIn : NaN;
 
-        const actSolved = calcSolveIso5167Point({
-            dpBar,
-            p1BarAbs: p1Bar,
-            tempC: taC,
-            pBaseBar: gCfg.pBaseBar,
-            tBaseC: gCfg.tBaseC,
-            zBaseIn: gCfg.zBaseIn,
-            elemKey: gCfg.elemKey,
-            d0_mm: gCfg.d0_mm,
-            D0_mm: gCfg.D0_mm,
-            cdOverride: gCfg.cdOverride,
-            alphaPlate: gCfg.alphaPlate,
-            alphaPipe: gCfg.alphaPipe,
-            refTempC: gCfg.refTempC,
-            fluidPhase: gCfg.fluidPhase,
-            mw: gCfg.mw,
-            tcK: gCfg.tcK,
-            pcBar: gCfg.pcBar,
-            omega: gCfg.omega,
-            kappa: gCfg.kappa,
-            muCp: gCfg.muCp,
-            rhoRef: gCfg.rhoRef,
-            tRefC: gCfg.tRefC,
-            betaOil: gCfg.betaOil,
-            vcfMode: gCfg.vcfMode,
-            eosMode: gCfg.eosMode,
-            zManual: (fmMode === 'gs' && !isNaN(zaIn)) ? zaIn : NaN,
-            rhoManual: (fmMode === 'dn' && !isNaN(rhoAIn)) ? rhoAIn : NaN,
-            expEnabled: gCfg.expEnabled,
-            faEnabled: gCfg.faEnabled
-        });
-
+        const actSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(gCfg, dpBar, p1Bar, taC, zActMan, rhoActMan));
         if (!actSolved.valid) {
             return { valid: false, reason: actSolved.reason, dpPct, dpNorm, flowPct: 0, isBiDir };
         }
 
-        let ffFactor = 1;
-        if (calc$('ffm')?.value === 'on') {
-            const ffcVal = calcToNum(calc$('ffc')?.value);
-            const ff = (!isNaN(ffcVal) && ffcVal > 0) ? ffcVal : 100;
-            ffFactor = ff / 100;
-        }
-
-        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        const hasLfc = !isNaN(lfcRaw) && lfcRaw > 0 && lfcRaw < 100;
-        const lfcMode = calc$('gDpLfcMode')?.value || 'zero';
+        const ffFactor = calcReadFFFactor();
+        const lfc = calcReadLfcConfig();
 
         if (gCfg.outType !== 'ratio') {
-            const unitMap = {
-                kgh:  { val: actSolved.qm_kgh,  lbl: 'kg/h' },
-                th:   { val: actSolved.qm_th,   lbl: 't/h' },
-                lbh:  { val: actSolved.qm_lbh,  lbl: 'lb/h' },
-                nm3h: { val: actSolved.qb_m3h,  lbl: 'Nm³/h' },
-                sm3h: { val: actSolved.qb_m3h,  lbl: 'Sm³/h' },
-                scfm: { val: actSolved.qb_scfm, lbl: 'SCFM' },
-                m3h:  { val: actSolved.qa_m3h,  lbl: 'm³/h' },
-                gpm:  { val: actSolved.qa_gpm,  lbl: 'GPM' }
-            };
-            const sel = unitMap[gCfg.outType] || unitMap.kgh;
-
-            // Bandingkan terhadap titik DP maksimum (URV) pada kondisi aktual untuk persentase & LFC
+            const sel = calcPickIsoFlowOutput(actSolved, gCfg.outType);
             const maxDpBar = Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv)) * dpBarFactor;
-            const maxSolved = calcSolveIso5167Point({
-                dpBar: maxDpBar,
-                p1BarAbs: p1Bar,
-                tempC: taC,
-                pBaseBar: gCfg.pBaseBar,
-                tBaseC: gCfg.tBaseC,
-                zBaseIn: gCfg.zBaseIn,
-                elemKey: gCfg.elemKey,
-                d0_mm: gCfg.d0_mm,
-                D0_mm: gCfg.D0_mm,
-                cdOverride: gCfg.cdOverride,
-                alphaPlate: gCfg.alphaPlate,
-                alphaPipe: gCfg.alphaPipe,
-                refTempC: gCfg.refTempC,
-                fluidPhase: gCfg.fluidPhase,
-                mw: gCfg.mw,
-                tcK: gCfg.tcK,
-                pcBar: gCfg.pcBar,
-                omega: gCfg.omega,
-                kappa: gCfg.kappa,
-                muCp: gCfg.muCp,
-                rhoRef: gCfg.rhoRef,
-                tRefC: gCfg.tRefC,
-                betaOil: gCfg.betaOil,
-                vcfMode: gCfg.vcfMode,
-                eosMode: gCfg.eosMode,
-                zManual: (fmMode === 'gs' && !isNaN(zaIn)) ? zaIn : NaN,
-                rhoManual: (fmMode === 'dn' && !isNaN(rhoAIn)) ? rhoAIn : NaN,
-                expEnabled: gCfg.expEnabled,
-                faEnabled: gCfg.faEnabled
-            });
-            const maxSelVal = maxSolved.valid ? (unitMap[gCfg.outType] || unitMap.kgh).val : 0;
-            let rawFlowPct = maxSelVal > 0 ? dpSign * (sel.val / maxSelVal) : (dpSign * Math.sqrt(Math.abs(dpNorm)));
-            const lfcRes = calcApplyLfc(rawFlowPct, dpNorm, lfcRaw, hasLfc, lfcMode);
+            const maxSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(gCfg, maxDpBar, p1Bar, taC, zActMan, rhoActMan));
+            const maxSelVal = maxSolved.valid ? calcPickIsoFlowOutput(maxSolved, gCfg.outType).val : 0;
+
+            const rawFlowPct = maxSelVal > 0 ? dpSign * (sel.val / maxSelVal) : (dpSign * Math.sqrt(Math.abs(dpNorm)));
+            const lfcRes = calcApplyLfc(rawFlowPct, dpNorm, lfc);
             let finalQ = dpSign * sel.val * ffFactor;
             if (lfcRes.lfcActive) {
-                finalQ = (lfcMode === 'linear' && maxSelVal > 0) ? (lfcRes.flowPct * maxSelVal * ffFactor) : 0;
+                finalQ = (lfc.mode === 'linear' && maxSelVal > 0) ? (lfcRes.flowPct * maxSelVal * ffFactor) : 0;
             }
 
             return {
-                result: finalQ,
-                dpPct,
-                dpNorm,
-                flowPct: lfcRes.flowPct,
-                isBiDir,
-                cf: ffFactor,
-                lfcActive: lfcRes.lfcActive,
-                lfcMode,
-                valid: true,
-                reason: '',
+                result: finalQ, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
+                cf: ffFactor, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
+                valid: true, reason: '',
                 iso: { ...actSolved, dpActual, dpUnit: dpRng.unit, outLabel: sel.lbl, outType: gCfg.outType, mode: 'abs' }
             };
         }
@@ -1771,70 +1647,27 @@
         const tdIn = calcToNum(calc$('td')?.value);
         const tdC = !isNaN(tdIn) ? tdIn : taC;
         const pdIn = calcToNum(calc$('pd')?.value);
-        let pdBar = p1Bar;
-        if (!isNaN(pdIn)) {
-            pdBar = gCfg.pressType === 'abs' ? pdIn : (pdIn + gCfg.patmBar);
-        }
+        const pdBar = !isNaN(pdIn) ? (gCfg.pressType === 'abs' ? pdIn : pdIn + gCfg.patmBar) : p1Bar;
         const zdIn = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
         const rhoDIn = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN;
         const dpRefBar = (isBiDir
             ? Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv))
             : Math.max(1e-9, dpRng.urv)) * dpBarFactor;
 
-        const desSolved = calcSolveIso5167Point({
-            dpBar: dpRefBar,
-            p1BarAbs: pdBar,
-            tempC: tdC,
-            pBaseBar: gCfg.pBaseBar,
-            tBaseC: gCfg.tBaseC,
-            zBaseIn: gCfg.zBaseIn,
-            elemKey: gCfg.elemKey,
-            d0_mm: gCfg.d0_mm,
-            D0_mm: gCfg.D0_mm,
-            cdOverride: gCfg.cdOverride,
-            alphaPlate: gCfg.alphaPlate,
-            alphaPipe: gCfg.alphaPipe,
-            refTempC: gCfg.refTempC,
-            fluidPhase: gCfg.fluidPhase,
-            mw: gCfg.mw,
-            tcK: gCfg.tcK,
-            pcBar: gCfg.pcBar,
-            omega: gCfg.omega,
-            kappa: gCfg.kappa,
-            muCp: gCfg.muCp,
-            rhoRef: gCfg.rhoRef,
-            tRefC: gCfg.tRefC,
-            betaOil: gCfg.betaOil,
-            vcfMode: gCfg.vcfMode,
-            eosMode: gCfg.eosMode,
-            zManual: (fmMode === 'gs' && !isNaN(zdIn)) ? zdIn : NaN,
-            rhoManual: (fmMode === 'dn' && !isNaN(rhoDIn)) ? rhoDIn : NaN,
-            expEnabled: gCfg.expEnabled,
-            faEnabled: gCfg.faEnabled
-        });
-
+        const desSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(
+            gCfg, dpRefBar, pdBar, tdC,
+            (fmMode === 'gs' && !isNaN(zdIn)) ? zdIn : NaN,
+            (fmMode === 'dn' && !isNaN(rhoDIn)) ? rhoDIn : NaN
+        ));
         if (!desSolved.valid) {
             return { valid: false, reason: 'Design state: ' + desSolved.reason, dpPct, dpNorm, flowPct: 0, isBiDir };
         }
 
-        const basis = calc$('flowBasis') ? calc$('flowBasis').value : 'mass';
+        const basis = calc$('flowBasis')?.value || 'mass';
         const actQ = basis === 'vol' ? actSolved.qa_m3h : actSolved.qm_kgh;
         const desQ = basis === 'vol' ? desSolved.qa_m3h : desSolved.qm_kgh;
-        const ratio = desQ > 0 ? (actQ / desQ) : 0;
-        let flowPct = dpSign * ratio;
-
-        const lfcRes = calcApplyLfc(flowPct, dpNorm, lfcRaw, hasLfc, lfcMode);
-        flowPct = lfcRes.flowPct;
-
-        const span = urv - lrv;
-        let baseFlow;
-        if (!isBiDir) {
-            baseFlow = lrv + flowPct * span;
-        } else if (lrv < 0 && urv > 0) {
-            baseFlow = flowPct >= 0 ? flowPct * urv : flowPct * Math.abs(lrv);
-        } else {
-            baseFlow = (lrv + urv) / 2 + flowPct * (span / 2);
-        }
+        const lfcRes = calcApplyLfc(desQ > 0 ? dpSign * (actQ / desQ) : 0, dpNorm, lfc);
+        const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
 
         const compRatio = (desSolved.Cd * desSolved.Y * desSolved.Fa) > 0
             ? (actSolved.Cd * actSolved.Y * actSolved.Fa) / (desSolved.Cd * desSolved.Y * desSolved.Fa)
@@ -1844,213 +1677,119 @@
 
         return {
             result: baseFlow * ffFactor,
-            dpPct,
-            dpNorm,
-            flowPct,
-            isBiDir,
-            cf: totalCf,
-            lfcActive: lfcRes.lfcActive,
-            lfcMode,
-            valid: true,
-            reason: '',
+            dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
+            cf: totalCf, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
+            valid: true, reason: '',
             iso: { ...actSolved, dpActual, dpUnit: dpRng.unit, mode: 'ratio', desCd: desSolved.Cd, desY: desSolved.Y, desRho: desSolved.rhoF }
         };
     }
 
-    function calcComputePV(mA, lrv, urv, fmMode) {
-        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
-        const dpPct = actionMode === 'reverse' ? (CALC_MA_MAX - mA) / CALC_MA_SPAN : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
-        const span = urv - lrv;
-
-        if (fmMode === 'ln') {
-            return { result: lrv + dpPct * span, dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false, cf: 1, lfcActive: false, valid: true, reason: '' };
-        }
-
-        const isBiDir = calc$('dpDir')?.value === 'bi';
-        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        const hasLfc = !isNaN(lfcRaw) && lfcRaw > 0 && lfcRaw < 100;
-        const lfcMode = calc$('gDpLfcMode')?.value || 'zero';
-
-        // 1. Mode Yokogawa EJX910A Multivariable Fixed Constant
-        if (fmMode === 'gs' && isEjxMvActive()) {
-            const dpRng = calcGetDpRange(isBiDir);
-            const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-            const ejx = calcGetEjxGasParams(isBiDir, dpActual);
-
-            let dpNorm;
-            let flowPct;
-            if (!isBiDir) {
-                dpNorm = (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0)
-                    ? (Math.max(0, dpActual) / dpRng.urv)
-                    : dpPct;
-                flowPct = Math.sqrt(Math.max(0, dpNorm));
-            } else {
-                if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-                    dpNorm = dpActual >= 0 ? (dpActual / dpRng.urv) : -(Math.abs(dpActual) / Math.abs(dpRng.lrv));
-                } else {
-                    dpNorm = 2 * dpPct - 1;
-                }
-                flowPct = (dpNorm >= 0 ? 1 : -1) * Math.sqrt(Math.abs(dpNorm));
-            }
-
-            const lfcRes = calcApplyLfc(flowPct, dpNorm, lfcRaw, hasLfc, lfcMode);
-            flowPct = lfcRes.flowPct;
-
-            if (!ejx.valid) {
-                return {
-                    result: NaN,
-                    dpPct,
-                    dpNorm,
-                    flowPct,
-                    isBiDir,
-                    cf: 1,
-                    lfcActive: lfcRes.lfcActive,
-                    valid: false,
-                    reason: ejx.reason,
-                    ejx: null
-                };
-            }
-
-            let qResult = 0;
-            if (!lfcRes.lfcActive || lfcMode === 'linear') {
-                const dpEff = isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual);
-                const qSign = (isBiDir && dpActual < 0) ? -1 : 1;
-                const rawQ = qSign * ejx.cFixed * ejx.yFactor * ejx.faFactor * Math.sqrt(
-                    dpEff * (ejx.tBaseK / ejx.tActK) * (ejx.pAbsBar / ejx.pBaseBar) * (ejx.zBase / ejx.zAct)
-                ) * ejx.ffFactor;
-
-                if (lfcRes.lfcActive && lfcMode === 'linear' && Math.abs(dpNorm) > 1e-12) {
-                    const sqrtIdeal = Math.sqrt(Math.abs(dpNorm));
-                    qResult = rawQ * (Math.abs(flowPct) / sqrtIdeal);
-                } else if (!lfcRes.lfcActive) {
-                    qResult = rawQ;
-                }
-            }
-
-            return {
-                result: qResult,
-                dpPct,
-                dpNorm,
-                flowPct,
-                isBiDir,
-                cf: ejx.ffFactor * ejx.yFactor * ejx.faFactor,
-                lfcActive: lfcRes.lfcActive,
-                lfcMode,
-                valid: true,
-                reason: '',
-                ejx: {
-                    cFixed: ejx.cFixed,
-                    dpActual,
-                    dpUnit: dpRng.unit,
-                    tBaseC: ejx.tBaseC,
-                    tBaseK: ejx.tBaseK,
-                    tActC: ejx.tActC,
-                    tActK: ejx.tActK,
-                    pBaseKpa: ejx.pBaseKpa,
-                    pBaseBar: ejx.pBaseBar,
-                    paGauge: ejx.paGauge,
-                    spOffset: ejx.spOffset,
-                    dpInBar: ejx.dpInBar,
-                    patmBar: ejx.patmBar,
-                    pAbsBar: ejx.pAbsBar,
-                    pressType: ejx.pressType,
-                    zAct: ejx.zAct,
-                    zBase: ejx.zBase,
-                    yFactor: ejx.yFactor,
-                    faFactor: ejx.faFactor,
-                    ffFactor: ejx.ffFactor,
-                    bench: ejx.bench
-                }
-            };
-        }
-
-        // 2. Mode Global ISO 5167 / ASME MFC-3M / Rosemount 3051SMV / Yokogawa Multivariable
-        if (isGlobalDpActive()) {
-            return calcComputeGlobalIsoFlow(dpPct, lrv, urv, fmMode, isBiDir);
-        }
-
-        // 3. Mode Kompensasi Ratio Standar (DP / Oil / Gas-Steam / Density)
-        const comp = calcGetFlowCompensation(fmMode);
+    function calcComputeEjxFlow(dpPct, isBiDir) {
         const dpRng = calcGetDpRange(isBiDir);
+        const { dpActual, dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
+        const ejx = calcGetEjxGasParams(isBiDir, dpActual);
+        const lfc = calcReadLfcConfig();
+        const lfcRes = calcApplyLfc(flowPctRaw, dpNorm, lfc);
 
-        if (!isBiDir) {
-            const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-            const dpNorm = (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0)
-                ? (Math.max(0, dpActual) / dpRng.urv)
-                : dpPct;
-            let flowPct = Math.sqrt(Math.max(0, dpNorm));
-            const lfcRes = calcApplyLfc(flowPct, dpNorm, lfcRaw, hasLfc, lfcMode);
-            flowPct = lfcRes.flowPct;
-            const baseFlow = lrv + flowPct * span;
+        if (!ejx.valid) {
             return {
-                result: comp.valid ? baseFlow * comp.cf : NaN,
-                dpPct,
-                dpNorm,
-                flowPct,
-                isBiDir: false,
-                cf: comp.cf,
-                lfcActive: lfcRes.lfcActive,
-                lfcMode,
-                valid: comp.valid,
-                reason: comp.reason
+                result: NaN, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
+                cf: 1, lfcActive: lfcRes.lfcActive, valid: false, reason: ejx.reason, ejx: null
             };
         }
 
-        let dpNorm;
-        if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-            const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-            dpNorm = dpVal >= 0 ? (dpVal / dpRng.urv) : -(Math.abs(dpVal) / Math.abs(dpRng.lrv));
-        } else {
-            dpNorm = 2 * dpPct - 1;
-        }
+        let qResult = 0;
+        if (!lfcRes.lfcActive || lfc.mode === 'linear') {
+            const dpEff = isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual);
+            const qSign = (isBiDir && dpActual < 0) ? -1 : 1;
+            const rawQ = qSign * ejx.cFixed * ejx.yFactor * ejx.faFactor * Math.sqrt(
+                dpEff * (ejx.tBaseK / ejx.tActK) * (ejx.pAbsBar / ejx.pBaseBar) * (ejx.zBase / ejx.zAct)
+            ) * ejx.ffFactor;
 
-        let flowPct = (dpNorm >= 0 ? 1 : -1) * Math.sqrt(Math.abs(dpNorm));
-        const lfcRes = calcApplyLfc(flowPct, dpNorm, lfcRaw, hasLfc, lfcMode);
-        flowPct = lfcRes.flowPct;
-
-        let baseFlow;
-        if (lrv < 0 && urv > 0) {
-            baseFlow = flowPct >= 0 ? flowPct * urv : flowPct * Math.abs(lrv);
-        } else {
-            const mid = (lrv + urv) / 2;
-            const halfSpan = span / 2;
-            baseFlow = mid + flowPct * halfSpan;
+            if (lfcRes.lfcActive && lfc.mode === 'linear' && Math.abs(dpNorm) > 1e-12) {
+                qResult = rawQ * (Math.abs(lfcRes.flowPct) / Math.sqrt(Math.abs(dpNorm)));
+            } else if (!lfcRes.lfcActive) {
+                qResult = rawQ;
+            }
         }
 
         return {
-            result: comp.valid ? baseFlow * comp.cf : NaN,
-            dpPct,
-            dpNorm,
-            flowPct,
-            isBiDir: true,
-            cf: comp.cf,
-            lfcActive: lfcRes.lfcActive,
-            lfcMode,
-            valid: comp.valid,
-            reason: comp.reason
+            result: qResult, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
+            cf: ejx.ffFactor * ejx.yFactor * ejx.faFactor,
+            lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
+            valid: true, reason: '',
+            ejx: {
+                cFixed: ejx.cFixed, dpActual, dpUnit: dpRng.unit,
+                tBaseC: ejx.tBaseC, tBaseK: ejx.tBaseK, tActC: ejx.tActC, tActK: ejx.tActK,
+                pBaseKpa: ejx.pBaseKpa, pBaseBar: ejx.pBaseBar, paGauge: ejx.paGauge,
+                spOffset: ejx.spOffset, dpInBar: ejx.dpInBar, patmBar: ejx.patmBar,
+                pAbsBar: ejx.pAbsBar, pressType: ejx.pressType,
+                zAct: ejx.zAct, zBase: ejx.zBase, yFactor: ejx.yFactor, faFactor: ejx.faFactor,
+                ffFactor: ejx.ffFactor, bench: ejx.bench
+            }
         };
     }
 
-    // Solver numerik terjaga (Bisection + Secant) untuk inversi exact PV -> mA pada model non-linear
+    function calcComputePV(mA, lrv, urv, fmMode) {
+        const dpPct = calcMaToDpPct(mA);
+        if (fmMode === 'ln') {
+            return {
+                result: lrv + dpPct * (urv - lrv),
+                dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false,
+                cf: 1, lfcActive: false, valid: true, reason: ''
+            };
+        }
+
+        const isBiDir = calc$('dpDir')?.value === 'bi';
+        if (fmMode === 'gs' && isEjxMvActive()) return calcComputeEjxFlow(dpPct, isBiDir);
+        if (isGlobalDpActive()) return calcComputeGlobalIsoFlow(dpPct, lrv, urv, fmMode, isBiDir);
+
+        const comp = calcGetFlowCompensation(fmMode);
+        const dpRng = calcGetDpRange(isBiDir);
+        const { dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
+        const lfc = calcReadLfcConfig();
+        const lfcRes = calcApplyLfc(flowPctRaw, dpNorm, lfc);
+        const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
+
+        return {
+            result: comp.valid ? baseFlow * comp.cf : NaN,
+            dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
+            cf: comp.cf, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
+            valid: comp.valid, reason: comp.reason
+        };
+    }
+
+    // Solver numerik terjaga (prioritaskan bracket [4..20 mA], lalu perluas bila di luar rentang)
     function calcInvertByRootFind(targetPv, lrv, urv, fmMode) {
         const evalErr = mA => {
             const d = calcComputePV(mA, lrv, urv, fmMode);
             return d && d.valid && isFinite(d.result) ? (d.result - targetPv) : NaN;
         };
 
-        let lo = 2.5, hi = 22.5;
-        let fLo = evalErr(lo), fHi = evalErr(hi);
-        if (isNaN(fLo) || isNaN(fHi)) return NaN;
+        const f4 = evalErr(4.0);
+        const f20 = evalErr(20.0);
+        if (isNaN(f4) || isNaN(f20)) return NaN;
 
-        // Untuk mode reverse, fungsi monoton turun; balik tanda agar seragam
-        const dirSign = fHi >= fLo ? 1 : -1;
-        fLo *= dirSign;
-        fHi *= dirSign;
+        const dirSign = f20 >= f4 ? 1 : -1;
+        if (Math.abs(f4) < 1e-9) return 4.0;
+        if (Math.abs(f20) < 1e-9) return 20.0;
 
-        if (fLo >= 0) return lo;
-        if (fHi <= 0) return hi;
+        let lo, hi;
+        if (f4 * dirSign < 0 && f20 * dirSign > 0) {
+            lo = 4.0;
+            hi = 20.0;
+        } else if (f4 * dirSign >= 0) {
+            const fLow = evalErr(2.5);
+            if (isNaN(fLow) || fLow * dirSign >= 0) return f4 === fLow ? 4.0 : 2.5;
+            lo = 2.5;
+            hi = 4.0;
+        } else {
+            const fHigh = evalErr(22.5);
+            if (isNaN(fHigh) || fHigh * dirSign <= 0) return f20 === fHigh ? 20.0 : 22.5;
+            lo = 20.0;
+            hi = 22.5;
+        }
 
-        // Pastikan titik batas LFC (di sekitar 4 mA / 12 mA) tetap terdeteksi akurat
         for (let iter = 0; iter < 54; iter++) {
             const mid = 0.5 * (lo + hi);
             const fMidRaw = evalErr(mid);
@@ -2064,13 +1803,10 @@
 
     function calcInvertPVtoMA(pv, lrv, urv, fmMode) {
         if (isNaN(pv)) return NaN;
-        const actionMode = (calc$('sm').value === 'ma-rev') ? 'reverse' : 'direct';
         const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
-        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        const hasLfc = !isNaN(lfcRaw) && lfcRaw > 0 && lfcRaw < 100;
-        const lfcLinear = hasLfc && (calc$('gDpLfcMode')?.value || 'zero') === 'linear';
+        const lfc = calcReadLfcConfig();
+        const lfcLinear = lfc.active && lfc.mode === 'linear';
 
-        // Gunakan solver numerik terhadap model penuh bila fitur non-linear (ISO 5167 / Y / Fa / Linear LFC) aktif
         if (fmMode !== 'ln' && (isGlobalDpActive() || (isEjxMvActive() && calc$('ejxAdvComp')?.value === 'on') || lfcLinear)) {
             return calcInvertByRootFind(pv, lrv, urv, fmMode);
         }
@@ -2081,7 +1817,6 @@
             const dpSpan = ejx.dpRng.urv - ejx.dpRng.lrv;
             if (!(dpSpan > 0)) return NaN;
 
-            // Q^2 = G * ΔP * P_abs, dengan G = C^2 * (T_base/T_act) * (Z_base/Z_act) / P_base
             const qBase = pv / (ejx.ffFactor * ejx.yFactor * ejx.faFactor);
             const sign = qBase >= 0 ? 1 : -1;
             const q2 = qBase * qBase;
@@ -2100,64 +1835,29 @@
                 dpVal = -q2 / (G * pBench);
             }
             if (!isFinite(dpVal)) return NaN;
-
-            let rawPct = (dpVal - ejx.dpRng.lrv) / dpSpan;
-            if (actionMode === 'reverse') rawPct = 1 - rawPct;
-            return calcClamp(CALC_MA_MIN + rawPct * CALC_MA_SPAN, 2.5, 22.5);
+            return calcClamp(calcDpPctToMa((dpVal - ejx.dpRng.lrv) / dpSpan), 2.5, 22.5);
         }
 
         const span = urv - lrv;
         if (isNaN(span) || span <= 0) return NaN;
-        let rawPct;
-        const dpRng = calcGetDpRange(isBiDir);
+        let dpPct;
 
         if (fmMode === 'ln') {
-            rawPct = (pv - lrv) / span;
-        } else if (!isBiDir) {
-            const comp = calcGetFlowCompensation(fmMode);
-            if (!comp.valid || comp.cf === 0) return NaN;
-            const baseFlow = pv / comp.cf;
-            const flowRatio = (baseFlow - lrv) / span;
-            const sign = flowRatio >= 0 ? 1 : -1;
-            const dpNorm = sign * flowRatio * flowRatio;
-            if (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0) {
-                const dpVal = dpNorm * dpRng.urv;
-                rawPct = (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-            } else {
-                rawPct = dpNorm;
-            }
+            dpPct = (pv - lrv) / span;
         } else {
             const comp = calcGetFlowCompensation(fmMode);
             if (!comp.valid || comp.cf === 0) return NaN;
-            const baseFlow = pv / comp.cf;
-            let flowNorm;
-            if (lrv < 0 && urv > 0) {
-                flowNorm = baseFlow >= 0 ? (baseFlow / urv) : (baseFlow / Math.abs(lrv));
-            } else {
-                const mid = (lrv + urv) / 2;
-                const halfSpan = span / 2;
-                flowNorm = (baseFlow - mid) / halfSpan;
-            }
+            const flowNorm = calcUnscaleFlowFromRange(pv / comp.cf, lrv, urv, isBiDir);
             const dpNorm = (flowNorm >= 0 ? 1 : -1) * flowNorm * flowNorm;
-            if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-                const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
-                rawPct = (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-            } else {
-                rawPct = (dpNorm + 1) / 2;
-            }
+            dpPct = calcDpNormToDpPct(dpNorm, calcGetDpRange(isBiDir), isBiDir);
         }
 
-        if (actionMode === 'reverse') rawPct = 1 - rawPct;
-        return calcClamp(CALC_MA_MIN + rawPct * CALC_MA_SPAN, 2.5, 22.5);
+        return calcClamp(calcDpPctToMa(dpPct), 2.5, 22.5);
     }
-
-
-    /* ====================================================================
+/* ====================================================================
        9. KALKULATOR - DAMPING (satu-satunya tempat, berlaku di semua mode sensor)
        ==================================================================== */
-    // Filter low-pass orde satu:  output += (1 - e^(-dt/tau)) * (input - output)
-    // Semua logika damping ada di sini. Variabelnya tertutup, bagian lain
-    // cukup memanggil calcDamping.<fungsi>.
+    // Filter low-pass orde satu: output += (1 - e^(-dt/tau)) * (input - output)
     const calcDamping = (() => {
         const SETTLED_MA = 0.0005;  // selisih sekecil ini dianggap sudah sampai
         const MAX_STEP_SEC = 0.1;   // batas dt, mis. setelah tab lama tidak aktif
@@ -2247,7 +1947,7 @@
         return Object.freeze({ start, stop, refresh, applyMode, current, seed, reset });
     })();
 
-    // Nama yang dipakai index.html / script lain
+    // Alias untuk index.html / script eksternal
     function calcStartDampingLoop() { calcDamping.start(); }
     function calcStopDampingLoop() { calcDamping.stop(); }
     function calcResetDamping() { calcDamping.applyMode(); }
@@ -2259,7 +1959,9 @@
         calcDamping.applyMode();
         calcSaveStateDebounced();
     }
-/* ====================================================================
+
+
+    /* ====================================================================
        10. KALKULATOR - TAMPILAN HASIL
        ==================================================================== */
     function isAbsPhysicsFlowActive() {
@@ -2272,12 +1974,7 @@
     function calcActiveFlowUnit() {
         if (isFlowMode(calc$('fm')?.value) && isGlobalDpActive()) {
             const ot = calc$('gDpOutType')?.value || 'ratio';
-            const map = {
-                kgh: 'kg/h', th: 't/h', lbh: 'lb/h',
-                nm3h: 'Nm³/h', sm3h: 'Sm³/h', scfm: 'SCFM',
-                m3h: 'm³/h', gpm: 'GPM'
-            };
-            if (ot !== 'ratio' && map[ot]) return map[ot];
+            if (ot !== 'ratio' && FLOW_OUT_UNITS[ot]) return FLOW_OUT_UNITS[ot];
         }
         return calc$('unit')?.value || 'Unit';
     }
@@ -2355,13 +2052,13 @@
         });
     }
 
+    function calcHideAoFlow() {
+        if (calc$('aoFlowLine')) calc$('aoFlowLine').style.display = 'none';
+    }
+
     function calcHideDpInfo() {
         if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
         calcHideAoFlow();
-    }
-
-    function calcHideAoFlow() {
-        if (calc$('aoFlowLine')) calc$('aoFlowLine').style.display = 'none';
     }
 
     // AO Flow (mA): arus output analog linear terhadap PV akhir (untuk dicocokkan dengan multimeter)
@@ -2432,21 +2129,21 @@
             updateStickyPvHud();
             return true;
         }
-        if (namurResult.status === 'low') {
-            calcEl.mi.style.borderColor = 'var(--yellow)';
-            calcEl.mi.style.color = 'var(--yellow)';
-            calcEl.pvVal.style.color = 'var(--yellow)';
-        } else if (namurResult.status === 'high') {
-            calcEl.mi.style.borderColor = 'var(--orange)';
-            calcEl.mi.style.color = 'var(--orange)';
-            calcEl.pvVal.style.color = 'var(--orange)';
+        const statusColors = {
+            low: 'var(--yellow)',
+            high: 'var(--orange)'
+        };
+        const col = statusColors[namurResult.status];
+        if (col) {
+            calcEl.mi.style.borderColor = col;
+            calcEl.mi.style.color = col;
+            calcEl.pvVal.style.color = col;
         } else {
             calcEl.pvVal.style.color = 'var(--green)';
         }
         return false;
     }
 
-    /* ============ FINAL PV ============ */
     function calcUpdateFinalPV(mA, lrv, urv, unit, fmMode) {
         const pvData = calcComputePV(mA, lrv, urv, fmMode);
         if (!pvData.valid) {
@@ -2466,8 +2163,7 @@
 
         const progressLinear = document.getElementById('progressLinear');
         const progressFlow = document.getElementById('progressFlow');
-        const clampedPct = Math.max(0, Math.min(1, pvData.dpPct));
-        const rawPct = pvData.dpPct;
+        const clampedPct = calcClamp(pvData.dpPct, 0, 1);
 
         if (isFlowMode(fmMode)) {
             if (progressLinear) progressLinear.style.display = 'none';
@@ -2487,30 +2183,28 @@
                 if (dpPctEl) dpPctEl.textContent = (dpShown > 0 ? '+' : '') + dpShown.toFixed(0) + '%';
                 if (flowPctEl) flowPctEl.textContent = (flwShown > 0 ? '+' : '') + flwShown.toFixed(0) + '%';
                 calcEl.pctDisplay.textContent =
-                    'DP: ' + (pvData.dpNorm > 0 ? '+' : '') + (pvData.dpNorm * 100).toFixed(1) + '% | ' +
-                    'Flow: ' + (pvData.flowPct > 0 ? '+' : '') + (pvData.flowPct * 100).toFixed(1) + '%' + lfcTag;
+                    `DP: ${pvData.dpNorm > 0 ? '+' : ''}${(pvData.dpNorm * 100).toFixed(1)}% | ` +
+                    `Flow: ${pvData.flowPct > 0 ? '+' : ''}${(pvData.flowPct * 100).toFixed(1)}%${lfcTag}`;
             } else {
-                const flowPctVal = Math.max(0, Math.min(1, pvData.flowPct));
+                const flowPctVal = calcClamp(pvData.flowPct, 0, 1);
                 calcSetBarSpan(dpBar, clampedPct, false);
                 calcSetBarSpan(flowBar, flowPctVal, false);
                 if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
                 if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
                 calcEl.pctDisplay.textContent =
-                    'DP: ' + (rawPct * 100).toFixed(1) + '% | Flow: ' + (pvData.flowPct * 100).toFixed(1) + '%' + lfcTag;
+                    `DP: ${(pvData.dpPct * 100).toFixed(1)}% | Flow: ${(pvData.flowPct * 100).toFixed(1)}%${lfcTag}`;
             }
         } else {
             if (progressLinear) progressLinear.style.display = 'block';
             if (progressFlow) progressFlow.style.display = 'none';
-
-            const bar = document.getElementById('progressBar');
-            calcSetBarSpan(bar, clampedPct, false);
-            calcEl.pctDisplay.textContent = (rawPct * 100).toFixed(1) + '%';
+            calcSetBarSpan(document.getElementById('progressBar'), clampedPct, false);
+            calcEl.pctDisplay.textContent = (pvData.dpPct * 100).toFixed(1) + '%';
         }
 
         calcUpdateAoFlow(pvData.result, lrv, urv, fmMode);
         calcUpdateGlobalDiagnostics(pvData);
 
-        const dpShowMode = calc$('dpShowMode') ? calc$('dpShowMode').value : 'off';
+        const dpShowMode = calc$('dpShowMode')?.value || 'off';
         if (fmMode !== 'ln' && dpShowMode === 'on') {
             const dpRng = calcGetDpRange(pvData.isBiDir);
             const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
@@ -2518,122 +2212,110 @@
             if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
             if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpRng.unit;
             if (calc$('cfInfoText')) {
+                const lfcNote = pvData.lfcActive ? ' · LFC' : '';
                 if (pvData.ejx) {
                     const e = pvData.ejx;
                     const yNote = Math.abs(e.yFactor - 1) > 1e-5 ? ' · Y:' + e.yFactor.toFixed(4) : '';
                     const zNote = Math.abs(e.zAct - 1) > 1e-4 ? ' · Zf:' + e.zAct.toFixed(4) : '';
                     const ffNote = Math.abs(e.ffFactor - 1) > 1e-4 ? ' · FF:×' + e.ffFactor.toFixed(4) : '';
-                    calc$('cfInfoText').innerText = '(EJX-MV C:' + e.cFixed + yNote + zNote + ffNote + (pvData.lfcActive ? ' · LFC' : '') + ')';
+                    calc$('cfInfoText').innerText = `(EJX-MV C:${e.cFixed}${yNote}${zNote}${ffNote}${lfcNote})`;
                 } else if (pvData.iso) {
                     const iso = pvData.iso;
-                    calc$('cfInfoText').innerText = `(ISO 5167 Cd:${iso.Cd.toFixed(4)} · Y:${iso.Y.toFixed(4)} · ρ:${iso.rhoF.toFixed(3)} · Re:${Math.round(iso.ReD).toLocaleString()}${pvData.lfcActive ? ' · LFC' : ''})`;
+                    calc$('cfInfoText').innerText = `(ISO 5167 Cd:${iso.Cd.toFixed(4)} · Y:${iso.Y.toFixed(4)} · ρ:${iso.rhoF.toFixed(3)} · Re:${Math.round(iso.ReD).toLocaleString()}${lfcNote})`;
                 } else {
-                    calc$('cfInfoText').innerText = '(CF: ×' + pvData.cf.toFixed(4) + (pvData.lfcActive ? ' · LFC' : '') + ')';
+                    calc$('cfInfoText').innerText = `(CF: ×${pvData.cf.toFixed(4)}${lfcNote})`;
                 }
             }
-        } else {
-            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
+        } else if (calc$('dpInfoLine')) {
+            calc$('dpInfoLine').style.display = 'none';
         }
 
         return pvData.dpPct;
     }
 
+    function calcFormatPlcPvStep(pvData, lrv, urv, unit, fmMode) {
+        if (!pvData || !pvData.valid || isNaN(pvData.result)) return '';
+        const span = fmtNum(urv - lrv);
+        const unitSafe = escapeHtml(unit);
+        const pvPrefix = isReverseMa() ? 'PV (Rev):' : 'PV:';
+        const lfcTag = pvData.lfcActive ? (pvData.lfcMode === 'linear' ? ' (LFC-Lin)' : ' (LFC)') : '';
+
+        if (pvData.ejx) {
+            return `${pvPrefix} ${ejxFormulaText(pvData.ejx, pvData.isBiDir)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        }
+        if (pvData.iso) {
+            const iso = pvData.iso;
+            return `${pvPrefix} ISO 5167 (Cd=${iso.Cd.toFixed(4)}, E=${iso.E.toFixed(3)}, Y=${iso.Y.toFixed(4)}, ρ=${iso.rhoF.toFixed(3)}, ΔP=${Math.abs(iso.dpActual).toFixed(2)} ${escapeHtml(iso.dpUnit)}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        }
+        if (fmMode === 'ln') {
+            const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
+            if (lrv === 0) return `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+            return `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.dpPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+        }
+        if (pvData.isBiDir) {
+            const dpSignedStr = `${pvData.dpNorm < 0 ? '-' : ''}√${(Math.abs(pvData.dpNorm) * 100).toFixed(2)}%`;
+            const cfTxt = Math.abs(pvData.cf - 1) > 1e-4 ? ` × ${pvData.cf.toFixed(4)}` : '';
+            if (lrv < 0 && urv > 0) {
+                const refLim = pvData.flowPct >= 0 ? urv : Math.abs(lrv);
+                return `${pvPrefix} ${dpSignedStr} × ${refLim}${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+            }
+            return `${pvPrefix} (${fmtNum((lrv + urv) / 2)} + ${dpSignedStr}×${fmtNum(span / 2)})${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        }
+        const dpPctStr = (Math.max(0, pvData.dpNorm) * 100).toFixed(2) + '%';
+        if (Math.abs(pvData.cf - 1) > 1e-4) {
+            return `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        }
+        if (lrv === 0) {
+            return `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        }
+        return `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.flowPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+    }
+
     function calcUpdatePLCRegister(pctElecUncapped) {
         const pbVal = calc$('pb').value;
         const plcRangeEl = document.getElementById('plcRangeDisplay');
+        if (pbVal === 'hi') return;
 
-        if (pbVal !== 'hi') {
-            let reg;
-            let rangeText = '';
-            let step1 = '';
-            const isSiemens = pbVal === '27648';
-            const usedPct = isSiemens
-                ? calcClamp(pctElecUncapped, CALC_SIEMENS_UNDER / CALC_SIEMENS_MAX, CALC_SIEMENS_OVER / CALC_SIEMENS_MAX)
-                : calcClamp(pctElecUncapped, 0, 1);
-            const pctText = (usedPct * 100).toFixed(2) + '%';
-            const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
-            const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
-            let clampTag = usedPct !== pctElecUncapped ? ' (clamp)' : '';
-            if (isSiemens && usedPct < 0) clampTag += ' (under-range)';
-            if (isSiemens && usedPct > 1) clampTag += ' (over-range)';
+        const isSiemens = pbVal === '27648';
+        const usedPct = isSiemens
+            ? calcClamp(pctElecUncapped, CALC_SIEMENS_UNDER / CALC_SIEMENS_MAX, CALC_SIEMENS_OVER / CALC_SIEMENS_MAX)
+            : calcClamp(pctElecUncapped, 0, 1);
+        const pctText = (usedPct * 100).toFixed(2) + '%';
+        const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
+        const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
 
-            if (pbVal === 'abraw') {
-                const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
-                reg = Math.round(CALC_AB_RAW_LOW + usedPct * spanRaw);
-                rangeText = 'Range: ' + CALC_AB_RAW_LOW.toLocaleString() + ' - ' + CALC_AB_RAW_HIGH.toLocaleString() + ' (AB Raw)';
-                step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
-            } else {
-                const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
-                const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
-                reg = Math.round(usedPct * maxReg);
-                rangeText = 'Range: 0 - ' + maxReg.toLocaleString() + ' (' + plcName + ')';
-                step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
-            }
+        let clampTag = usedPct !== pctElecUncapped ? ' (clamp)' : '';
+        if (isSiemens && usedPct < 0) clampTag += ' (under-range)';
+        if (isSiemens && usedPct > 1) clampTag += ' (over-range)';
 
-            const maSpanExpr = fmtSignedTerm(mAVal - CALC_MA_MIN, 3);
-            const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${mAVal.toFixed(3)} mA`;
-
-            let step3 = '';
-            const lrv = calcToNum(calc$('lrv').value);
-            const urv = calcToNum(calc$('urv').value);
-            const unit = calcActiveFlowUnit();
-            const fmMode = calc$('fm').value;
-            const absPhysics = isAbsPhysicsFlowActive();
-            if (absPhysics || (!isNaN(lrv) && !isNaN(urv) && urv > lrv)) {
-                const pvData = calcComputePV(mAVal, lrv, urv, fmMode);
-                if (pvData.valid && !isNaN(pvData.result)) {
-                    const span = fmtNum(urv - lrv);
-                    const unitSafe = escapeHtml(unit);
-                    const pvPrefix = calc$('sm').value === 'ma-rev' ? 'PV (Rev):' : 'PV:';
-                    const lfcTag = pvData.lfcActive ? (pvData.lfcMode === 'linear' ? ' (LFC-Lin)' : ' (LFC)') : '';
-                    if (pvData.ejx) {
-                        step3 = `${pvPrefix} ${ejxFormulaText(pvData.ejx, pvData.isBiDir)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                    } else if (pvData.iso) {
-                        const iso = pvData.iso;
-                        const dpEff = Math.abs(iso.dpActual);
-                        step3 = `${pvPrefix} ISO 5167 (Cd=${iso.Cd.toFixed(4)}, E=${iso.E.toFixed(3)}, Y=${iso.Y.toFixed(4)}, ρ=${iso.rhoF.toFixed(3)}, ΔP=${dpEff.toFixed(2)} ${escapeHtml(iso.dpUnit)}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                    } else if (fmMode === 'ln') {
-                        const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
-                        const pvDelta = pvData.dpPct * span;
-                        if (lrv === 0) {
-                            step3 = `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
-                        } else {
-                            const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
-                            step3 = `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}`;
-                        }
-                    } else if (pvData.isBiDir) {
-                        const dpSignedStr = (pvData.dpNorm < 0 ? '-' : '') + '√' + (Math.abs(pvData.dpNorm) * 100).toFixed(2) + '%';
-                        const cfTxt = Math.abs(pvData.cf - 1) > 1e-4 ? ` × ${pvData.cf.toFixed(4)}` : '';
-                        if (lrv < 0 && urv > 0) {
-                            const refLim = pvData.flowPct >= 0 ? urv : Math.abs(lrv);
-                            step3 = `${pvPrefix} ${dpSignedStr} × ${refLim}${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                        } else {
-                            const mid = fmtNum((lrv + urv) / 2);
-                            const halfSpan = fmtNum(span / 2);
-                            step3 = `${pvPrefix} (${mid} + ${dpSignedStr}×${halfSpan})${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                        }
-                    } else {
-                        const dpPctStr = (Math.max(0, pvData.dpNorm) * 100).toFixed(2) + '%';
-                        const pvDelta = pvData.flowPct * span;
-                        const hasCf = Math.abs(pvData.cf - 1) > 1e-4;
-                        if (hasCf) {
-                            step3 = `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                        } else if (lrv === 0) {
-                            step3 = `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                        } else {
-                            const pvDeltaExpr = fmtSignedTerm(pvDelta, 2);
-                            step3 = `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${pvDeltaExpr} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-                        }
-                    }
-                }
-            }
-
-            const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
-            calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
-            if (plcRangeEl) {
-                plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
-            }
+        let reg, rangeText, step1;
+        if (pbVal === 'abraw') {
+            const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
+            reg = Math.round(CALC_AB_RAW_LOW + usedPct * spanRaw);
+            rangeText = `Range: ${CALC_AB_RAW_LOW.toLocaleString()} - ${CALC_AB_RAW_HIGH.toLocaleString()} (AB Raw)`;
+            step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
+        } else {
+            const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
+            const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
+            reg = Math.round(usedPct * maxReg);
+            rangeText = `Range: 0 - ${maxReg.toLocaleString()} (${plcName})`;
+            step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
         }
+
+        const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${fmtSignedTerm(mAVal - CALC_MA_MIN, 3)} = ${mAVal.toFixed(3)} mA`;
+
+        let step3 = '';
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        const unit = calcActiveFlowUnit();
+        const fmMode = calc$('fm').value;
+        if (isAbsPhysicsFlowActive() || (!isNaN(lrv) && !isNaN(urv) && urv > lrv)) {
+            step3 = calcFormatPlcPvStep(calcComputePV(mAVal, lrv, urv, fmMode), lrv, urv, unit, fmMode);
+        }
+
+        const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
+        calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
+        if (plcRangeEl) plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
     }
 
     function calcUpdateTable(lrv, urv, unit, fmMode) {
@@ -2654,18 +2336,17 @@
         const tablePts = isBiDir ? [-100, -50, 0, 50, 100] : CALC_TABLE_POINTS;
         const dispUnit = calcActiveFlowUnit();
         let html = '';
+
         tablePts.forEach(p => {
             const cm = calcFlowTargetToMA(p, fmMode);
-            const pvData = calcComputePV(cm, lrv, urv, fmMode);
-            const cr = pvData.result;
-
+            const cr = calcComputePV(cm, lrv, urv, fmMode).result;
             let rawCell = '';
             if (rawLabel) {
                 const rawVal = calcSensorTempToRaw(smR, cr, comp.cjc, comp.lead);
-                rawCell = '<td class="calc-td">' + (isNaN(rawVal) ? '--' : rawVal.toFixed(3)) + '</td>';
+                rawCell = `<td class="calc-td">${isNaN(rawVal) ? '--' : rawVal.toFixed(3)}</td>`;
             }
-            const pctLabel = isFlow ? ('F' + (isBiDir && p > 0 ? '+' : '') + p + '%') : (p + '%');
-            html += '<tr class="calc-tr"><td class="calc-td">' + pctLabel + '</td><td class="calc-td">' + cm.toFixed(2) + '</td><td class="calc-td">' + (isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(dispUnit)) + '</td>' + rawCell + '</tr>';
+            const pctLabel = isFlow ? `F${isBiDir && p > 0 ? '+' : ''}${p}%` : `${p}%`;
+            html += `<tr class="calc-tr"><td class="calc-td">${pctLabel}</td><td class="calc-td">${cm.toFixed(2)}</td><td class="calc-td">${isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(dispUnit)}</td>${rawCell}</tr>`;
         });
         calcEl.tb.innerHTML = html;
     }
@@ -2728,21 +2409,25 @@
     /* ====================================================================
        11. KALKULATOR - MODE & INPUT
        ==================================================================== */
-    function calcClearActualPV() {
-        calcEl.actualPV.value = '';
-    }
-
-    function calcClearActualDP() {
-        if (calcEl.actualDP) calcEl.actualDP.value = '';
-    }
+    function calcClearActualPV() { calcEl.actualPV.value = ''; }
+    function calcClearActualDP() { if (calcEl.actualDP) calcEl.actualDP.value = ''; }
 
     function calcSyncActualDpBox() {
         const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
         if (calcEl.actualDPbox) calcEl.actualDPbox.style.display = show ? 'flex' : 'none';
         if (calcEl.actualDpUnitLbl) {
-            const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-            calcEl.actualDpUnitLbl.textContent = dpRng.unit;
+            calcEl.actualDpUnitLbl.textContent = calcGetDpRange(calc$('dpDir')?.value === 'bi').unit;
         }
+    }
+
+    function calcSyncFlowBasisRow() {
+        const row = calc$('flowBasisRow');
+        if (!row) return;
+        const fm = calc$('fm')?.value;
+        const isEjxOn = fm === 'gs' && isEjxMvActive();
+        const isIsoAbs = isGlobalDpActive() && (calc$('gDpOutType')?.value || 'ratio') !== 'ratio';
+        const show = (fm === 'ol' || fm === 'dn' || (fm === 'gs' && !isEjxOn)) && !isIsoAbs;
+        row.style.display = show ? 'flex' : 'none';
     }
 
     function calcSyncEjxUi() {
@@ -2751,11 +2436,6 @@
         if (calc$('ejxFixedBox')) calc$('ejxFixedBox').style.display = isGas ? 'block' : 'none';
         setPanelOpen('ejxFixedContent', 'ejxFixedToggle', 'ejxFixedToggleLabel', isOn);
 
-        if (calc$('flowBasisRow')) {
-            const m = calc$('fm')?.value;
-            const isoAbs = isGlobalDpActive() && (calc$('gDpOutType')?.value || 'ratio') !== 'ratio';
-            calc$('flowBasisRow').style.display = ((m === 'ol' || m === 'dn' || (isGas && !isOn)) && !isoAbs) ? 'flex' : 'none';
-        }
         const hideZ = isOn && (calc$('ejxAdvComp')?.value !== 'on');
         if (calc$('td')?.parentElement) calc$('td').parentElement.style.display = isOn ? 'none' : '';
         if (calc$('pd')?.parentElement) calc$('pd').parentElement.style.display = isOn ? 'none' : '';
@@ -2763,12 +2443,12 @@
         if (calc$('za')?.parentElement) calc$('za').parentElement.style.display = hideZ ? 'none' : '';
         if (calc$('ejxZBase')?.parentElement) calc$('ejxZBase').parentElement.style.display = hideZ ? 'none' : '';
 
-        // Bench Test Mode (SP = DP): hanya berlaku saat EJX-MV ON
         const benchOn = isOn && calc$('ejxBenchMode')?.value === 'on';
         calc$('ejxBenchToggle')?.classList.toggle('calc-toggle-off', !benchOn);
         if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
         calcTrackEjxBench(benchOn);
         if (calc$('ejxSpOffsetRow')) calc$('ejxSpOffsetRow').style.display = benchOn ? 'flex' : 'none';
+        calcSyncFlowBasisRow();
     }
 
     function calcSyncGlobalDpUi() {
@@ -2790,19 +2470,9 @@
         }
         const elemKey = calc$('gDpElement')?.value || 'orifice_flange';
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        if (calc$('gDpBoreWrap')) {
-            calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
-        }
-        if (calc$('gDpBoreLbl')) {
-            calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
-        }
-
-        // Update flowBasisRow visibility when Global DP mode changes
-        if (calc$('flowBasisRow')) {
-            const isComp = fm === 'ol' || fm === 'dn' || (fm === 'gs' && !isEjxMvActive());
-            const isoAbs = isOn && outType !== 'ratio';
-            calc$('flowBasisRow').style.display = (isComp && !isoAbs) ? 'flex' : 'none';
-        }
+        if (calc$('gDpBoreWrap')) calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
+        if (calc$('gDpBoreLbl')) calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
+        calcSyncFlowBasisRow();
     }
 
     function toggleGlobalDpStd() {
@@ -2810,7 +2480,6 @@
         const modeEl = calc$('gDpStdMode');
         if (!modeEl) return;
         modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
-        // Saat Global ISO 5167 dinyalakan, matikan EJX Fixed agar tidak tumpang tindih
         if (modeEl.value === 'on' && calc$('ejxFixedMode')?.value === 'on') {
             calc$('ejxFixedMode').value = 'off';
             calcSyncEjxUi();
@@ -2831,8 +2500,8 @@
             if (calc$('gDpKappa') && lib.kappa) calc$('gDpKappa').value = String(lib.kappa);
             if (calc$('gDpMu') && lib.muCp) calc$('gDpMu').value = String(lib.muCp);
             if (calc$('oilBeta') && lib.betaOil) calc$('oilBeta').value = String(lib.betaOil);
-            if (lib.phase === 'gas' || lib.phase === 'steam') {
-                if (calc$('gDpEosMode')) calc$('gDpEosMode').value = 'pr_eos';
+            if ((lib.phase === 'gas' || lib.phase === 'steam') && calc$('gDpEosMode')) {
+                calc$('gDpEosMode').value = 'pr_eos';
             }
         }
         calcSyncGlobalDpUi();
@@ -2848,11 +2517,12 @@
         calcSaveStateDebounced();
     }
 
-    // Catat status bench. Kolom Actual P TIDAK dikunci; nilai manual hanya disimpan
-    // dan dikembalikan saat bench OFF (supaya tidak hilang oleh isian otomatis).
+    // Kunci Actual P & Patm saat Bench Test Mode ON agar tidak teredit tidak sengaja
     function calcTrackEjxBench(benchOn) {
         const paEl = calc$('pa');
+        const pAtmEl = calc$('pAtm');
         if (!paEl) return;
+
         if (benchOn && !ejxBenchActive) {
             ejxPaBackup = paEl.value;
             ejxBenchActive = true;
@@ -2863,6 +2533,19 @@
             ejxBenchActive = false;
             ejxBenchAutoKey = '';
         }
+
+        if (benchOn && pAtmEl && pAtmEl.value.trim() === '') {
+            pAtmEl.value = '1.01325';
+        }
+
+        [paEl, pAtmEl].forEach(el => {
+            if (!el) return;
+            el.disabled = !!benchOn;
+            el.style.background = benchOn ? 'var(--card)' : '';
+            el.style.borderColor = benchOn ? 'var(--gold)' : '';
+            el.style.opacity = benchOn ? '0.82' : '';
+            el.style.cursor = benchOn ? 'not-allowed' : '';
+        });
     }
 
     // Mode bench: Actual P (bar·g) = SP offset + ΔP aktual (bar)
@@ -2882,27 +2565,10 @@
             paEl.value = '';
             return;
         }
-        const dpPct = calc$('sm').value === 'ma-rev'
-            ? (CALC_MA_MAX - mA) / CALC_MA_SPAN
-            : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
+        const dpPct = calcMaToDpPct(mA);
         const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-        const spOffset = calcEjxSpOffset();
-        const dpInBar = Math.max(0, dpVal) * factor;
-        const actualPBarG = spOffset + dpInBar;
+        const actualPBarG = calcEjxSpOffset() + Math.max(0, dpVal) * factor;
         paEl.value = String(Number(actualPBarG.toFixed(6)));
-    }
-
-    function initEjxBenchAutoOff() {
-        document.addEventListener('input', e => {
-            const paEl = calc$('pa');
-            if (!paEl || e.target !== paEl || !ejxBenchActive) return;
-            calcSanitizeInput(paEl);
-            ejxPaBackup = paEl.value;
-            calc$('ejxBenchMode').value = 'off';
-            calcSyncEjxUi();
-            calcSaveStateDebounced();
-            showToast('Bench Test OFF: manual Actual P used');
-        }, true);
     }
 
     function toggleEjxFlowFixed() {
@@ -2963,14 +2629,11 @@
                 calibModeSensorBtn.style.display = 'block';
                 calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
             }
-            if (calibSensorLbl) {
-                calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
-            }
-            if (calibSensorInp) {
-                calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
-            }
+            if (calibSensorLbl) calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
+            if (calibSensorInp) calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
 
-            if (calibMode === 'target') { calcCalibToRaw(); } else { calcMvToTarget(); }
+            if (calibMode === 'target') calcCalibToRaw();
+            else calcMvToTarget();
         }
         calcSyncActualDpBox();
         calcBuildRegularButtons();
@@ -3017,12 +2680,10 @@
 
     function calcSp(pct, btn) {
         vibrate(15);
-        const smVal = calc$('sm').value;
-        if (!isMaMode(smVal)) return;
+        if (!isMaMode(calc$('sm').value)) return;
         calcClearPctButtons();
         if (btn) btn.classList.add('active');
-        const ma = calcFlowTargetToMA(pct, calc$('fm').value);
-        calcWriteMa(ma);
+        calcWriteMa(calcFlowTargetToMA(pct, calc$('fm').value));
         calcClearActualPV();
         calcClearActualDP();
         calcDamping.refresh();
@@ -3130,15 +2791,11 @@
 
         const fmMode = calc$('fm').value;
         if (!isFlowMode(fmMode)) return;
-        const isBiDir = calc$('dpDir')?.value === 'bi';
-        const dpRng = calcGetDpRange(isBiDir);
+        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
         const dpSpan = dpRng.urv - dpRng.lrv;
         if (!(dpSpan > 0)) return;
 
-        let u = (dpVal - dpRng.lrv) / dpSpan;
-        if (calc$('sm').value === 'ma-rev') u = 1 - u;
-
-        const maTarget = calcClamp(CALC_MA_MIN + u * CALC_MA_SPAN, 2.5, 22.5);
+        const maTarget = calcClamp(calcDpPctToMa((dpVal - dpRng.lrv) / dpSpan), 2.5, 22.5);
         calcWriteMa(maTarget);
         calcClearActualPV();
         calcClearPctButtons();
@@ -3156,10 +2813,8 @@
         vibrate(15);
         const m = calc$('fm').value;
         const isFlow = isFlowMode(m);
-        const isComp = (m === 'ol' || m === 'gs' || m === 'dn');
         calc$('ca').style.display = isFlow ? 'block' : 'none';
         calc$('dpRangeBlock').style.display = isFlow ? 'block' : 'none';
-        if (calc$('flowBasisRow')) calc$('flowBasisRow').style.display = isComp ? 'flex' : 'none';
         if (calc$('tempCompRow')) calc$('tempCompRow').style.display = (m === 'ol' || m === 'gs') ? 'flex' : 'none';
         if (calc$('oilBetaRow')) calc$('oilBetaRow').style.display = (m === 'ol') ? 'flex' : 'none';
         calc$('go').style.display = (m === 'gs') ? 'flex' : 'none';
@@ -3238,11 +2893,8 @@
         document.getElementById('calibModeSensor').classList.toggle('active', mode === 'sensor');
         document.getElementById('calibTargetMode').style.display = mode === 'target' ? 'block' : 'none';
         document.getElementById('calibSensorMode').style.display = mode === 'sensor' ? 'block' : 'none';
-        if (mode === 'target') {
-            calcCalibToRaw();
-        } else {
-            calcMvToTarget();
-        }
+        if (mode === 'target') calcCalibToRaw();
+        else calcMvToTarget();
         calcSaveStateDebounced();
     }
 
@@ -3269,7 +2921,6 @@
         const dacEl = document.getElementById('dacValueDisplay');
         const dacMaEl = document.getElementById('dacMaDisplay');
         const adcBox = document.getElementById('adcDacInfoBox');
-
         if (!adcEl || !dacEl || !dacMaEl) return;
 
         const flowEl = ensureAdcFlowDisplay(adcBox);
@@ -3289,13 +2940,9 @@
         const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
 
         let effRaw = rawValue;
-        if (mode === 'pt') {
-            effRaw = rawValue - leadVal;
-        } else if (mode === 'tk') {
-            effRaw = rawValue + calcTcK_TtoV(cjcVal);
-        } else if (mode === 'ts') {
-            effRaw = rawValue + calcTcS_TtoV(cjcVal);
-        }
+        if (mode === 'pt') effRaw = rawValue - leadVal;
+        else if (mode === 'tk') effRaw = rawValue + calcTcK_TtoV(cjcVal);
+        else if (mode === 'ts') effRaw = rawValue + calcTcS_TtoV(cjcVal);
 
         const minExact = calcSensorTempToRaw(mode, lim.minT, 0, 0);
         const maxExact = calcSensorTempToRaw(mode, lim.maxT, 0, 0);
@@ -3359,10 +3006,9 @@
                         mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
                     }
 
-                    const maSpanExpr = fmtSignedTerm(dacMa - CALC_MA_MIN, 3);
                     dacFlowLine =
                         `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
-                        `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${maSpanExpr} = ${dacMa.toFixed(3)} mA`;
+                        `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${fmtSignedTerm(dacMa - CALC_MA_MIN, 3)} = ${dacMa.toFixed(3)} mA`;
                 }
                 flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
             }
@@ -3395,12 +3041,11 @@
         const clampedTarget = calcClampSensorTemp(mode, rawTarget);
         const lim = CALC_SENSOR_LIMITS[mode];
         const isClamped = lim && (rawTarget < lim.minT || rawTarget > lim.maxT);
-
         const { cjc, lead } = calcReadSensorComp();
         const raw = calcSensorTempToRaw(mode, clampedTarget, cjc, lead);
         const unitLabel = (mode === 'pt') ? 'Ω' : 'mV';
 
-        outEl.value = isNaN(raw) ? '--' : raw.toFixed(3) + ' ' + unitLabel + (isClamped ? ' (LIMIT)' : '');
+        outEl.value = isNaN(raw) ? '--' : `${raw.toFixed(3)} ${unitLabel}${isClamped ? ' (LIMIT)' : ''}`;
         outEl.style.color = isClamped ? 'var(--orange)' : 'var(--blue)';
         if (isClamped) {
             const el1 = document.getElementById('sensorRangeDisplay');
@@ -3434,7 +3079,7 @@
         const isClamped = calcIsOutOfSensorRange(mode, raw, cjcVal, leadVal);
 
         if (outEl) {
-            outEl.value = isNaN(temp) ? '--' : temp.toFixed(3) + ' °C' + (isClamped ? ' (LIMIT)' : '');
+            outEl.value = isNaN(temp) ? '--' : `${temp.toFixed(3)} °C${isClamped ? ' (LIMIT)' : ''}`;
             outEl.style.color = isClamped ? 'var(--orange)' : 'var(--green)';
         }
         if (isClamped) {
@@ -3446,11 +3091,8 @@
     }
 
     function calcOnCjcChange() {
-        if (calibMode === 'target') {
-            calcCalibToRaw();
-        } else {
-            calcMvToTarget();
-        }
+        if (calibMode === 'target') calcCalibToRaw();
+        else calcMvToTarget();
         calcScheduleUpdate();
     }
 
@@ -3465,9 +3107,7 @@
         if (isMaMode(mode)) return;
 
         const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
-
-        let target = NaN;
-        let raw = NaN;
+        let target = NaN, raw = NaN;
 
         if (calibMode === 'target') {
             const rawTarget = calcToNum(calc$('calibTarget').value);
@@ -3479,7 +3119,6 @@
             if (isNaN(raw)) return;
             target = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
         }
-
         if (isNaN(raw) || isNaN(target)) return;
 
         const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
@@ -3491,11 +3130,9 @@
         }
         calcEl.rangeError.style.display = 'none';
 
-        const fmMode = calc$('fm').value;
-        const displayMA = calcInvertPVtoMA(target, lrv, urv, fmMode);
+        const displayMA = calcInvertPVtoMA(target, lrv, urv, calc$('fm').value);
         if (isNaN(displayMA)) return;
         calcWriteMa(displayMA);
-
         updateADCDisplay(raw, target);
         calcScheduleUpdate();
     }
@@ -3516,11 +3153,8 @@
         document.getElementById('refModeCustom').classList.toggle('active', mode === 'custom');
         document.getElementById('customRefPanel').style.display = mode === 'custom' ? 'block' : 'none';
         document.getElementById('standardRefTable').style.display = mode === 'standard' ? 'block' : 'none';
-        if (mode === 'custom') {
-            calcBuildCustomInputs();
-        } else {
-            calcScheduleUpdate();
-        }
+        if (mode === 'custom') calcBuildCustomInputs();
+        else calcScheduleUpdate();
         calcSaveStateDebounced();
     }
 
@@ -3616,27 +3250,18 @@
                 const el = document.getElementById('customVal' + i);
                 if (!el) continue;
                 const v = calcToNum(el.value);
-                if (!isNaN(v)) {
-                    points.push({ value: Number(v.toFixed(4)) });
-                }
+                if (!isNaN(v)) points.push({ value: Number(v.toFixed(4)) });
             }
             if (points.length === 0) {
-                return {
-                    ok: false,
-                    reason: 'Ref Table (Custom) is empty. Fill points or switch to Standard in Converter.'
-                };
+                return { ok: false, reason: 'Ref Table (Custom) is empty. Fill points or switch to Standard in Converter.' };
             }
             return { ok: true, mode: 'custom', modeLabel: 'CUSTOM', fmMode, cf: 1, points };
         }
 
         const lrv = calcToNum(calc$('lrv').value);
         const urv = calcToNum(calc$('urv').value);
-        const absPhysics = isAbsPhysicsFlowActive();
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            return {
-                ok: false,
-                reason: 'Set valid LRV & URV in Signal Converter first.'
-            };
+        if (!isAbsPhysicsFlowActive() && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
+            return { ok: false, reason: 'Set valid LRV & URV in Signal Converter first.' };
         }
 
         const isFlow = isFlowMode(fmMode);
@@ -3652,8 +3277,7 @@
         const points = stdPts.map(p => {
             const cm = calcFlowTargetToMA(p, fmMode);
             const pvData = calcComputePV(cm, lrv, urv, fmMode);
-            if (!pvData.valid || isNaN(pvData.result)) return null;
-            return { value: Number(pvData.result.toFixed(4)) };
+            return (pvData.valid && !isNaN(pvData.result)) ? { value: Number(pvData.result.toFixed(4)) } : null;
         }).filter(Boolean);
 
         if (points.length === 0) {
@@ -3682,7 +3306,6 @@
         }
         disarm();
         calcResetAllData();
-        // file lain (mis. oleo-density.js) ikut reset setelah dikonfirmasi
         document.dispatchEvent(new CustomEvent('app:reset'));
     }
 
@@ -3693,44 +3316,23 @@
             if (e) e.value = '';
         });
         calcResetUndo();
-        if (calc$('oilBeta')) calc$('oilBeta').value = '0.00085';
-        if (calc$('pAtm')) calc$('pAtm').value = '1.01325';
-        if (calc$('flowBasis')) calc$('flowBasis').value = 'mass';
-        if (calc$('dpDir')) calc$('dpDir').value = 'uni';
-        if (calc$('leadOhm')) calc$('leadOhm').value = '0';
-        if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = 'off';
-        if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = 'off';
-        if (calc$('ejxSpOffset')) calc$('ejxSpOffset').value = '0';
-        if (calc$('ejxBaseTemp')) calc$('ejxBaseTemp').value = '0';
-        if (calc$('ejxPBase')) calc$('ejxPBase').value = '1.01325';
-        if (calc$('ejxZBase')) calc$('ejxZBase').value = '1';
-        if (calc$('ejxPressType')) calc$('ejxPressType').value = 'gauge';
-        if (calc$('ejxAdvComp')) calc$('ejxAdvComp').value = 'off';
 
-        if (calc$('gDpStdMode')) calc$('gDpStdMode').value = 'off';
-        if (calc$('gDpOutType')) calc$('gDpOutType').value = 'ratio';
-        if (calc$('gDpElement')) calc$('gDpElement').value = 'orifice_flange';
-        if (calc$('gDpPipeD')) calc$('gDpPipeD').value = '102.26';
-        if (calc$('gDpBoreD')) calc$('gDpBoreD').value = '50';
-        if (calc$('gDpPipeMat')) calc$('gDpPipeMat').value = 'cs';
-        if (calc$('gDpPlateMat')) calc$('gDpPlateMat').value = 'ss316';
-        if (calc$('gDpRefTemp')) calc$('gDpRefTemp').value = '20';
-        if (calc$('gDpFluid')) calc$('gDpFluid').value = 'custom';
-        if (calc$('gDpEosMode')) calc$('gDpEosMode').value = 'manual';
-        if (calc$('gDpMw')) calc$('gDpMw').value = '28.9647';
-        if (calc$('gDpTc')) calc$('gDpTc').value = '132.53';
-        if (calc$('gDpPc')) calc$('gDpPc').value = '37.86';
-        if (calc$('gDpOmega')) calc$('gDpOmega').value = '0.0335';
-        if (calc$('gDpKappa')) calc$('gDpKappa').value = '1.40';
-        if (calc$('gDpMu')) calc$('gDpMu').value = '0.0185';
-        if (calc$('gDpPressType')) calc$('gDpPressType').value = 'gauge';
-        if (calc$('gDpPBase')) calc$('gDpPBase').value = '1.01325';
-        if (calc$('gDpTBase')) calc$('gDpTBase').value = '0';
-        if (calc$('gDpZBase')) calc$('gDpZBase').value = '1';
-        if (calc$('gDpExpOn')) calc$('gDpExpOn').value = 'on';
-        if (calc$('gDpFaOn')) calc$('gDpFaOn').value = 'on';
-        if (calc$('gDpLfcMode')) calc$('gDpLfcMode').value = 'zero';
-        if (calc$('gDpVcfMode')) calc$('gDpVcfMode').value = 'api';
+        const defaults = {
+            oilBeta: '0.00085', pAtm: '1.01325', flowBasis: 'mass', dpDir: 'uni', leadOhm: '0',
+            ejxFixedMode: 'off', ejxBenchMode: 'off', ejxSpOffset: '0', ejxBaseTemp: '0',
+            ejxPBase: '1.01325', ejxZBase: '1', ejxPressType: 'gauge', ejxAdvComp: 'off',
+            gDpStdMode: 'off', gDpOutType: 'ratio', gDpElement: 'orifice_flange',
+            gDpPipeD: '102.26', gDpBoreD: '50', gDpPipeMat: 'cs', gDpPlateMat: 'ss316',
+            gDpRefTemp: '20', gDpFluid: 'custom', gDpEosMode: 'manual',
+            gDpMw: '28.9647', gDpTc: '132.53', gDpPc: '37.86', gDpOmega: '0.0335',
+            gDpKappa: '1.40', gDpMu: '0.0185', gDpPressType: 'gauge',
+            gDpPBase: '1.01325', gDpTBase: '0', gDpZBase: '1',
+            gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api'
+        };
+        Object.entries(defaults).forEach(([id, val]) => {
+            const el = calc$(id);
+            if (el) el.value = val;
+        });
 
         ejxPaBackup = '';
         ejxBenchAutoKey = '';
@@ -3774,11 +3376,11 @@
         if (rt) { rt.innerHTML = ''; rt.style.display = 'none'; }
 
         calcResetProgressBars();
-
         updateADCDisplay(NaN, NaN);
         updateSensorRangeDisplay('');
         calcClearPlcRange();
         calcSetCalibMode('target');
+
         const ci = document.getElementById('convInput'),
               cr = document.getElementById('convResult'),
               cu = document.getElementById('convToUnit'),
@@ -3823,7 +3425,6 @@
 
     // Satu-satunya aturan PASS/FAIL (tabel, ringkasan, dan PDF)
     function logIsPass(errPct, meas, tolPct) {
-        // Di luar rentang sensor PV dijepit ke batas, jadi error bisa tampak 0 -> harus FAIL
         if (log$('log-vMode').value !== 'ma' && logIsOutOfLimit(calcToNum(meas))) return false;
         return Math.abs(errPct) <= tolPct + 1e-9; // 1e-9: tepat di batas tetap PASS
     }
@@ -3918,6 +3519,7 @@
     }
 
     function logSaveLogs() { logLsSet('logs', logData); }
+
     function logLoadLogs() {
         const saved = logLsGet('logs', []);
         logData = Array.isArray(saved) ? saved : [];
@@ -4136,7 +3738,7 @@
             warnEl.style.display = 'none';
         }
         const pv = logGetPV(meas);
-        log$('log-convOut').innerText = !isNaN(pv) ? '≈ ' + pv.toFixed(3) + ' ' + unit : '';
+        log$('log-convOut').innerText = !isNaN(pv) ? `≈ ${pv.toFixed(3)} ${unit}` : '';
     }
 
 
@@ -4222,7 +3824,6 @@
             rowData.meas = inputEl.value;
             const pv = logGetPV(meas);
             const validSpan = !isNaN(pv) && !isNaN(s) && s > 0;
-            // Status dinilai dari nilai yang disimpan (3 desimal), sama dengan tabel & PDF
             const errNum = validSpan ? Number((((pv - act) / s) * 100).toFixed(3)) : NaN;
             rowData.pv = validSpan ? pv.toFixed(3) : '';
             rowData.err = validSpan ? errNum.toFixed(3) : '';
@@ -4447,9 +4048,7 @@
         log$('log-vMode').value = targetMode;
         log$('log-lrv').value = calc$('lrv').value;
         log$('log-urv').value = calc$('urv').value;
-        if (targetMode === 'ma') {
-            log$('log-unit').value = calc$('unit').value;
-        }
+        if (targetMode === 'ma') log$('log-unit').value = calc$('unit').value;
         if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
         if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
         logChgMode(true);
@@ -4464,12 +4063,8 @@
             if (pts[i].value < pts[i - 1].value) isAsc = false;
             if (pts[i].value > pts[i - 1].value) isDesc = false;
         }
-        if (dir === 'down') {
-            if (isDesc && !isAsc) return pts.slice();
-            return pts.slice().reverse();
-        }
-        if (isDesc && !isAsc) return pts.slice().reverse();
-        return pts.slice();
+        if (dir === 'down') return (isDesc && !isAsc) ? pts.slice() : pts.slice().reverse();
+        return (isDesc && !isAsc) ? pts.slice().reverse() : pts.slice();
     }
 
     function logImportRefTable() {
@@ -4550,7 +4145,7 @@
         logData.push({
             state: logCurrentState === 'found' ? 'AF' : 'AL',
             dir: logCurrentDir === 'up' ? '▲' : '▼',
-            act: act,
+            act,
             meas: meas.toFixed(4),
             pv: pv.toFixed(3),
             target: ideal.toFixed(4),
@@ -4924,79 +4519,29 @@
        20b. POPUP ALUR KONVERSI FLOW (mA -> DP% -> Flow% -> ISO 5167 / EJX -> PV)
        ==================================================================== */
     function flowPopStage(title, val, sub, cls) {
-        return `<div class="flow-pop-stage">
-            <div class="flow-pop-stage-t ${cls}">${title}</div>
-            <div class="flow-pop-stage-v ${cls}">${val}</div>
-            <div class="flow-pop-stage-s">${sub}</div>
-        </div>`;
+        return `<div class="flow-pop-stage">` +
+            `<div class="flow-pop-stage-t ${cls}">${title}</div>` +
+            `<div class="flow-pop-stage-v ${cls}">${val}</div>` +
+            `<div class="flow-pop-stage-s">${sub}</div>` +
+        `</div>`;
     }
 
     function flowPopStep(tag, cls, html, isResult) {
-        return `<div class="flow-pop-step">
-            <span class="flow-pop-tag ${cls}">${tag}</span>
-            <span class="flow-pop-txt${isResult ? ' flow-pop-res ' + cls : ''}">${html}</span>
-        </div>`;
+        return `<div class="flow-pop-step">` +
+            `<span class="flow-pop-tag ${cls}">${tag}</span>` +
+            `<span class="flow-pop-txt${isResult ? ' flow-pop-res ' + cls : ''}">${html}</span>` +
+        `</div>`;
     }
 
     function flowPopEmpty(msg) {
         return `<div class="flow-pop-empty">${msg}</div>`;
     }
 
-    function flowPopRender() {
-        const body = document.getElementById('flowPopupBody');
-        if (!body) return;
-
-        const fmMode = calc$('fm').value;
-        if (!isFlowMode(fmMode)) {
-            closeFlowPopup();
-            return;
-        }
-
-        const mA = calcDamping.current();
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        const unit = escapeHtml(calcActiveFlowUnit());
-        const absPhysics = isAbsPhysicsFlowActive();
-
-        if (isNaN(mA)) {
-            body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.');
-            return;
-        }
-        if (calcNamurStatus(mA).status === 'fault') {
-            body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.');
-            return;
-        }
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).');
-            return;
-        }
-
-        const pv = calcComputePV(mA, lrv, urv, fmMode);
-        if (!pv.valid || isNaN(pv.result)) {
-            body.innerHTML = flowPopEmpty('Kompensasi tidak valid: ' + escapeHtml(pv.reason || 'cek parameter'));
-            return;
-        }
-
-        const reverse = calc$('sm').value === 'ma-rev';
+    function flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt) {
         const pct = v => (v * 100).toFixed(2) + '%';
         const neg = v => (v < 0 ? `(${v})` : `${v}`);
-        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        const lfcTxt = pv.lfcActive
-            ? (pv.lfcMode === 'linear' ? ` → LFC Linear (&lt; ${lfcRaw}%) = ${pct(pv.flowPct)}` : ` → LFC (&lt; ${lfcRaw}%) = 0%`)
-            : '';
-
-        // --- Pipeline ringkas ---
-        const grid = `<div class="flow-pop-grid">
-            ${flowPopStage('LOOP IN', mA.toFixed(3) + ' mA', reverse ? '20–4 mA (rev)' : '4–20 mA', 'c-blue')}
-            <span class="flow-pop-arrow">→</span>
-            ${flowPopStage('DP', pct(pv.dpNorm), pv.isBiDir ? '±ΔP' : 'ΔP', 'c-orange')}
-            <span class="flow-pop-arrow">→</span>
-            ${flowPopStage('FLOW', pct(pv.flowPct), pv.isBiDir ? '±√ΔP' : '√ΔP', 'c-green')}
-            <span class="flow-pop-arrow">→</span>
-            ${flowPopStage('PV', pv.result.toFixed(2), unit, 'c-gold')}
-        </div>`;
-
-        // --- Langkah rinci ---
+        const reverse = isReverseMa();
+        const mA = calcDamping.current();
         const steps = [];
 
         steps.push(flowPopStep('mA→DP', 'c-blue',
@@ -5005,12 +4550,10 @@
                 : `DP%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
 
         const dpRng = calcGetDpRange(pv.isBiDir);
-        {
-            const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
-            const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
-            steps.push(flowPopStep('ΔP', 'c-orange',
-                `ΔP: ${neg(dpRng.lrv)} + (${pct(pv.dpPct)} × ${dpSpan}) = ${dpActual.toFixed(2)} ${escapeHtml(dpRng.unit)}`));
-        }
+        const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
+        const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
+        steps.push(flowPopStep('ΔP', 'c-orange',
+            `ΔP: ${neg(dpRng.lrv)} + (${pct(pv.dpPct)} × ${dpSpan}) = ${dpActual.toFixed(2)} ${escapeHtml(dpRng.unit)}`));
 
         if (pv.isBiDir) {
             steps.push(flowPopStep('√', 'c-green',
@@ -5051,15 +4594,14 @@
         } else {
             const cfOk = pv.cf !== 0 && isFinite(pv.cf);
             const baseFlow = cfOk ? pv.result / pv.cf : pv.result;
-            const span = fmtNum(urv - lrv);
             let baseTxt;
             if (pv.isBiDir && lrv < 0 && urv > 0) {
                 const ref = pv.flowPct >= 0 ? urv : Math.abs(lrv);
                 baseTxt = `Base: ${pct(pv.flowPct)} × ${ref} = ${baseFlow.toFixed(2)} ${unit}`;
             } else if (pv.isBiDir) {
-                baseTxt = `Base: ${fmtNum((lrv + urv) / 2)} + (${pct(pv.flowPct)} × ${fmtNum(span / 2)}) = ${baseFlow.toFixed(2)} ${unit}`;
+                baseTxt = `Base: ${fmtNum((lrv + urv) / 2)} + (${pct(pv.flowPct)} × ${fmtNum(fmtNum(urv - lrv) / 2)}) = ${baseFlow.toFixed(2)} ${unit}`;
             } else {
-                baseTxt = `Base: ${neg(lrv)} + (${pct(pv.flowPct)} × ${span}) = ${baseFlow.toFixed(2)} ${unit}`;
+                baseTxt = `Base: ${neg(lrv)} + (${pct(pv.flowPct)} × ${fmtNum(urv - lrv)}) = ${baseFlow.toFixed(2)} ${unit}`;
             }
             steps.push(flowPopStep('BASE', 'c-gold', baseTxt));
 
@@ -5070,8 +4612,61 @@
         }
 
         steps.push(flowPopStep('PV', 'c-gold', `PV = ${pv.result.toFixed(2)} ${unit}`, true));
+        return steps.join('');
+    }
 
-        body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+    function flowPopRender() {
+        const body = document.getElementById('flowPopupBody');
+        if (!body) return;
+
+        const fmMode = calc$('fm').value;
+        if (!isFlowMode(fmMode)) {
+            closeFlowPopup();
+            return;
+        }
+
+        const mA = calcDamping.current();
+        const lrv = calcToNum(calc$('lrv').value);
+        const urv = calcToNum(calc$('urv').value);
+        const unit = escapeHtml(calcActiveFlowUnit());
+        const absPhysics = isAbsPhysicsFlowActive();
+
+        if (isNaN(mA)) {
+            body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.');
+            return;
+        }
+        if (calcNamurStatus(mA).status === 'fault') {
+            body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.');
+            return;
+        }
+        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
+            body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).');
+            return;
+        }
+
+        const pv = calcComputePV(mA, lrv, urv, fmMode);
+        if (!pv.valid || isNaN(pv.result)) {
+            body.innerHTML = flowPopEmpty('Kompensasi tidak valid: ' + escapeHtml(pv.reason || 'cek parameter'));
+            return;
+        }
+
+        const pct = v => (v * 100).toFixed(2) + '%';
+        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
+        const lfcTxt = pv.lfcActive
+            ? (pv.lfcMode === 'linear' ? ` → LFC Linear (&lt; ${lfcRaw}%) = ${pct(pv.flowPct)}` : ` → LFC (&lt; ${lfcRaw}%) = 0%`)
+            : '';
+
+        const grid = `<div class="flow-pop-grid">` +
+            flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, isReverseMa() ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
+            `<span class="flow-pop-arrow">→</span>` +
+            flowPopStage('DP', pct(pv.dpNorm), pv.isBiDir ? '±ΔP' : 'ΔP', 'c-orange') +
+            `<span class="flow-pop-arrow">→</span>` +
+            flowPopStage('FLOW', pct(pv.flowPct), pv.isBiDir ? '±√ΔP' : '√ΔP', 'c-green') +
+            `<span class="flow-pop-arrow">→</span>` +
+            flowPopStage('PV', pv.result.toFixed(2), unit, 'c-gold') +
+        `</div>`;
+
+        body.innerHTML = `${grid}<div class="flow-pop-steps">${flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt)}</div>`;
     }
 
     function flowPopSyncButton() {
@@ -5110,15 +4705,11 @@
 
 
     /* ====================================================================
-       21. UI TAMBAHAN (HUD, stepper mA, Global DP ISO 5167, tombol copy/sync)
+       21a. UI TAMBAHAN: STYLE & PANEL GLOBAL DP (ISO 5167 / EJX-MV)
        ==================================================================== */
     function injectStyles() {
-        const addStyle = css => {
-            const st = document.createElement('style');
-            st.textContent = css;
-            document.head.appendChild(st);
-        };
-        addStyle(`
+        const st = document.createElement('style');
+        st.textContent = `
             .sticky-pv-hud{position:fixed;top:10px;left:50%;transform:translate(-50%,-150%);z-index:9990;background:var(--card);border:1.5px solid var(--gold);border-radius:999px;padding:7px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 28px rgba(0,0,0,0.45);cursor:pointer;transition:transform .25s ease,opacity .25s ease;opacity:0;pointer-events:none;max-width:92vw;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
             .sticky-pv-hud.visible{transform:translate(-50%,0);opacity:1;pointer-events:auto;}
             .sticky-pv-val{font-size:13px;font-weight:800;color:var(--green);white-space:nowrap;}
@@ -5154,96 +4745,58 @@
             .gdp-diag-grid span{font-size:8px;color:var(--text3);text-transform:uppercase;}
             .gdp-diag-grid b{font-size:10.5px;color:var(--blue);font-weight:700;}
             .gdp-warn{margin-top:7px;padding-top:6px;border-top:1px dashed var(--border2);font-size:9.5px;color:var(--orange);font-weight:700;line-height:1.35;}
+            body.hide-flow-steps .plc-flow-steps{display:none !important;}
+            .plc-flow-steps:empty{display:none !important;}
+            .flow-switch-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px;padding-top:7px;border-top:1px solid var(--border2);}
+            .flow-switch-lbl{font-size:9.5px;font-weight:700;letter-spacing:0.8px;color:var(--text3);text-transform:uppercase;}
+            .flow-switch-btn{display:inline-flex;align-items:center;gap:6px;background:none;border:none;padding:0;cursor:pointer;color:var(--text3);font-size:10px;font-weight:700;}
+            .flow-switch-track{position:relative;width:34px;height:18px;border-radius:999px;background:var(--border2);transition:background 0.2s ease;display:inline-block;}
+            .flow-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#ffffff;transition:transform 0.2s ease;box-shadow:0 1px 3px rgba(0,0,0,0.4);}
+            .flow-switch-btn.on{color:var(--green);}
+            .flow-switch-btn.on .flow-switch-track{background:var(--green);}
+            .flow-switch-btn.on .flow-switch-knob{transform:translateX(16px);}
             @media print{.sticky-pv-hud,.copy-mini-btn,.sync-conv-btn{display:none !important;}}
-        `);
-        addStyle(`
-            body.hide-flow-steps .plc-flow-steps { display: none !important; }
-            .plc-flow-steps:empty { display: none !important; }
-            .flow-switch-row {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                margin-top: 8px;
-                padding-top: 7px;
-                border-top: 1px solid var(--border2);
-            }
-            .flow-switch-lbl {
-                font-size: 9.5px;
-                font-weight: 700;
-                letter-spacing: 0.8px;
-                color: var(--text3);
-                text-transform: uppercase;
-            }
-            .flow-switch-btn {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                background: none;
-                border: none;
-                padding: 0;
-                cursor: pointer;
-                color: var(--text3);
-                font-size: 10px;
-                font-weight: 700;
-            }
-            .flow-switch-track {
-                position: relative;
-                width: 34px;
-                height: 18px;
-                border-radius: 999px;
-                background: var(--border2);
-                transition: background 0.2s ease;
-                display: inline-block;
-            }
-            .flow-switch-knob {
-                position: absolute;
-                top: 2px;
-                left: 2px;
-                width: 14px;
-                height: 14px;
-                border-radius: 50%;
-                background: #ffffff;
-                transition: transform 0.2s ease;
-                box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-            }
-            .flow-switch-btn.on { color: var(--green); }
-            .flow-switch-btn.on .flow-switch-track { background: var(--green); }
-            .flow-switch-btn.on .flow-switch-knob { transform: translateX(16px); }
-        `);
+        `;
+        document.head.appendChild(st);
     }
 
-    // Menyuntikkan parameter tambahan EJX910A (P_base, Z_base, Gauge/Abs, Y/Fa) & Panel Global ISO 5167 / Rosemount
+    function gdpInputField(id, label, value, placeholder, wrapId, lblId) {
+        const valAttr = value !== undefined && value !== null ? ` value="${escapeHtml(value)}"` : '';
+        const phAttr = placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : '';
+        const wrapAttr = wrapId ? ` id="${wrapId}"` : '';
+        const lblAttr = lblId ? ` id="${lblId}"` : '';
+        return `<div class="gdp-fld"${wrapAttr}>` +
+            `<label class="gdp-lbl"${lblAttr} for="${id}">${label}</label>` +
+            `<input type="text" id="${id}" class="gdp-inp"${valAttr}${phAttr} lang="en" inputmode="decimal">` +
+        `</div>`;
+    }
+
+    function gdpSelectField(id, label, optionsHtml, extraStyle) {
+        const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
+        return `<div class="gdp-fld"${styleAttr}>` +
+            `<label class="gdp-lbl" for="${id}">${label}</label>` +
+            `<select id="${id}" class="gdp-sel">${optionsHtml}</select>` +
+        `</div>`;
+    }
+
+    function gdpOptions(pairs) {
+        return pairs.map(([val, lbl]) => `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`).join('');
+    }
+
+    // Menyuntikkan parameter tambahan EJX910A & Panel Global ISO 5167 / Rosemount
     function initGlobalDpUi() {
-        // 1. Tambahan parameter profesional di dalam panel Yokogawa EJX-MV (#ejxFixedContent)
         const ejxContent = calc$('ejxFixedContent');
         if (ejxContent && !calc$('ejxPBase')) {
             const ext = document.createElement('div');
             ext.className = 'gdp-grid2';
             ext.style.marginTop = '8px';
             ext.innerHTML =
-                `<div class="gdp-fld">` +
-                    `<label class="gdp-lbl" for="ejxPBase">Base P (bar·a)</label>` +
-                    `<input type="text" id="ejxPBase" class="gdp-inp" value="1.01325" lang="en" inputmode="decimal">` +
-                `</div>` +
-                `<div class="gdp-fld">` +
-                    `<label class="gdp-lbl" for="ejxZBase">Base Z (Zb)</label>` +
-                    `<input type="text" id="ejxZBase" class="gdp-inp" value="1" lang="en" inputmode="decimal">` +
-                `</div>` +
-                `<div class="gdp-fld">` +
-                    `<label class="gdp-lbl" for="ejxPressType">Static P Type</label>` +
-                    `<select id="ejxPressType" class="gdp-sel">` +
-                        `<option value="gauge">Gauge (+Patm)</option>` +
-                        `<option value="abs">Absolute (bar·a)</option>` +
-                    `</select>` +
-                `</div>` +
-                `<div class="gdp-fld">` +
-                    `<label class="gdp-lbl" for="ejxAdvComp">Y &amp; Fa / PR-EOS</label>` +
-                    `<select id="ejxAdvComp" class="gdp-sel">` +
-                        `<option value="off">OFF (Basic EJX)</option>` +
-                        `<option value="on">ON (ISO Y·Fa + EOS)</option>` +
-                    `</select>` +
-                `</div>`;
+                gdpInputField('ejxPBase', 'Base P (bar·a)', '1.01325') +
+                gdpInputField('ejxZBase', 'Base Z (Zb)', '1') +
+                gdpSelectField('ejxPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
+                gdpSelectField('ejxAdvComp', 'Y &amp; Fa / PR-EOS', gdpOptions([['off', 'OFF (Basic EJX)'], ['on', 'ON (ISO Y·Fa + EOS)']]));
             ejxContent.appendChild(ext);
+
             ['ejxPBase', 'ejxZBase'].forEach(id => {
                 const el = calc$(id);
                 if (!el) return;
@@ -5263,15 +4816,11 @@
             });
         }
 
-        // 2. Panel Global DP Standard (ISO 5167 / ASME MFC-3M / Rosemount 3051SMV / Yokogawa EJX910A) di dalam #ca
         const ca = calc$('ca');
         if (ca && !calc$('gDpStdBox')) {
-            const elemOpts = Object.entries(DP_ELEMENTS)
-                .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`).join('');
-            const matOpts = Object.entries(PIPE_MATERIALS)
-                .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`).join('');
-            const fluidOpts = Object.entries(FLUID_LIBRARY)
-                .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`).join('');
+            const elemOpts = gdpOptions(Object.entries(DP_ELEMENTS).map(([k, v]) => [k, v.label]));
+            const matOpts = gdpOptions(Object.entries(PIPE_MATERIALS).map(([k, v]) => [k, v.label]));
+            const fluidOpts = gdpOptions(Object.entries(FLUID_LIBRARY).map(([k, v]) => [k, v.label]));
 
             const box = document.createElement('div');
             box.id = 'gDpStdBox';
@@ -5290,161 +4839,56 @@
                 `</div>` +
                 `<div id="gDpStdContent" style="display:none;margin-top:8px;">` +
                     `<div class="gdp-grid2">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpOutType">Calc Output Mode</label>` +
-                            `<select id="gDpOutType" class="gdp-sel">` +
-                                `<option value="ratio">Ratio Comp (LRV–URV)</option>` +
-                                `<option value="kgh">Mass Flow (kg/h)</option>` +
-                                `<option value="th">Mass Flow (t/h)</option>` +
-                                `<option value="lbh">Mass Flow (lb/h)</option>` +
-                                `<option value="nm3h">Normal Vol (Nm³/h)</option>` +
-                                `<option value="sm3h">Standard Vol (Sm³/h)</option>` +
-                                `<option value="scfm">Standard Vol (SCFM)</option>` +
-                                `<option value="m3h">Actual Vol (m³/h)</option>` +
-                                `<option value="gpm">Actual Vol (GPM)</option>` +
-                            `</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPressType">Static P Type</label>` +
-                            `<select id="gDpPressType" class="gdp-sel">` +
-                                `<option value="gauge">Gauge (+Patm)</option>` +
-                                `<option value="abs">Absolute (bar·a)</option>` +
-                            `</select>` +
-                        `</div>` +
+                        gdpSelectField('gDpOutType', 'Calc Output Mode', gdpOptions([
+                            ['ratio', 'Ratio Comp (LRV–URV)'], ['kgh', 'Mass Flow (kg/h)'], ['th', 'Mass Flow (t/h)'],
+                            ['lbh', 'Mass Flow (lb/h)'], ['nm3h', 'Normal Vol (Nm³/h)'], ['sm3h', 'Standard Vol (Sm³/h)'],
+                            ['scfm', 'Standard Vol (SCFM)'], ['m3h', 'Actual Vol (m³/h)'], ['gpm', 'Actual Vol (GPM)']
+                        ])) +
+                        gdpSelectField('gDpPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
                     `</div>` +
-
-                    `<div class="gdp-fld" style="margin-top:8px;">` +
-                        `<label class="gdp-lbl" for="gDpElement">Primary Element (ISO 5167 / ASME)</label>` +
-                        `<select id="gDpElement" class="gdp-sel">${elemOpts}</select>` +
-                    `</div>` +
-
+                    gdpSelectField('gDpElement', 'Primary Element (ISO 5167 / ASME)', elemOpts, 'margin-top:8px;') +
                     `<div class="gdp-grid3">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPipeD">Pipe D (mm)</label>` +
-                            `<input type="text" id="gDpPipeD" class="gdp-inp" value="102.26" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld" id="gDpBoreWrap">` +
-                            `<label class="gdp-lbl" id="gDpBoreLbl" for="gDpBoreD">Bore d (mm)</label>` +
-                            `<input type="text" id="gDpBoreD" class="gdp-inp" value="50" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpCdOverride">Cd / K (Auto)</label>` +
-                            `<input type="text" id="gDpCdOverride" class="gdp-inp" placeholder="Auto ISO" lang="en" inputmode="decimal">` +
-                        `</div>` +
+                        gdpInputField('gDpPipeD', 'Pipe D (mm)', '102.26') +
+                        gdpInputField('gDpBoreD', 'Bore d (mm)', '50', null, 'gDpBoreWrap', 'gDpBoreLbl') +
+                        gdpInputField('gDpCdOverride', 'Cd / K (Auto)', null, 'Auto ISO') +
                     `</div>` +
-
                     `<div class="gdp-grid3">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPipeMat">Pipe Material</label>` +
-                            `<select id="gDpPipeMat" class="gdp-sel">${matOpts}</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPlateMat">Element Mat.</label>` +
-                            `<select id="gDpPlateMat" class="gdp-sel">${matOpts}</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpRefTemp">Ref T (°C)</label>` +
-                            `<input type="text" id="gDpRefTemp" class="gdp-inp" value="20" lang="en" inputmode="decimal">` +
-                        `</div>` +
+                        gdpSelectField('gDpPipeMat', 'Pipe Material', matOpts) +
+                        gdpSelectField('gDpPlateMat', 'Element Mat.', matOpts) +
+                        gdpInputField('gDpRefTemp', 'Ref T (°C)', '20') +
                     `</div>` +
-
                     `<div class="gdp-grid2">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpFluid">Fluid Library</label>` +
-                            `<select id="gDpFluid" class="gdp-sel">${fluidOpts}</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpEosMode">Z &amp; Density Model</label>` +
-                            `<select id="gDpEosMode" class="gdp-sel">` +
-                                `<option value="manual">Manual Z / Design</option>` +
-                                `<option value="pr_eos">Peng-Robinson EOS</option>` +
-                            `</select>` +
-                        `</div>` +
+                        gdpSelectField('gDpFluid', 'Fluid Library', fluidOpts) +
+                        gdpSelectField('gDpEosMode', 'Z &amp; Density Model', gdpOptions([['manual', 'Manual Z / Design'], ['pr_eos', 'Peng-Robinson EOS']])) +
                     `</div>` +
-
                     `<div class="gdp-grid3">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpMw">Mw (g/mol)</label>` +
-                            `<input type="text" id="gDpMw" class="gdp-inp" value="28.9647" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpKappa">κ (Cp/Cv)</label>` +
-                            `<input type="text" id="gDpKappa" class="gdp-inp" value="1.40" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpMu">Visc. μ (cP)</label>` +
-                            `<input type="text" id="gDpMu" class="gdp-inp" value="0.0185" lang="en" inputmode="decimal">` +
-                        `</div>` +
+                        gdpInputField('gDpMw', 'Mw (g/mol)', '28.9647') +
+                        gdpInputField('gDpKappa', 'κ (Cp/Cv)', '1.40') +
+                        gdpInputField('gDpMu', 'Visc. μ (cP)', '0.0185') +
                     `</div>` +
-
                     `<div class="gdp-grid3" id="gDpEosRow" style="display:none;">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpTc">Tc (K)</label>` +
-                            `<input type="text" id="gDpTc" class="gdp-inp" value="132.53" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPc">Pc (bar a)</label>` +
-                            `<input type="text" id="gDpPc" class="gdp-inp" value="37.86" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpOmega">Acentric ω</label>` +
-                            `<input type="text" id="gDpOmega" class="gdp-inp" value="0.0335" lang="en" inputmode="decimal">` +
-                        `</div>` +
+                        gdpInputField('gDpTc', 'Tc (K)', '132.53') +
+                        gdpInputField('gDpPc', 'Pc (bar a)', '37.86') +
+                        gdpInputField('gDpOmega', 'Acentric ω', '0.0335') +
                     `</div>` +
-
                     `<div class="gdp-grid3" id="gDpBaseRow">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpPBase">Base P (bar a)</label>` +
-                            `<input type="text" id="gDpPBase" class="gdp-inp" value="1.01325" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpTBase">Base T (°C)</label>` +
-                            `<input type="text" id="gDpTBase" class="gdp-inp" value="0" lang="en" inputmode="decimal">` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpZBase">Base Zb</label>` +
-                            `<input type="text" id="gDpZBase" class="gdp-inp" value="1" lang="en" inputmode="decimal">` +
-                        `</div>` +
+                        gdpInputField('gDpPBase', 'Base P (bar a)', '1.01325') +
+                        gdpInputField('gDpTBase', 'Base T (°C)', '0') +
+                        gdpInputField('gDpZBase', 'Base Zb', '1') +
                     `</div>` +
-
                     `<div class="gdp-grid2">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpExpOn">Gas Exp. Factor Y</label>` +
-                            `<select id="gDpExpOn" class="gdp-sel">` +
-                                `<option value="on">ON (ISO 5167)</option>` +
-                                `<option value="off">OFF (Y = 1)</option>` +
-                            `</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpFaOn">Thermal Exp. Fa</label>` +
-                            `<select id="gDpFaOn" class="gdp-sel">` +
-                                `<option value="on">ON (ASME/ISO)</option>` +
-                                `<option value="off">OFF (Fa = 1)</option>` +
-                            `</select>` +
-                        `</div>` +
+                        gdpSelectField('gDpExpOn', 'Gas Exp. Factor Y', gdpOptions([['on', 'ON (ISO 5167)'], ['off', 'OFF (Y = 1)']])) +
+                        gdpSelectField('gDpFaOn', 'Thermal Exp. Fa', gdpOptions([['on', 'ON (ASME/ISO)'], ['off', 'OFF (Fa = 1)']])) +
                     `</div>` +
-
                     `<div class="gdp-grid2">` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpLfcMode">Low Flow Cutoff Mode</label>` +
-                            `<select id="gDpLfcMode" class="gdp-sel">` +
-                                `<option value="zero">Zero Drop (Rosemount/EJX)</option>` +
-                                `<option value="linear">Linear Ramp (Yokogawa)</option>` +
-                            `</select>` +
-                        `</div>` +
-                        `<div class="gdp-fld">` +
-                            `<label class="gdp-lbl" for="gDpVcfMode">Liquid Thermal VCF</label>` +
-                            `<select id="gDpVcfMode" class="gdp-sel">` +
-                                `<option value="api">API MPMS 11.1 (Exp)</option>` +
-                                `<option value="linear">Linear 1/(1+βΔT)</option>` +
-                            `</select>` +
-                        `</div>` +
+                        gdpSelectField('gDpLfcMode', 'Low Flow Cutoff Mode', gdpOptions([['zero', 'Zero Drop (Rosemount/EJX)'], ['linear', 'Linear Ramp (Yokogawa)']])) +
+                        gdpSelectField('gDpVcfMode', 'Liquid Thermal VCF', gdpOptions([['api', 'API MPMS 11.1 (Exp)'], ['linear', 'Linear 1/(1+βΔT)']])) +
                     `</div>` +
-
                     `<div id="gDpDiagBox" class="gdp-diag"></div>` +
                 `</div>`;
 
             ca.appendChild(box);
+            if (calc$('gDpPipeMat')) calc$('gDpPipeMat').value = 'cs';
             if (calc$('gDpPlateMat')) calc$('gDpPlateMat').value = 'ss316';
 
             const numIds = ['gDpPipeD', 'gDpBoreD', 'gDpCdOverride', 'gDpRefTemp', 'gDpMw', 'gDpKappa', 'gDpMu', 'gDpTc', 'gDpPc', 'gDpOmega', 'gDpPBase', 'gDpTBase', 'gDpZBase'];
@@ -5468,7 +4912,9 @@
             if (flSel) flSel.addEventListener('change', () => onGlobalDpFluidChange(false));
         }
     }
-
+/* ====================================================================
+       21b. UI TAMBAHAN LANJUTAN (HUD, stepper mA, tombol copy/sync, switch flow)
+       ==================================================================== */
     function copyValueText(text) {
         vibrate(15);
         const clean = String(text || '').trim();
@@ -5559,41 +5005,39 @@
 
     function initMaStepper() {
         const btnGrid = document.getElementById('btnGrid');
-        if (btnGrid && btnGrid.parentElement) {
-            const row = document.createElement('div');
-            row.className = 'ma-stepper-row';
-            row.id = 'maStepperRow';
+        if (!btnGrid || !btnGrid.parentElement) return;
 
-            const undoBtn = document.createElement('button');
-            undoBtn.type = 'button';
-            undoBtn.className = 'ma-undo-btn';
-            undoBtn.id = 'undoMaBtn';
-            undoBtn.disabled = true;
-            undoBtn.title = 'Undo mA';
-            undoBtn.setAttribute('aria-label', 'Undo mA');
-            undoBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
-            undoBtn.onclick = calcUndoMa;
-            row.appendChild(undoBtn);
+        const row = document.createElement('div');
+        row.className = 'ma-stepper-row';
+        row.id = 'maStepperRow';
 
-            [-1, -0.1, 0.1, 1].forEach(delta => {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.className = 'ma-step-btn';
-                b.textContent = (delta > 0 ? '+' : '') + delta + ' mA';
-                b.onclick = () => {
-                    vibrate(12);
-                    const smVal = calc$('sm').value;
-                    if (!isMaMode(smVal)) return;
-                    const cur = calcToNum(calcEl.mi.value);
-                    const base = isNaN(cur) ? CALC_MA_MIN : cur;
-                    const next = calcClamp(base + delta, 3.5, 21.5);
-                    calcWriteMa(next);
-                    calcOnMiInput();
-                };
-                row.appendChild(b);
-            });
-            btnGrid.parentElement.insertBefore(row, btnGrid);
-        }
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'ma-undo-btn';
+        undoBtn.id = 'undoMaBtn';
+        undoBtn.disabled = true;
+        undoBtn.title = 'Undo mA';
+        undoBtn.setAttribute('aria-label', 'Undo mA');
+        undoBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+        undoBtn.onclick = calcUndoMa;
+        row.appendChild(undoBtn);
+
+        [-1, -0.1, 0.1, 1].forEach(delta => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'ma-step-btn';
+            b.textContent = (delta > 0 ? '+' : '') + delta + ' mA';
+            b.onclick = () => {
+                vibrate(12);
+                if (!isMaMode(calc$('sm').value)) return;
+                const cur = calcToNum(calcEl.mi.value);
+                const base = isNaN(cur) ? CALC_MA_MIN : cur;
+                calcWriteMa(calcClamp(base + delta, 3.5, 21.5));
+                calcOnMiInput();
+            };
+            row.appendChild(b);
+        });
+        btnGrid.parentElement.insertBefore(row, btnGrid);
     }
 
     function calcSyncStepperState() {
@@ -5621,17 +5065,16 @@
 
     function initLogSyncButton() {
         const logModeSel = document.getElementById('log-vMode');
-        if (logModeSel && logModeSel.parentElement) {
-            const syncBtn = document.createElement('button');
-            syncBtn.type = 'button';
-            syncBtn.className = 'sync-conv-btn';
-            syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
-            syncBtn.onclick = () => {
-                vibrate(20);
-                logSyncConfigFromConverter(false);
-            };
-            logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
-        }
+        if (!logModeSel || !logModeSel.parentElement) return;
+        const syncBtn = document.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'sync-conv-btn';
+        syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
+        syncBtn.onclick = () => {
+            vibrate(20);
+            logSyncConfigFromConverter(false);
+        };
+        logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
     }
 
     function initFlowStepsSwitch() {
@@ -5655,13 +5098,12 @@
         function createSwitchRow() {
             const row = document.createElement('div');
             row.className = 'flow-switch-row';
-            row.innerHTML = `
-                <span class="flow-switch-lbl">ALUR KONVERSI</span>
-                <button type="button" class="flow-switch-btn">
-                    <span class="flow-switch-track"><span class="flow-switch-knob"></span></span>
-                    <span class="flow-switch-txt">ON</span>
-                </button>
-            `;
+            row.innerHTML =
+                `<span class="flow-switch-lbl">ALUR KONVERSI</span>` +
+                `<button type="button" class="flow-switch-btn">` +
+                    `<span class="flow-switch-track"><span class="flow-switch-knob"></span></span>` +
+                    `<span class="flow-switch-txt">ON</span>` +
+                `</button>`;
             const btn = row.querySelector('.flow-switch-btn');
             btn.addEventListener('click', () => {
                 vibrate(15);
@@ -5726,18 +5168,15 @@
         } catch (e) {}
 
         let deferredPrompt = null;
-
-        function showBubble() {
-            bubble.classList.add('show');
-        }
-        function hideBubble(saveDismiss) {
+        const showBubble = () => bubble.classList.add('show');
+        const hideBubble = saveDismiss => {
             bubble.classList.remove('show');
             if (saveDismiss) {
                 try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
             }
-        }
+        };
 
-        window.addEventListener('beforeinstallprompt', (e) => {
+        window.addEventListener('beforeinstallprompt', e => {
             e.preventDefault();
             deferredPrompt = e;
             if (subText) subText.textContent = 'Akses cepat & mode offline di perangkat';
@@ -5891,5 +5330,4 @@
     initPWA();
     initFlowStepsSwitch();
     initFlowPopup();
-    initEjxBenchAutoOff();
 })();
