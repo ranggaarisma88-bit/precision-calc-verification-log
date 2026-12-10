@@ -250,6 +250,12 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-sim-row-bottom .calc-sim-input-wrap input:focus { border-color:var(--orange); box-shadow:0 0 0 3px rgba(255,159,10,0.14); }
 .calc-sim-row-bottom .calc-sim-unit { color:var(--orange); }
 .calc-damped-display { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:9.5px; color:var(--green); text-align:center; margin:3px 0 6px; min-height:12px; }
+/* Damping (di dalam Analog & Simulation) */
+.calc-sim-row-damp { margin:6px 0 0; }
+.calc-sim-row-damp .calc-sim-input-wrap input { border-color:var(--green-border); color:var(--green); font-size:13px; padding:7px 38px 7px 10px; }
+.calc-sim-row-damp .calc-sim-input-wrap input:focus { border-color:var(--green); box-shadow:0 0 0 3px rgba(0,255,65,0.12); }
+.calc-sim-row-damp .calc-sim-unit, .calc-sim-row-damp .calc-sim-subtag { color:var(--green); }
+.calc-sim-row-damp .calc-sim-subtag { text-transform:none; font-size:10px; }
 
 .calc-btn-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; margin:10px 0 0; }
 .calc-btn-pct { padding:10px 0; background:var(--card); border:1px solid var(--border2); border-radius:9px; font-size:10.5px; color:var(--text3); cursor:pointer; font-weight:700; font-family:var(--font-mono); font-variant-numeric:tabular-nums; display:flex; align-items:center; justify-content:center; transition:all 0.18s; }
@@ -266,6 +272,7 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-error-msg { font-size:10.5px; font-weight:600; color:var(--red); text-align:center; margin-top:6px; display:none; }
 
 .calc-toggle-mini { user-select:none; flex-shrink:0; cursor:pointer; display:flex; align-items:center; gap:6px; order:2; margin-left:2px; }
+.toggle-tag-txt { font-size:9px; font-weight:700; color:var(--text3); letter-spacing:0.8px; }
 .toggle-status-txt { font-size:9px; color:var(--text3); letter-spacing:0.6px; min-width:22px; }
 .calc-toggle-track-mini { width:32px; height:17px; background:var(--green); border-radius:9px; position:relative; transition:background 0.25s; display:inline-block; }
 .calc-toggle-track-mini::after { content:''; position:absolute; top:2px; left:17px; width:13px; height:13px; background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,0.35); transition:left 0.25s; }

@@ -31,7 +31,7 @@
     /* ====================================================================
        1. KONSTANTA
        ==================================================================== */
-    const APP_VERSION = '2.1.0';
+    const APP_VERSION = '2.1.1';
     const DEFAULT_THEME = 'industrial';
     const THEME_COLORS = {
         industrial: '#0c0d10',
@@ -1542,7 +1542,7 @@
             const zdR = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
             const zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN;
             const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
-            const patm = (!isNaN(pAtmR) && pAtmR >= 0) ? pAtmR : STD_PATM_BAR;
+            const patm = (!isNaN(pAtmR) && pAtmR > 0) ? pAtmR : STD_PATM_BAR;
             let Td = NaN, Ta = NaN, Pd = NaN, Pa = NaN;
 
             if (!isNaN(tdR) && !isNaN(taR)) {
@@ -2471,7 +2471,11 @@
         const elemKey = calc$('gDpElement')?.value || 'orifice_flange';
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
         if (calc$('gDpBoreWrap')) calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
-        if (calc$('gDpBoreLbl')) calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
+        if (calc$('gDpBoreLbl')) {
+            calc$('gDpBoreLbl').innerHTML = elem.type === 'vcone'
+                ? 'Cone <span class="u">d<sub>c</sub> (mm)</span>'
+                : 'Bore <span class="u">d (mm)</span>';
+        }
         calcSyncFlowBasisRow();
     }
 
@@ -2517,11 +2521,46 @@
         calcSaveStateDebounced();
     }
 
+    // Tampilan kolom terkunci: transparan, tidak bisa difokus/diketik
+    const EJX_LOCK_TITLE = 'Dikunci: dihitung otomatis selama Bench Test Mode ON';
+    const EJX_LOCK_STYLE = Object.freeze({
+        'background': 'transparent',
+        'box-shadow': 'none',
+        'border-style': 'dashed',
+        'border-color': 'var(--gold)',
+        'color': 'inherit',
+        '-webkit-text-fill-color': 'currentColor', // iOS: teks disabled tetap terbaca
+        'opacity': '0.75',
+        'cursor': 'not-allowed'
+    });
+
+    function calcSetFieldLocked(el, locked) {
+        if (!el) return;
+        el.disabled = locked;
+        el.readOnly = locked;
+        if (locked) el.tabIndex = -1;
+        else el.removeAttribute('tabindex');
+        el.setAttribute('aria-readonly', locked ? 'true' : 'false');
+        el.classList.toggle('calc-input-locked', locked);
+        if (locked) {
+            if (el.dataset.lockTitle === undefined) el.dataset.lockTitle = el.title || '';
+            el.title = EJX_LOCK_TITLE;
+        } else if (el.dataset.lockTitle !== undefined) {
+            el.title = el.dataset.lockTitle;
+            delete el.dataset.lockTitle;
+        }
+        Object.entries(EJX_LOCK_STYLE).forEach(([prop, val]) => {
+            if (locked) el.style.setProperty(prop, val, 'important');
+            else el.style.removeProperty(prop);
+        });
+    }
+
     // Kunci Actual P & Patm saat Bench Test Mode ON agar tidak teredit tidak sengaja
     function calcTrackEjxBench(benchOn) {
         const paEl = calc$('pa');
         const pAtmEl = calc$('pAtm');
         if (!paEl) return;
+        benchOn = !!benchOn;
 
         if (benchOn && !ejxBenchActive) {
             ejxPaBackup = paEl.value;
@@ -2534,41 +2573,37 @@
             ejxBenchAutoKey = '';
         }
 
-        if (benchOn && pAtmEl && pAtmEl.value.trim() === '') {
-            pAtmEl.value = '1.01325';
+        if (benchOn && pAtmEl) {
+            const pAtmVal = calcToNum(pAtmEl.value);
+            if (isNaN(pAtmVal) || pAtmVal <= 0) pAtmEl.value = String(STD_PATM_BAR);
         }
 
-        [paEl, pAtmEl].forEach(el => {
-            if (!el) return;
-            el.disabled = !!benchOn;
-            el.style.background = benchOn ? 'var(--card)' : '';
-            el.style.borderColor = benchOn ? 'var(--gold)' : '';
-            el.style.opacity = benchOn ? '0.82' : '';
-            el.style.cursor = benchOn ? 'not-allowed' : '';
-        });
+        calcSetFieldLocked(paEl, benchOn);
+        calcSetFieldLocked(pAtmEl, benchOn);
     }
 
-    // Mode bench: Actual P (bar·g) = SP offset + ΔP aktual (bar)
+    // Mode bench: Actual P (bar·g) = SP offset + ΔP aktual (bar).
+    // Jika Static P Type = Absolute, kolom ditampilkan dalam bar·a (+ Patm).
     function calcSyncEjxBenchPa(mA) {
         const paEl = calc$('pa');
         if (!paEl || !ejxBenchActive) return;
         const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-        const key = [mA, dpRng.lrv, dpRng.urv, dpRng.unit, calcEjxSpOffset(), calc$('sm').value].join('|');
+        const isAbs = calc$('ejxPressType')?.value === 'abs';
+        const patmBar = calcReadNum('pAtm', STD_PATM_BAR);
+        const key = [mA, dpRng.lrv, dpRng.urv, dpRng.unit, calcEjxSpOffset(), calc$('sm').value, isAbs, patmBar].join('|');
         if (key === ejxBenchAutoKey) return;
         ejxBenchAutoKey = key;
-        if (isNaN(mA)) {
-            paEl.value = '';
-            return;
-        }
+
         const factor = calcDpUnitToBarFactor(dpRng.unit);
-        if (isNaN(factor)) {
+        if (isNaN(mA) || isNaN(factor)) {
             paEl.value = '';
             return;
         }
         const dpPct = calcMaToDpPct(mA);
         const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-        const actualPBarG = calcEjxSpOffset() + Math.max(0, dpVal) * factor;
-        paEl.value = String(Number(actualPBarG.toFixed(6)));
+        const pGauge = calcEjxSpOffset() + Math.max(0, dpVal) * factor;
+        const pShown = isAbs ? pGauge + (patmBar > 0 ? patmBar : STD_PATM_BAR) : pGauge;
+        paEl.value = String(Number(pShown.toFixed(6)));
     }
 
     function toggleEjxFlowFixed() {
@@ -2629,7 +2664,7 @@
                 calibModeSensorBtn.style.display = 'block';
                 calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
             }
-            if (calibSensorLbl) calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
+            if (calibSensorLbl) calibSensorLbl.innerHTML = (mode === 'pt') ? 'Sensor <span class="u">(Ω)</span>' : 'Sensor <span class="u">(mV)</span>';
             if (calibSensorInp) calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
 
             if (calibMode === 'target') calcCalibToRaw();

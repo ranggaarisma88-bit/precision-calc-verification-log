@@ -274,9 +274,16 @@
                     </div>
                 </section>
 
-                <!-- 5. ANALOG & SIMULATION -->
+                <!-- 5. ANALOG & SIMULATION (+ DAMPING ON/OFF) -->
                 <section class="ui-card">
-                    <div class="calc-section-title calc-section-title--first">Analog &amp; Simulation</div>
+                    <div class="calc-section-title calc-section-title--first">
+                        Analog &amp; Simulation
+                        <label class="calc-toggle-mini calc-toggle-off" id="dampingToggle" onclick="toggleDampingPanel()" title="Damping Simulation (first-order τ)">
+                            <span class="toggle-tag-txt">DAMP</span>
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="dampingToggleLabel">OFF</span>
+                        </label>
+                    </div>
                     <div class="calc-sim-box">
                         <div class="calc-sim-row calc-sim-row-top">
                             <div class="calc-sim-label">
@@ -288,6 +295,20 @@
                                 <span class="calc-sim-unit">mA</span>
                             </div>
                         </div>
+                        <div class="calc-sim-row calc-sim-row-damp" id="dampingContent" style="display:none;">
+                            <div class="calc-sim-label">
+                                <span>DAMP</span>
+                                <span class="calc-sim-subtag">τ</span>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="damping" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0 = instant" aria-label="Damping time constant τ (sec)" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit">sec</span>
+                            </div>
+                        </div>
+                        <select id="dampingMode" onchange="calcResetDamping()" hidden>
+                            <option value="off">OFF</option>
+                            <option value="on">ON</option>
+                        </select>
                         <div class="calc-damped-display" id="dampedDisplay"></div>
                         <div class="calc-sim-row calc-sim-row-bottom" id="actualPVbox">
                             <div class="calc-sim-label">
@@ -740,30 +761,7 @@
                     </div>
                 </section>
 
-                <!-- 6. DAMPING SIMULATION (TOGGLE) -->
-                <section class="ui-card">
-                    <div class="calc-section-title calc-section-title--first">
-                        Damping Simulation
-                        <label class="calc-toggle-mini calc-toggle-off" id="dampingToggle" onclick="toggleDampingPanel()">
-                            <span class="calc-toggle-track-mini"></span>
-                            <span class="toggle-status-txt" id="dampingToggleLabel">OFF</span>
-                        </label>
-                    </div>
-                    <div id="dampingContent" class="toggle-panel-body" style="display:none;">
-                        <div class="calc-row calc-row--flush">
-                            <div class="calc-col">
-                                <label class="calc-label" for="damping">Time Constant τ (sec)</label>
-                                <input type="text" id="damping" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0 = instant" min="0" max="60" step="0.1" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
-                            </div>
-                        </div>
-                        <select id="dampingMode" onchange="calcResetDamping()" style="display:none;">
-                            <option value="off">OFF</option>
-                            <option value="on">ON</option>
-                        </select>
-                    </div>
-                </section>
-
-                <!-- 7. PLC REGISTER (TOGGLE) -->
+                <!-- 6. PLC REGISTER (TOGGLE) -->
                 <section class="ui-card">
                     <div class="calc-section-title calc-section-title--first">
                         PLC Register
@@ -788,7 +786,7 @@
                     </div>
                 </section>
 
-                <!-- 8. REFERENCE TABLE (TOGGLE) -->
+                <!-- 7. REFERENCE TABLE (TOGGLE) -->
                 <section class="ui-card">
                     <div class="calc-section-title calc-section-title--first">
                         Reference Table
@@ -842,7 +840,7 @@
                 <!-- TOOLS DIVIDER -->
                 <hr class="conv-divider">
 
-                <!-- 9. PRESSURE CONVERTER (TOGGLE) -->
+                <!-- 8. PRESSURE CONVERTER (TOGGLE) -->
                 <section class="ui-card">
                     <div class="calc-section-title calc-section-title--first">
                         Pressure Converter
@@ -908,7 +906,7 @@
                     </div>
                 </section>
 
-                <!-- 10. OLEOCHEMICAL DENSITY (TOGGLE) -->
+                <!-- 9. OLEOCHEMICAL DENSITY (TOGGLE) -->
                 <section class="ui-card">
                     <div class="calc-section-title calc-section-title--first">
                         Oleochemical Density
@@ -1296,7 +1294,7 @@
             <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = SP Offset + ΔP dalam bar·g</div>
             <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
             <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
-            <div class="spec-section">Damping Simulation</div>
+            <div class="spec-section">Damping Simulation (Analog &amp; Simulation → DAMP)</div>
             <div class="spec-item">First-order Low Pass Filter</div>
             <div class="spec-formula">α = 1 - e^(-Δt/τ)</div>
             <div class="spec-formula">Output = Prev + α × (Input - Prev)</div>
