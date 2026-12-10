@@ -541,10 +541,10 @@
 
                         <!-- GLOBAL DP STANDARD (ISO 5167 / ASME MFC-3M / ROSEMOUNT 3051SMV / YOKOGAWA EJX910A) -->
                         <div id="gDpStdBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <div class="gdp-head">
                                 <div>
-                                    <label class="calc-label" style="margin-bottom:0;color:var(--gold);">Global DP Standard (ISO 5167 / 3051SMV)</label>
-                                    <div class="sensor-range-hint" style="margin-top:2px;">Cd(ReD) · Gas Exp Y · Thermal Fa · PR-EOS</div>
+                                    <label class="calc-label">Global DP Standard (ISO 5167 / 3051SMV)</label>
+                                    <div class="sensor-range-hint">Cd(ReD) · Gas Exp Y · Thermal Fa · PR-EOS</div>
                                 </div>
                                 <label class="calc-toggle-mini calc-toggle-off" id="gDpStdToggle" onclick="toggleGlobalDpStd()">
                                     <span class="calc-toggle-track-mini"></span>

@@ -218,6 +218,13 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .sensor-range-hint { text-align:center; font-size:9.5px; color:var(--text3); margin-top:6px; }
 .calib-apply-wrap { margin-top:8px; }
 
+/* Header Global DP: judul satu baris penuh, keterangan + toggle di bawahnya */
+.gdp-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 8px; }
+.gdp-head > div { display:contents; }
+.gdp-head .calc-label { grid-column:1 / -1; margin:0; color:var(--gold); white-space:nowrap; font-size:clamp(8.5px,2.8vw,9.5px); letter-spacing:0.4px; }
+.gdp-head .sensor-range-hint { grid-column:1; grid-row:2; margin:0; text-align:left; text-wrap:balance; font-size:clamp(8.5px,2.5vw,9.5px); }
+.gdp-head .calc-toggle-mini { grid-column:2; grid-row:2; }
+
 .adc-pipeline-box { margin-top:10px; background:var(--card); border:1px solid var(--green-border); border-radius:12px; padding:10px 8px 8px; text-align:center; }
 .adc-pipeline-grid { display:flex; align-items:center; gap:4px; }
 .adc-stage { flex:1; min-width:0; }
