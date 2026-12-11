@@ -542,25 +542,35 @@
                         <!-- GLOBAL DP STANDARD (ISO 5167 / ASME MFC-3M / ROSEMOUNT 3051SMV / YOKOGAWA EJX910A) -->
                         <div id="gDpStdBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
                             <div class="gdp-head">
-                                <div>
-                                    <label class="calc-label">Global DP Standard (ISO 5167 / 3051SMV)</label>
-                                    <div class="sensor-range-hint">Cd(ReD) · Gas Exp Y · Thermal Fa · PR-EOS</div>
+                                <div class="gdp-head-text">
+                                    <div class="gdp-head-title">
+                                        <span>Global DP Standard</span>
+                                        <span class="gdp-head-std">(ISO 5167 / 3051SMV)</span>
+                                    </div>
+                                    <div class="gdp-head-tags">
+                                        <span class="gdp-tag">Cd(ReD)</span>
+                                        <span class="gdp-tag">Gas Exp Y</span>
+                                        <span class="gdp-tag">Thermal Fa</span>
+                                        <span class="gdp-tag">PR-EOS</span>
+                                    </div>
                                 </div>
-                                <label class="calc-toggle-mini calc-toggle-off" id="gDpStdToggle" onclick="toggleGlobalDpStd()">
-                                    <span class="calc-toggle-track-mini"></span>
-                                    <span class="toggle-status-txt" id="gDpStdToggleLabel">OFF</span>
-                                </label>
+                                <div class="gdp-head-switch">
+                                    <label class="calc-toggle-mini calc-toggle-off" id="gDpStdToggle" onclick="toggleGlobalDpStd()" title="Global DP Standard ON/OFF">
+                                        <span class="calc-toggle-track-mini"></span>
+                                        <span class="toggle-status-txt" id="gDpStdToggleLabel">OFF</span>
+                                    </label>
+                                </div>
                             </div>
                             <select id="gDpStdMode" style="display:none;">
                                 <option value="off">OFF</option>
                                 <option value="on">ON</option>
                             </select>
 
-                            <div id="gDpStdContent" class="toggle-panel-body" style="display:none;margin-top:8px;">
+                            <div id="gDpStdContent" class="toggle-panel-body" style="display:none;">
                                 <div class="calc-row">
                                     <div class="calc-col">
                                         <label class="calc-label" for="gDpOutType">Calc Output Mode</label>
-                                        <select id="gDpOutType" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                        <select id="gDpOutType" onchange="onGlobalDpOutTypeChange()" class="calc-select calc-select--sm">
                                             <option value="ratio">Ratio Comp (LRV–URV)</option>
                                             <option value="kgh">Mass Flow (kg/h)</option>
                                             <option value="th">Mass Flow (t/h)</option>
@@ -668,6 +678,7 @@
                                         <select id="gDpEosMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
                                             <option value="manual">Manual Z / Design</option>
                                             <option value="pr_eos">Peng-Robinson EOS</option>
+                                            <option value="if97">IAPWS-IF97 (Steam)</option>
                                         </select>
                                     </div>
                                 </div>

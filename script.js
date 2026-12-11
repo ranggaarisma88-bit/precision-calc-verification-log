@@ -175,6 +175,20 @@
         pitot:            { label: 'Averaging Pitot / Annubar (K-Factor)',       type: 'pitot',   cdFixed: 0.65 }
     };
 
+    // Batas pemakaian persamaan Cd (D dalam mm). Di luar batas: hasil tetap dihitung + peringatan
+    const ISO_ORIFICE_LIMIT = { std: 'ISO 5167-2', D: [50, 1000], beta: [0.10, 0.75], reMin: b => (b <= 0.56 ? 5000 : 16000 * b * b), reMax: 1e8 };
+    const ISO_LIMITS = {
+        orifice_flange:   ISO_ORIFICE_LIMIT,
+        orifice_corner:   ISO_ORIFICE_LIMIT,
+        orifice_dd2:      ISO_ORIFICE_LIMIT,
+        nozzle_isa:       { std: 'ISO 5167-3', D: [50, 500],  beta: [0.30, 0.80], reMin: b => (b < 0.44 ? 7e4 : 2e4), reMax: 1e7 },
+        nozzle_lr:        { std: 'ISO 5167-3', D: [50, 630],  beta: [0.20, 0.80], reMin: 1e4, reMax: 1e7 },
+        venturi_machined: { std: 'ISO 5167-4', D: [50, 250],  beta: [0.40, 0.75], reMin: 2e5, reMax: 1e6 },
+        venturi_cast:     { std: 'ISO 5167-4', D: [100, 800], beta: [0.30, 0.75], reMin: 2e5, reMax: 2e6 },
+        venturi_welded:   { std: 'ISO 5167-4', D: [200, 1200],beta: [0.40, 0.70], reMin: 2e5, reMax: 2e6 },
+        vcone:            { std: 'ISO 5167-5', D: [50, 500],  beta: [0.45, 0.75], reMin: 8e4, reMax: 1.2e7 }
+    };
+
     // Pustaka sifat fisik fluida (Reid/Poling/NIST + Peng-Robinson critical constants)
     const FLUID_LIBRARY = {
         custom:  { label: 'Custom Fluid (Manual / Design)', phase: 'auto',   mw: 28.9647, tc: 132.53,  pc: 37.86,   omega: 0.0335, kappa: 1.40,  muCp: 0.0185, rhoRef: 840,    tRef: 15, betaOil: 0.00085 },
@@ -891,6 +905,65 @@
         return bestZ;
     }
 
+    // IAPWS-IF97 (R7-97) Region 2: koefisien [I, J, n] bagian residual (Tabel 11)
+    const IF97_R = 461.526; // J/(kg·K)
+    const IF97_R2 = [
+        [1, 0, -0.17731742473213e-2], [1, 1, -0.17834862292358e-1], [1, 2, -0.45996013696365e-1],
+        [1, 3, -0.57581259083432e-1], [1, 6, -0.50325278727930e-1], [2, 1, -0.33032641670203e-4],
+        [2, 2, -0.18948987516315e-3], [2, 4, -0.39392777243355e-2], [2, 7, -0.43797295650573e-1],
+        [2, 36, -0.26674547914087e-4], [3, 0, 0.20481737692309e-7], [3, 1, 0.43870667284435e-6],
+        [3, 3, -0.32277677238570e-4], [3, 6, -0.15033924542148e-2], [3, 35, -0.40668253562649e-1],
+        [4, 1, -0.78847309559367e-9], [4, 2, 0.12790717852285e-7], [4, 3, 0.48225372718507e-6],
+        [5, 7, 0.22922076337661e-5], [6, 3, -0.16714766451061e-10], [6, 16, -0.21171472321355e-2],
+        [6, 35, -0.23895741934104e2], [7, 0, -0.59059564324270e-17], [7, 11, -0.12621808899101e-5],
+        [7, 25, -0.38946842435739e-1], [8, 8, 0.11256211360459e-10], [8, 36, -0.82311340897998e1],
+        [9, 13, 0.19809712802088e-7], [10, 4, 0.10406965210174e-18], [10, 10, -0.10234747095929e-12],
+        [10, 14, -0.10018179379511e-8], [16, 29, -0.80882908646985e-10], [16, 50, 0.10693031879409],
+        [18, 57, -0.33662250574171], [20, 20, 0.89185845355421e-24], [20, 35, 0.30629316876232e-12],
+        [20, 48, -0.42002467698208e-5], [21, 21, -0.59056029685639e-25], [22, 53, 0.37826947613457e-5],
+        [23, 39, -0.12768608934681e-14], [24, 26, 0.73087610595061e-28], [24, 40, 0.55414715350778e-16],
+        [24, 58, -0.94369707241210e-6]
+    ];
+
+    // Volume spesifik uap (m³/kg) Region 2, tanpa pengecekan batas
+    function calcIf97Region2V(pBarAbs, tempC) {
+        const T = tempC + 273.15;
+        const p = pBarAbs / 10; // MPa
+        const x = 540 / T - 0.5;
+        let dg = 0;
+        for (const [I, J, n] of IF97_R2) dg += n * I * Math.pow(p, I - 1) * Math.pow(x, J);
+        return (IF97_R * T / (p * 1e6)) * (1 + p * dg);
+    }
+
+    // Densitas steam IF97. Di bawah titik jenuh memakai uap jenuh kering pada tekanan tsb.
+    // z = Z efektif terhadap suhu input, sehingga P/(z·R·T) = rho. null bila di luar Region 2.
+    function calcIf97Steam(pBarAbs, tempC) {
+        if (!isFinite(pBarAbs) || pBarAbs <= 0 || pBarAbs > 1000 || !isFinite(tempC) || tempC < 0) return null;
+        const tSat = calcSteamSatTempC(pBarAbs);
+        const tUse = isFinite(tSat) ? Math.max(tempC, tSat) : tempC;
+        const T = tUse + 273.15;
+        if (T > 1073.15) return null;
+        if (T <= 623.15) {
+            if (!isFinite(tSat) && pBarAbs > 1) return null; // cair / superkritis
+        } else if (T <= 863.15) {
+            // Batas B23: di atasnya adalah Region 3
+            const pB23 = 348.05185628969 - 1.1671859879975 * T + 0.0010192970039326 * T * T;
+            if (pBarAbs / 10 > pB23) return null;
+        }
+        const v = calcIf97Region2V(pBarAbs, tUse);
+        if (!(v > 0)) return null;
+        return { rho: 1 / v, z: (pBarAbs * 1e5 * v) / (IF97_R * (tempC + 273.15)), tUse };
+    }
+
+    // Z untuk perhitungan rasio (jalur dasar & EJX): IF97 bila dipilih, selain itu Peng-Robinson
+    function calcAutoZ(eosMode, pBarAbs, tempC, tcK, pcBar, omega) {
+        if (eosMode === 'if97') {
+            const st = calcIf97Steam(pBarAbs, tempC);
+            if (st) return st.z;
+        }
+        return calcPengRobinsonZ(pBarAbs, tempC, tcK, pcBar, omega, true);
+    }
+
     // Densitas gas nyata (kg/m³) dari hukum gas nyata: ρ = (P·Mw)/(Z·R·T)
     function calcRealGasDensityKgM3(pBarAbs, tempC, mwGmol, zFactor) {
         const T = tempC + 273.15;
@@ -1083,6 +1156,7 @@
         let zF = isFinite(zManual) && zManual > 0 ? zManual : 1;
         let zB = isFinite(zBaseIn) && zBaseIn > 0 ? zBaseIn : 1;
         let wetSteam = false;
+        let if97Fallback = false;
         let tSatC = NaN;
 
         if (isLiquid) {
@@ -1105,9 +1179,16 @@
                 }
             }
 
-            if (eosMode === 'pr_eos') {
-                const zCalcF = calcPengRobinsonZ(p1BarAbs, tempC, tcK, pcBar, omega, fluidPhase !== 'steam' || !wetSteam);
-                if (isFinite(zCalcF) && zCalcF > 0) zF = zCalcF;
+            const if97 = (eosMode === 'if97' && fluidPhase === 'steam') ? calcIf97Steam(p1BarAbs, tempC) : null;
+            if (if97) {
+                zF = if97.z;
+                if (!(isFinite(rhoF) && rhoF > 0)) rhoF = if97.rho;
+            } else if (eosMode === 'pr_eos' || eosMode === 'if97') {
+                if97Fallback = eosMode === 'if97';
+                // Steam basah/jenuh: evaluasi di Tsat (akar uap), bukan densitas air cair
+                const tPr = (wetSteam && isFinite(tSatC)) ? Math.max(tempC, tSatC) : tempC;
+                const zCalcF = calcPengRobinsonZ(p1BarAbs, tPr, tcK, pcBar, omega, true);
+                if (isFinite(zCalcF) && zCalcF > 0) zF = zCalcF * (tPr + 273.15) / (tempC + 273.15);
                 if (!(isFinite(zBaseIn) && zBaseIn > 0 && zBaseIn !== 1)) {
                     const zCalcB = calcPengRobinsonZ(pBaseBar, tBaseC, tcK, pcBar, omega, true);
                     if (isFinite(zCalcB) && zCalcB > 0) zB = zCalcB;
@@ -1156,13 +1237,30 @@
         const qb_m3h = rhoB > 0 ? qm_kgh / rhoB : qa_m3h;
 
         const warnings = [];
-        if (wetSteam) warnings.push(`Wet/Saturated Steam (T < Tsat ${tSatC.toFixed(1)}°C)`);
+        if (wetSteam) warnings.push(`Wet/Saturated Steam (T < Tsat ${tSatC.toFixed(1)}°C): densitas uap jenuh kering`);
+        if (if97Fallback) warnings.push('Di luar Region 2 IF97: memakai Peng-Robinson');
         if (expRes.warn) warnings.push(`ΔP/P1 ${(expRes.dpOverP1 * 100).toFixed(1)}% > 25% ISO limit`);
-        if (geom.elem.type === 'orifice' && (geom.beta < 0.1 || geom.beta > 0.75)) {
-            warnings.push(`β=${geom.beta.toFixed(3)} outside ISO 5167-2 (0.10–0.75)`);
-        }
-        if (dpPa > 0 && geom.elem.type === 'orifice' && reD < 5000) {
-            warnings.push(`Low ReD (${Math.round(reD)}) < 5000`);
+        // Batas validitas persamaan Cd sesuai standar (ISO 5167-2/3/4/5)
+        const lim = ISO_LIMITS[elemKey];
+        if (lim) {
+            const Dm = geom.D0_mm;
+            if (Dm < lim.D[0] || Dm > lim.D[1]) {
+                warnings.push(`D=${Dm.toFixed(1)} mm outside ${lim.std} (${lim.D[0]}–${lim.D[1]} mm)`);
+            }
+            if (geom.beta < lim.beta[0] || geom.beta > lim.beta[1]) {
+                warnings.push(`β=${geom.beta.toFixed(3)} outside ${lim.std} (${lim.beta[0].toFixed(2)}–${lim.beta[1].toFixed(2)})`);
+            }
+            if (geom.elem.type === 'orifice' && geom.d0_mm < 12.5) {
+                warnings.push(`d=${geom.d0_mm.toFixed(2)} mm < 12.5 mm (${lim.std})`);
+            }
+            if (dpPa > 0 && !(isFinite(cdOverride) && cdOverride > 0)) {
+                const reMin = typeof lim.reMin === 'function' ? lim.reMin(geom.beta) : lim.reMin;
+                if (reD < reMin) {
+                    warnings.push(`Low ReD (${Math.round(reD).toLocaleString()}) < ${Math.round(reMin).toLocaleString()} (${lim.std})`);
+                } else if (reD > lim.reMax) {
+                    warnings.push(`High ReD (${reD.toExponential(2)}) > ${lim.reMax.toExponential(1)} (${lim.std})`);
+                }
+            }
         }
 
         return {
@@ -1314,7 +1412,7 @@
     }
 
     // Low-Flow Cutoff (LFC): Zero Drop (Rosemount/Yokogawa default) atau Linear Ramp (EJX)
-    function calcApplyLfc(flowPct, dpNorm, lfc) {
+    function calcApplyLfc(flowPct, lfc) {
         if (!lfc || !lfc.active) {
             return { flowPct, lfcActive: false, lfcMode: lfc?.mode || 'zero' };
         }
@@ -1322,7 +1420,8 @@
             return { flowPct, lfcActive: false, lfcMode: lfc.mode };
         }
         if (lfc.mode === 'linear') {
-            return { flowPct: dpNorm / (lfc.raw / 100), lfcActive: true, lfcMode: lfc.mode };
+            // flow·|flow| = DP ternormalisasi (sudah termasuk kompensasi); tersambung di titik cutoff
+            return { flowPct: (flowPct * Math.abs(flowPct)) / (lfc.raw / 100), lfcActive: true, lfcMode: lfc.mode };
         }
         return { flowPct: 0, lfcActive: true, lfcMode: lfc.mode };
     }
@@ -1482,11 +1581,11 @@
 
         if (advComp) {
             const gCfg = calcReadGlobalDpConfig('gs');
-            if (gCfg.eosMode === 'pr_eos') {
-                const zAutoF = calcPengRobinsonZ(pAbsBar, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega, true);
+            if (gCfg.eosMode === 'pr_eos' || gCfg.eosMode === 'if97') {
+                const zAutoF = calcAutoZ(gCfg.eosMode, pAbsBar, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega);
                 const zAutoB = calcPengRobinsonZ(pBaseBar, tBaseC, gCfg.tcK, gCfg.pcBar, gCfg.omega, true);
                 if (isFinite(zAutoF) && zAutoF > 0 && isNaN(zaR)) zAct = zAutoF;
-                if (isFinite(zAutoB) && zAutoB > 0 && isNaN(zbR)) zBase = zAutoB;
+                if (gCfg.eosMode === 'pr_eos' && isFinite(zAutoB) && zAutoB > 0 && isNaN(zbR)) zBase = zAutoB;
             }
             const geom = calcIsoGeometry(gCfg.elemKey, gCfg.d0_mm, gCfg.D0_mm, gCfg.alphaPlate, gCfg.alphaPipe, taR, gCfg.refTempC, gCfg.faEnabled);
             if (geom.valid) {
@@ -1557,10 +1656,10 @@
                 if (Pd <= 0 || Pa <= 0) return { cf: 1, valid: false, reason: 'Abs pressure must be > 0' };
                 rhoRatio *= (Pa / Pd);
             }
-            if (eosMode === 'pr_eos' && !isNaN(Td) && !isNaN(Ta) && !isNaN(Pd) && !isNaN(Pa)) {
+            if ((eosMode === 'pr_eos' || eosMode === 'if97') && !isNaN(Td) && !isNaN(Ta) && !isNaN(Pd) && !isNaN(Pa)) {
                 const gCfg = calcReadGlobalDpConfig('gs');
-                const zAutoD = isNaN(zdR) ? calcPengRobinsonZ(Pd, tdR, gCfg.tcK, gCfg.pcBar, gCfg.omega, true) : zdR;
-                const zAutoA = isNaN(zaR) ? calcPengRobinsonZ(Pa, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega, true) : zaR;
+                const zAutoD = isNaN(zdR) ? calcAutoZ(eosMode, Pd, tdR, gCfg.tcK, gCfg.pcBar, gCfg.omega) : zdR;
+                const zAutoA = isNaN(zaR) ? calcAutoZ(eosMode, Pa, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega) : zaR;
                 if (zAutoD > 0 && zAutoA > 0) rhoRatio *= (zAutoD / zAutoA);
             } else if (!isNaN(zdR) || !isNaN(zaR)) {
                 const Zd = isNaN(zdR) ? 1 : zdR;
@@ -1602,7 +1701,8 @@
         }
 
         const { dpActual, dpNorm } = calcNormalizeDp(dpPct, dpRng, isBiDir);
-        const dpBar = Math.abs(dpActual) * dpBarFactor;
+        // Uni-directional: DP negatif (mis. sinyal < 4 mA) = tidak ada flow
+        const dpBar = (isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual)) * dpBarFactor;
         const dpSign = (isBiDir && dpActual < 0) ? -1 : 1;
 
         const taIn = calcToNum(calc$('ta')?.value);
@@ -1622,14 +1722,21 @@
         const ffFactor = calcReadFFFactor();
         const lfc = calcReadLfcConfig();
 
+        // DP acuan 100% per sisi: bi-dir asimetris (mis. −50..+100) sisi negatif mengacu |LRV|,
+        // sama seperti jalur dasar (calcNormalizeDp) dan calcScaleFlowToRange
+        const splitBiDir = isBiDir && dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0;
+        const dpSideRef = splitBiDir
+            ? (dpSign < 0 ? Math.abs(dpRng.lrv) : dpRng.urv)
+            : (isBiDir ? Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv)) : Math.max(1e-9, dpRng.urv));
+
         if (gCfg.outType !== 'ratio') {
             const sel = calcPickIsoFlowOutput(actSolved, gCfg.outType);
-            const maxDpBar = Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv)) * dpBarFactor;
+            const maxDpBar = dpSideRef * dpBarFactor;
             const maxSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(gCfg, maxDpBar, p1Bar, taC, zActMan, rhoActMan));
             const maxSelVal = maxSolved.valid ? calcPickIsoFlowOutput(maxSolved, gCfg.outType).val : 0;
 
             const rawFlowPct = maxSelVal > 0 ? dpSign * (sel.val / maxSelVal) : (dpSign * Math.sqrt(Math.abs(dpNorm)));
-            const lfcRes = calcApplyLfc(rawFlowPct, dpNorm, lfc);
+            const lfcRes = calcApplyLfc(rawFlowPct, lfc);
             let finalQ = dpSign * sel.val * ffFactor;
             if (lfcRes.lfcActive) {
                 finalQ = (lfc.mode === 'linear' && maxSelVal > 0) ? (lfcRes.flowPct * maxSelVal * ffFactor) : 0;
@@ -1650,9 +1757,7 @@
         const pdBar = !isNaN(pdIn) ? (gCfg.pressType === 'abs' ? pdIn : pdIn + gCfg.patmBar) : p1Bar;
         const zdIn = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
         const rhoDIn = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN;
-        const dpRefBar = (isBiDir
-            ? Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv))
-            : Math.max(1e-9, dpRng.urv)) * dpBarFactor;
+        const dpRefBar = dpSideRef * dpBarFactor;
 
         const desSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(
             gCfg, dpRefBar, pdBar, tdC,
@@ -1666,7 +1771,8 @@
         const basis = calc$('flowBasis')?.value || 'mass';
         const actQ = basis === 'vol' ? actSolved.qa_m3h : actSolved.qm_kgh;
         const desQ = basis === 'vol' ? desSolved.qa_m3h : desSolved.qm_kgh;
-        const lfcRes = calcApplyLfc(desQ > 0 ? dpSign * (actQ / desQ) : 0, dpNorm, lfc);
+        const compFlowPct = desQ > 0 ? dpSign * (actQ / desQ) : 0;
+        const lfcRes = calcApplyLfc(compFlowPct, lfc);
         const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
 
         const compRatio = (desSolved.Cd * desSolved.Y * desSolved.Fa) > 0
@@ -1689,7 +1795,7 @@
         const { dpActual, dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
         const ejx = calcGetEjxGasParams(isBiDir, dpActual);
         const lfc = calcReadLfcConfig();
-        const lfcRes = calcApplyLfc(flowPctRaw, dpNorm, lfc);
+        const lfcRes = calcApplyLfc(flowPctRaw, lfc);
 
         if (!ejx.valid) {
             return {
@@ -1748,7 +1854,7 @@
         const dpRng = calcGetDpRange(isBiDir);
         const { dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
         const lfc = calcReadLfcConfig();
-        const lfcRes = calcApplyLfc(flowPctRaw, dpNorm, lfc);
+        const lfcRes = calcApplyLfc(flowPctRaw, lfc);
         const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
 
         return {
@@ -2430,7 +2536,23 @@
         row.style.display = show ? 'flex' : 'none';
     }
 
+    // Label Design/Actual P menampilkan tipe tekanan yang benar-benar dipakai perhitungan.
+    // Mode dasar & Global DP memakai gDpPressType; EJX-MV memakai ejxPressType.
+    function calcSyncPressLabels() {
+        const pType = isEjxMvActive()
+            ? (calc$('ejxPressType')?.value || 'gauge')
+            : (calc$('gDpPressType')?.value || 'gauge');
+        const unit = pType === 'abs' ? 'bar a' : 'bar g';
+        [['pd', 'Design P'], ['pa', 'Actual P']].forEach(([id, txt]) => {
+            const lbl = document.querySelector(`label[for="${id}"]`);
+            if (lbl) lbl.textContent = `${txt} (${unit})`;
+            const inp = calc$(id);
+            if (inp && !inp.readOnly) inp.placeholder = unit;
+        });
+    }
+
     function calcSyncEjxUi() {
+        calcSyncPressLabels();
         const isGas = calc$('fm')?.value === 'gs';
         const isOn = isGas && calc$('ejxFixedMode')?.value === 'on';
         if (calc$('ejxFixedBox')) calc$('ejxFixedBox').style.display = isGas ? 'block' : 'none';
@@ -2460,7 +2582,13 @@
         const isOn = isFlow && calc$('gDpStdMode')?.value === 'on';
         setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
 
-        const eosOn = calc$('gDpEosMode')?.value === 'pr_eos';
+        // IF97 hanya berlaku untuk Fluid Library = Steam
+        const eosEl = calc$('gDpEosMode');
+        const isSteam = calc$('gDpFluid')?.value === 'steam';
+        const if97Opt = eosEl?.querySelector('option[value="if97"]');
+        if (if97Opt) if97Opt.disabled = !isSteam;
+        if (eosEl && !isSteam && eosEl.value === 'if97') eosEl.value = 'manual';
+        const eosOn = eosEl?.value === 'pr_eos';
         if (calc$('gDpEosRow')) calc$('gDpEosRow').style.display = (isOn && eosOn) ? 'grid' : 'none';
 
         const outType = calc$('gDpOutType')?.value || 'ratio';
@@ -2471,11 +2599,7 @@
         const elemKey = calc$('gDpElement')?.value || 'orifice_flange';
         const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
         if (calc$('gDpBoreWrap')) calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
-        if (calc$('gDpBoreLbl')) {
-            calc$('gDpBoreLbl').innerHTML = elem.type === 'vcone'
-                ? 'Cone <span class="u">d<sub>c</sub> (mm)</span>'
-                : 'Bore <span class="u">d (mm)</span>';
-        }
+        if (calc$('gDpBoreLbl')) calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
         calcSyncFlowBasisRow();
     }
 
@@ -2505,7 +2629,7 @@
             if (calc$('gDpMu') && lib.muCp) calc$('gDpMu').value = String(lib.muCp);
             if (calc$('oilBeta') && lib.betaOil) calc$('oilBeta').value = String(lib.betaOil);
             if ((lib.phase === 'gas' || lib.phase === 'steam') && calc$('gDpEosMode')) {
-                calc$('gDpEosMode').value = 'pr_eos';
+                calc$('gDpEosMode').value = lib.phase === 'steam' ? 'if97' : 'pr_eos';
             }
         }
         calcSyncGlobalDpUi();
@@ -2519,6 +2643,22 @@
         calcSyncGlobalDpUi();
         calcOnParamChange();
         calcSaveStateDebounced();
+    }
+
+    // Base T standar per satuan: Nm³ = 0 °C, Sm³ = 15 °C (ISO 13443), SCF = 60 °F
+    const STD_BASE_TEMP_C = Object.freeze({ nm3h: 0, sm3h: 15, scfm: 15.5556 });
+
+    function onGlobalDpOutTypeChange() {
+        const preset = STD_BASE_TEMP_C[calc$('gDpOutType')?.value];
+        const el = calc$('gDpTBase');
+        if (preset !== undefined && el) {
+            const cur = calcToNum(el.value);
+            // Base T kustom (kontrak) tidak ditimpa
+            if (isNaN(cur) || Object.values(STD_BASE_TEMP_C).some(t => Math.abs(cur - t) < 0.01)) {
+                el.value = String(preset);
+            }
+        }
+        onGlobalDpParamChange();
     }
 
     // Tampilan kolom terkunci: transparan, tidak bisa difokus/diketik
@@ -2664,7 +2804,7 @@
                 calibModeSensorBtn.style.display = 'block';
                 calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
             }
-            if (calibSensorLbl) calibSensorLbl.innerHTML = (mode === 'pt') ? 'Sensor <span class="u">(Ω)</span>' : 'Sensor <span class="u">(mV)</span>';
+            if (calibSensorLbl) calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
             if (calibSensorInp) calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
 
             if (calibMode === 'target') calcCalibToRaw();
@@ -4894,7 +5034,7 @@
                     `</div>` +
                     `<div class="gdp-grid2">` +
                         gdpSelectField('gDpFluid', 'Fluid Library', fluidOpts) +
-                        gdpSelectField('gDpEosMode', 'Z &amp; Density Model', gdpOptions([['manual', 'Manual Z / Design'], ['pr_eos', 'Peng-Robinson EOS']])) +
+                        gdpSelectField('gDpEosMode', 'Z &amp; Density Model', gdpOptions([['manual', 'Manual Z / Design'], ['pr_eos', 'Peng-Robinson EOS'], ['if97', 'IAPWS-IF97 (Steam)']])) +
                     `</div>` +
                     `<div class="gdp-grid3">` +
                         gdpInputField('gDpMw', 'Mw (g/mol)', '28.9647') +
@@ -4936,7 +5076,8 @@
                 });
             });
 
-            const selIds = ['gDpOutType', 'gDpPressType', 'gDpElement', 'gDpPipeMat', 'gDpPlateMat', 'gDpEosMode', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'];
+            calc$('gDpOutType')?.addEventListener('change', onGlobalDpOutTypeChange);
+            const selIds = ['gDpPressType', 'gDpElement', 'gDpPipeMat', 'gDpPlateMat', 'gDpEosMode', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'];
             selIds.forEach(id => {
                 const el = calc$(id);
                 if (!el) return;
@@ -5269,7 +5410,7 @@
         calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcClr,
         toggleEjxFlowFixed, toggleEjxBenchMode,
-        toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange,
+        toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,
         toggleFlowPopup, openFlowPopup, closeFlowPopup,
         toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
         calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
@@ -5293,7 +5434,7 @@
                 calcPT100_TtoR, calcPT100_RtoT,
                 calcTcK_TtoV, calcTcK_mVToTemp,
                 calcTcS_TtoV, calcTcS_VtoT,
-                calcPengRobinsonZ, calcRealGasDensityKgM3,
+                calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
                 calcSteamSatPressureBar, calcSteamSatTempC,
                 calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor,
                 calcSolveIso5167Point
