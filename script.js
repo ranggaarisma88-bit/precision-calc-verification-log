@@ -1603,7 +1603,7 @@
             tBaseC, tBaseK, tActC: taR, tActK,
             pBaseKpa: pBaseBar * 100, pBaseBar, paGauge, spOffset, dpInBar, patmBar, pAbsBar,
             pressType: ejxPressType, zAct, zBase, yFactor, faFactor, beta, advComp,
-            dpRng, dpBarFactor, bench, ffFactor: calcReadFFFactor()
+            dpRng, dpBarFactor, bench, ffFactor: 1 // Flow Fix tersembunyi saat EJX-MV ON → tidak dipakai
         };
     }
 
@@ -2557,6 +2557,9 @@
         const isOn = isGas && calc$('ejxFixedMode')?.value === 'on';
         if (calc$('ejxFixedBox')) calc$('ejxFixedBox').style.display = isGas ? 'block' : 'none';
         setPanelOpen('ejxFixedContent', 'ejxFixedToggle', 'ejxFixedToggleLabel', isOn);
+
+        // Flow Fix disembunyikan (dan tidak dipakai) selama EJX-MV ON; Kfactor EJX sudah final
+        if (calc$('ff')) calc$('ff').style.display = (isFlowMode(calc$('fm')?.value) && !isOn) ? 'flex' : 'none';
 
         const hideZ = isOn && (calc$('ejxAdvComp')?.value !== 'on');
         if (calc$('td')?.parentElement) calc$('td').parentElement.style.display = isOn ? 'none' : '';
