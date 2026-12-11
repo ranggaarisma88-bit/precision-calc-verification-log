@@ -222,6 +222,7 @@
     let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
     let calcPrevMaOpen = false;  // true selama rangkaian perubahan itu masih berjalan
     let calcPrevMaTimer = null;
+    let calcMaSrc = 'ma';        // sumber nilai mA terakhir: 'ma' (ketik/step) | 'dp' (inject DP) | 'flow' (inject Flow/PV / tombol %)
     let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
 
     // EJX-MV Bench Test (SP = DP)
@@ -2459,7 +2460,30 @@
 
     function calcUpd() {
         calcUpdMain();
+        calcSyncMaFlowHint();
         if (flowPopupOpen) flowPopRender();
+    }
+
+    /* Label kecil di dalam kotak mA (mode Flow):
+       inject DP -> DP→FLOW, inject Flow/PV (atau tombol F%) -> FLOW→DP,
+       ketik mA langsung -> DP→FLOW (mA = sinyal DP) */
+    function calcSyncMaFlowHint() {
+        const tag = calc$('maSrcTag');
+        if (!tag) return;
+        const wrap = tag.parentElement;
+        const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
+        tag.hidden = !show;
+        wrap.classList.toggle('has-src-tag', show);
+        if (!show) return;
+        const fromFlow = calcMaSrc === 'flow';
+        tag.className = 'ma-src-tag ' + (fromFlow ? 'is-flow' : 'is-dp');
+        tag.innerHTML = fromFlow
+            ? 'AO <b class="t-dp">DP</b>'
+            : 'AO <b class="t-flow">FLOW</b>';
+        tag.title = fromFlow
+            ? 'Inject FLOW → output AO DP'
+            : (calcMaSrc === 'dp' ? 'Inject DP → output AO FLOW'
+                                  : 'mA = sinyal DP → output AO FLOW');
     }
 
     function calcUpdMain() {
@@ -2861,6 +2885,7 @@
         if (!isMaMode(calc$('sm').value)) return;
         calcClearPctButtons();
         if (btn) btn.classList.add('active');
+        calcMaSrc = 'flow';
         calcWriteMa(calcFlowTargetToMA(pct, calc$('fm').value));
         calcClearActualPV();
         calcClearActualDP();
@@ -2873,6 +2898,7 @@
             calcScheduleUpdate();
             return;
         }
+        calcMaSrc = 'ma';
         calcClearPctButtons();
         calcClearActualPV();
         calcClearActualDP();
@@ -2931,6 +2957,7 @@
         calcCloseUndoSession();
         calcEl.mi.value = target.toFixed(3);
         calcMaSnap = target;
+        calcMaSrc = 'ma';
         calcClearPctButtons();
         calcClearActualPV();
         calcClearActualDP();
@@ -2957,6 +2984,7 @@
         const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
         if (isNaN(maTarget)) return;
 
+        calcMaSrc = 'flow';
         calcWriteMa(maTarget);
         calcClearActualDP();
         calcClearPctButtons();
@@ -2974,6 +3002,7 @@
         if (!(dpSpan > 0)) return;
 
         const maTarget = calcClamp(calcDpPctToMa((dpVal - dpRng.lrv) / dpSpan), 2.5, 22.5);
+        calcMaSrc = 'dp';
         calcWriteMa(maTarget);
         calcClearActualPV();
         calcClearPctButtons();

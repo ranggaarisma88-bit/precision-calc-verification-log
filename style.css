@@ -252,6 +252,13 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-sim-row-bottom .calc-sim-input-wrap input { border-color:var(--orange-border); color:var(--orange); }
 .calc-sim-row-bottom .calc-sim-input-wrap input:focus { border-color:var(--orange); box-shadow:0 0 0 3px rgba(255,159,10,0.14); }
 .calc-sim-row-bottom .calc-sim-unit { color:var(--orange); }
+/* Label kecil arah konversi di dalam kotak mA (mode Flow) */
+.ma-src-tag { position:absolute; left:10px; top:50%; transform:translateY(-50%); font-family:var(--font-mono); font-size:8.5px; font-weight:700; letter-spacing:0.3px; color:var(--text3); padding:2px 5px; border:1px solid var(--border2); border-radius:5px; pointer-events:none; white-space:nowrap; }
+.ma-src-tag[hidden] { display:none; }
+.ma-src-tag b { font-weight:800; }
+.ma-src-tag .t-dp { color:var(--blue); } .ma-src-tag .t-flow { color:var(--gold); }
+/* selisih kiri-kanan = 10px - 38px (sama dgn kolom ACTUAL) agar angka sejajar */
+.calc-sim-input-wrap.has-src-tag input { padding-left:68px; padding-right:96px; }
 .calc-damped-display { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:9.5px; color:var(--green); text-align:center; margin:3px 0 6px; min-height:12px; }
 /* Damping (di dalam Analog & Simulation) */
 .calc-sim-row-damp { margin:6px 0 0; }
