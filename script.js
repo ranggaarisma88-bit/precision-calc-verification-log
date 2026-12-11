@@ -222,7 +222,7 @@
     let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
     let calcPrevMaOpen = false;  // true selama rangkaian perubahan itu masih berjalan
     let calcPrevMaTimer = null;
-    let calcSrcMode = 'ma';      // SOURCE aktif: 'ma' | 'dp' | 'pv' (Flow/PV). Kolom lain read-only = hasil hitungan
+    let calcSrcMode = 'ma';      // SOURCE aktif: 'ma' | 'dp' | 'pv' (Flow/PV). Kolom lain = hasil hitungan
     let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
 
     // EJX-MV Bench Test (SP = DP)
@@ -2471,7 +2471,7 @@
     }
 
     /* ---- SOURCE: mA | DP | FLOW(PV) ----
-       Hanya kolom SOURCE yang bisa diketik; kolom lain readonly dan diisi
+       Semua kolom bisa diketik (fokus = jadi SOURCE); kolom lain diisi
        otomatis dari mA (bukan disabled, jadi tetap bisa dibaca & di-copy).
        Tombol F% / ±mA / Undo memindahkan SOURCE otomatis. */
     function calcSrcField(mode) {
@@ -2490,8 +2490,6 @@
         calcApplySrcUi();
         if (fromUser) {
             vibrate(12);
-            const f = calcSrcField(mode);
-            if (f && !f.disabled) { f.focus(); f.select(); }
         }
         if (changed) calcSaveStateDebounced();
     }
@@ -2519,7 +2517,6 @@
         [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
             if (!el) return;
             const derived = isMa && m !== calcSrcMode;
-            el.readOnly = derived;
             const row = el.closest('.calc-sim-row');
             if (row) {
                 row.classList.toggle('is-derived', derived);
@@ -2528,7 +2525,7 @@
         });
     }
 
-    // Isi kolom read-only dengan hasil hitungan dari mA (target, bukan nilai damped)
+    // Isi kolom turunan dengan hasil hitungan dari mA (target, bukan nilai damped)
     function calcSyncMaFlowHint() {
         calcApplySrcUi();
         if (!isMaMode(calc$('sm').value)) return;
@@ -2583,27 +2580,34 @@
     }
 
     function initSrcMode() {
-        // Ketuk kolom readonly = jadikan SOURCE (pointerdown dulu agar keyboard HP langsung muncul)
+        // Fokus pada kolom = jadikan SOURCE
         [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
             if (!el) return;
-            let selectOnFocus = false, keepSel = false;
-            const take = () => {
-                if (el.disabled || !el.readOnly || !isMaMode(calc$('sm').value)) return false;
-                calcSetSrc(m);
-                return true;
-            };
-            el.addEventListener('pointerdown', () => { if (take()) selectOnFocus = true; });
+            let maAtFocus = '';
             el.addEventListener('focus', () => {
-                if (take() || selectOnFocus) {
-                    el.select();          // langsung blok semua angka -> tinggal ketik nilai baru
-                    keepSel = selectOnFocus;
-                }
-                selectOnFocus = false;
+                maAtFocus = calcEl.mi.value;
+                if (el.disabled) return;
+                // Kolom turunan: simpan nilai lalu kosongkan, supaya tidak ada teks yang memicu menu Copy/Paste
+                const row = el.closest('.calc-sim-row');
+                const wasDerived = !!row && row.classList.contains('is-derived');
+                if (wasDerived) el.dataset.prevVal = el.value;
+                if (calcSrcMode !== m) calcSetSrc(m);
+                if (wasDerived) el.value = '';
             });
-            // cegah klik (mouseup) membatalkan blok teks tepat setelah fokus
-            el.addEventListener('mouseup', e => { if (keepSel) { e.preventDefault(); keepSel = false; } });
-            // setelah keluar dari kolom, segarkan nilai turunan / mA
-            el.addEventListener('blur', () => { keepSel = false; calcScheduleUpdate(); });
+            el.addEventListener('blur', () => {
+                // Ditinggal kosong: pulihkan nilai sebelum fokus
+                if ('prevVal' in el.dataset) {
+                    if (el.value.trim() === '') el.value = el.dataset.prevVal;
+                    delete el.dataset.prevVal;
+                }
+                // SOURCE dikosongkan lalu ditinggal -> pulihkan mA saat fokus (pv/dp terisi ulang dari mA)
+                if (!el.disabled && calcSrcMode === m && el.value.trim() === '' && maAtFocus !== '') {
+                    calcEl.mi.value = maAtFocus;
+                    calcDamping.refresh();
+                }
+                // setelah keluar dari kolom, segarkan nilai turunan / mA
+                calcScheduleUpdate();
+            });
         });
         calcApplySrcUi();
     }
@@ -3175,6 +3179,7 @@
         });
         calcSyncEjxUi();
         calcSyncActualDpBox();
+        calcApplySrcUi();
         calcRefreshCustomTable();
         const smVal = calc$('sm').value;
         if (!isMaMode(smVal)) {

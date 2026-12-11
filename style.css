@@ -249,7 +249,7 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-sim-input-wrap input { width:100%; margin:0; border:2px solid var(--blue-border); background:var(--input); font-size:15px; font-weight:700; padding:10px 38px 10px 10px; color:var(--text1); }
 .calc-sim-input-wrap input:focus { border-color:var(--blue); box-shadow:0 0 0 3px rgba(0,212,255,0.14); }
 .calc-sim-input-wrap .calc-sim-unit { position:absolute; right:10px; top:50%; transform:translateY(-50%); color:var(--blue); font-weight:800; font-size:10.5px; pointer-events:none; }
-.calc-sim-input-wrap.has-dp-label input { padding-right:58px; }
+.calc-sim-input-wrap.has-dp-label input { padding-left:30px; padding-right:58px; } /* label lebar: tambah kiri juga, supaya angka tetap sejajar dgn kolom bawah */
 .calc-sim-row-bottom .calc-sim-input-wrap input { border-color:var(--orange-border); color:var(--orange); }
 .calc-sim-row-bottom .calc-sim-input-wrap input:focus { border-color:var(--orange); box-shadow:0 0 0 3px rgba(255,159,10,0.14); }
 .calc-sim-row-bottom .calc-sim-unit { color:var(--orange); }
@@ -261,7 +261,7 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-src-btn:hover:not(.active) { color:var(--text1); }
 .calc-src-btn.active { background:var(--gold); color:var(--active-text); }
 .calc-src-btn:focus-visible { outline:2px solid var(--gold); outline-offset:1px; }
-.calc-sim-row.is-derived .calc-sim-input-wrap input { border:1px solid var(--border2); background:var(--surface); cursor:pointer; opacity:0.85; }
+.calc-sim-row.is-derived .calc-sim-input-wrap input { border:1px solid var(--border2); background:var(--surface); cursor:pointer; opacity:0.85; padding-top:11px; padding-bottom:11px; } /* +1px ganti border 1px -> tinggi sama dgn SOURCE */
 .calc-sim-row.is-derived .calc-sim-input-wrap input:focus { box-shadow:none; }
 .calc-sim-row.is-src .calc-sim-label > span:first-child { color:var(--gold); }
 .calc-damped-display { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:9.5px; color:var(--green); text-align:center; margin:3px 0 6px; min-height:12px; }
