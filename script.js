@@ -222,7 +222,7 @@
     let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
     let calcPrevMaOpen = false;  // true selama rangkaian perubahan itu masih berjalan
     let calcPrevMaTimer = null;
-    let calcMaSrc = 'ma';        // sumber nilai mA terakhir: 'ma' (ketik/step) | 'dp' (inject DP) | 'flow' (inject Flow/PV / tombol %)
+    let calcSrcMode = 'ma';      // SOURCE aktif: 'ma' | 'dp' | 'pv' (Flow/PV). Kolom lain read-only = hasil hitungan
     let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
 
     // EJX-MV Bench Test (SP = DP)
@@ -655,6 +655,7 @@
                 mi: calc$('mi').value,
                 actualPV: calc$('actualPV').value,
                 actualDP: calc$('actualDP') ? calc$('actualDP').value : '',
+                srcMode: calcSrcMode,
                 damping: calc$('damping').value,
                 dampingMode: calc$('dampingMode').value,
                 fm: calc$('fm').value,
@@ -741,6 +742,7 @@
             }
             setVal('actualPV');
             setVal('actualDP');
+            if (['ma', 'dp', 'pv'].includes(data.srcMode)) calcSrcMode = data.srcMode;
             setVal('damping');
             if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
             setSelect('fm');
@@ -2316,6 +2318,10 @@
             const dpRng = calcGetDpRange(pvData.isBiDir);
             const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
             if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
+            // ACTUAL DP sudah tampil di kolom simulasi -> jangan ulang nilai DP mentah, sisakan ringkasan faktor
+            const hideRawDp = !!calcEl.actualDPbox && calcEl.actualDPbox.style.display !== 'none';
+            if (calc$('dpRawPart')) calc$('dpRawPart').style.display = hideRawDp ? 'none' : '';
+            if (calc$('cfInfoText')) calc$('cfInfoText').style.marginLeft = hideRawDp ? '0' : '';
             if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
             if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpRng.unit;
             if (calc$('cfInfoText')) {
@@ -2464,26 +2470,142 @@
         if (flowPopupOpen) flowPopRender();
     }
 
-    /* Label kecil di dalam kotak mA (mode Flow):
-       inject DP -> DP→FLOW, inject Flow/PV (atau tombol F%) -> FLOW→DP,
-       ketik mA langsung -> DP→FLOW (mA = sinyal DP) */
+    /* ---- SOURCE: mA | DP | FLOW(PV) ----
+       Hanya kolom SOURCE yang bisa diketik; kolom lain readonly dan diisi
+       otomatis dari mA (bukan disabled, jadi tetap bisa dibaca & di-copy).
+       Tombol F% / ±mA / Undo memindahkan SOURCE otomatis. */
+    function calcSrcField(mode) {
+        return mode === 'dp' ? calcEl.actualDP : mode === 'pv' ? calcEl.actualPV : calcEl.mi;
+    }
+
+    function calcSrcAvailable(mode) {
+        if (mode === 'dp') return isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
+        return true;
+    }
+
+    function calcSetSrc(mode, fromUser) {
+        if (!calcSrcAvailable(mode)) mode = 'ma';
+        const changed = mode !== calcSrcMode;
+        calcSrcMode = mode;
+        calcApplySrcUi();
+        if (fromUser) {
+            vibrate(12);
+            const f = calcSrcField(mode);
+            if (f && !f.disabled) { f.focus(); f.select(); }
+        }
+        if (changed) calcSaveStateDebounced();
+    }
+
+    function calcApplySrcUi() {
+        const isMa = isMaMode(calc$('sm').value);
+        const isFlow = isFlowMode(calc$('fm').value);
+        if (!calcSrcAvailable(calcSrcMode)) calcSrcMode = 'ma';
+        const row = calc$('srcModeRow');
+        if (row) row.style.display = isMa ? 'flex' : 'none';
+        // Mode Flow: mA input = sinyal DP -> beri label "mA · DP" agar tidak tertukar dgn AO mA
+        const maLbl = (isMa && isFlow) ? 'mA · DP' : 'mA';
+        const miUnit = calc$('miUnitLbl');
+        if (miUnit && miUnit.textContent !== maLbl) miUnit.textContent = maLbl;
+        calcEl.mi.setAttribute('aria-label', maLbl);
+        calcEl.mi.parentElement.classList.toggle('has-dp-label', isMa && isFlow);
+        const btnDp = calc$('srcBtnDp'), btnPv = calc$('srcBtnPv');
+        if (btnDp) btnDp.style.display = isFlow ? '' : 'none';
+        if (btnPv) btnPv.textContent = isFlow ? 'FLOW' : 'PV';
+        document.querySelectorAll('#srcModeRow .calc-src-btn').forEach(b => {
+            const on = b.dataset.src === calcSrcMode;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
+            if (!el) return;
+            const derived = isMa && m !== calcSrcMode;
+            el.readOnly = derived;
+            const row = el.closest('.calc-sim-row');
+            if (row) {
+                row.classList.toggle('is-derived', derived);
+                row.classList.toggle('is-src', isMa && m === calcSrcMode);
+            }
+        });
+    }
+
+    // Isi kolom read-only dengan hasil hitungan dari mA (target, bukan nilai damped)
     function calcSyncMaFlowHint() {
-        const tag = calc$('maSrcTag');
-        if (!tag) return;
-        const wrap = tag.parentElement;
-        const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
-        tag.hidden = !show;
-        wrap.classList.toggle('has-src-tag', show);
-        if (!show) return;
-        const fromFlow = calcMaSrc === 'flow';
-        tag.className = 'ma-src-tag ' + (fromFlow ? 'is-flow' : 'is-dp');
-        tag.innerHTML = fromFlow
-            ? 'AO <b class="t-dp">DP</b>'
-            : 'AO <b class="t-flow">FLOW</b>';
-        tag.title = fromFlow
-            ? 'Inject FLOW → output AO DP'
-            : (calcMaSrc === 'dp' ? 'Inject DP → output AO FLOW'
-                                  : 'mA = sinyal DP → output AO FLOW');
+        calcApplySrcUi();
+        if (!isMaMode(calc$('sm').value)) return;
+        const fmMode = calc$('fm').value;
+        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
+        const rangeOk = isAbsPhysicsFlowActive() || (!isNaN(lrv) && !isNaN(urv) && urv > lrv);
+
+        // SOURCE = DP/FLOW: kalau range/mode berubah, mA ikut dihitung ulang dari nilai sumber
+        if (calcSrcMode !== 'ma') {
+            const srcEl = calcSrcField(calcSrcMode);
+            const srcVal = srcEl ? calcToNum(srcEl.value.trim()) : NaN;
+            let target = NaN;
+            if (!isNaN(srcVal) && document.activeElement !== srcEl) {
+                if (calcSrcMode === 'dp') {
+                    // DP hanya butuh range DP, tidak bergantung LRV/URV PV
+                    if (isFlowMode(fmMode)) {
+                        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
+                        const span = dpRng.urv - dpRng.lrv;
+                        if (span > 0) target = calcClamp(calcDpPctToMa((srcVal - dpRng.lrv) / span), 2.5, 22.5);
+                    }
+                } else if (calcSrcMode === 'pv' && rangeOk) {
+                    target = calcInvertPVtoMA(srcVal, lrv, urv, fmMode);
+                }
+            }
+            const cur = calcToNum(calcEl.mi.value);
+            if (isFinite(target) && (isNaN(cur) || Math.abs(target - cur) > 0.0006)) {
+                calcWriteMa(target);
+                calcDamping.refresh();
+            }
+        }
+        const mA = calcToNum(calcEl.mi.value);
+        const pvData = (!isNaN(mA) && rangeOk) ? calcComputePV(mA, lrv, urv, fmMode) : null;
+        const ok = !!pvData && pvData.valid !== false && isFinite(pvData.result);
+
+        const put = (mode, text) => {
+            const el = calcSrcField(mode);
+            if (!el || document.activeElement === el) return;
+            // kolom SOURCE tidak ditimpa, kecuali kosong (mis. setelah tombol F%)
+            if (mode === calcSrcMode && el.value.trim() !== '') return;
+            if (el.value !== text) el.value = text;
+        };
+        put('pv', ok ? pvData.result.toFixed(2) : '');
+        if (isFlowMode(fmMode)) {
+            let dpText = '';
+            if (!isNaN(mA)) {
+                const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
+                const dpVal = dpRng.lrv + calcMaToDpPct(mA) * (dpRng.urv - dpRng.lrv);
+                if (isFinite(dpVal)) dpText = dpVal.toFixed(2);
+            }
+            put('dp', dpText);
+        }
+    }
+
+    function initSrcMode() {
+        // Ketuk kolom readonly = jadikan SOURCE (pointerdown dulu agar keyboard HP langsung muncul)
+        [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
+            if (!el) return;
+            let selectOnFocus = false, keepSel = false;
+            const take = () => {
+                if (el.disabled || !el.readOnly || !isMaMode(calc$('sm').value)) return false;
+                calcSetSrc(m);
+                return true;
+            };
+            el.addEventListener('pointerdown', () => { if (take()) selectOnFocus = true; });
+            el.addEventListener('focus', () => {
+                if (take() || selectOnFocus) {
+                    el.select();          // langsung blok semua angka -> tinggal ketik nilai baru
+                    keepSel = selectOnFocus;
+                }
+                selectOnFocus = false;
+            });
+            // cegah klik (mouseup) membatalkan blok teks tepat setelah fokus
+            el.addEventListener('mouseup', e => { if (keepSel) { e.preventDefault(); keepSel = false; } });
+            // setelah keluar dari kolom, segarkan nilai turunan / mA
+            el.addEventListener('blur', () => { keepSel = false; calcScheduleUpdate(); });
+        });
+        calcApplySrcUi();
     }
 
     function calcUpdMain() {
@@ -2885,7 +3007,7 @@
         if (!isMaMode(calc$('sm').value)) return;
         calcClearPctButtons();
         if (btn) btn.classList.add('active');
-        calcMaSrc = 'flow';
+        calcSetSrc('ma');
         calcWriteMa(calcFlowTargetToMA(pct, calc$('fm').value));
         calcClearActualPV();
         calcClearActualDP();
@@ -2898,7 +3020,7 @@
             calcScheduleUpdate();
             return;
         }
-        calcMaSrc = 'ma';
+        calcSetSrc('ma');
         calcClearPctButtons();
         calcClearActualPV();
         calcClearActualDP();
@@ -2957,7 +3079,7 @@
         calcCloseUndoSession();
         calcEl.mi.value = target.toFixed(3);
         calcMaSnap = target;
-        calcMaSrc = 'ma';
+        calcSetSrc('ma');
         calcClearPctButtons();
         calcClearActualPV();
         calcClearActualDP();
@@ -2984,7 +3106,7 @@
         const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
         if (isNaN(maTarget)) return;
 
-        calcMaSrc = 'flow';
+        calcSetSrc('pv');
         calcWriteMa(maTarget);
         calcClearActualDP();
         calcClearPctButtons();
@@ -3002,7 +3124,7 @@
         if (!(dpSpan > 0)) return;
 
         const maTarget = calcClamp(calcDpPctToMa((dpVal - dpRng.lrv) / dpSpan), 2.5, 22.5);
-        calcMaSrc = 'dp';
+        calcSetSrc('dp');
         calcWriteMa(maTarget);
         calcClearActualPV();
         calcClearPctButtons();
@@ -3028,6 +3150,10 @@
         if (calc$('gasZRow')) calc$('gasZRow').style.display = (m === 'gs') ? 'flex' : 'none';
         if (calc$('densityCompRow')) calc$('densityCompRow').style.display = (m === 'dn') ? 'flex' : 'none';
         calc$('ff').style.display = isFlow ? 'flex' : 'none';
+        if (!isFlow) {
+            calcClearActualDP();
+            if (calcSrcMode === 'dp') calcSetSrc('ma');
+        }
         calcSyncEjxUi();
         calcSyncGlobalDpUi();
         calcSyncActualDpBox();
@@ -3523,6 +3649,7 @@
             if (e) e.value = '';
         });
         calcResetUndo();
+        calcSrcMode = 'ma';
 
         const defaults = {
             oilBeta: '0.00085', pAtm: '1.01325', flowBasis: 'mass', dpDir: 'uni', leadOhm: '0',
@@ -5438,7 +5565,7 @@
         // konverter tekanan
         convertUnit, swapConvUnit,
         // kalkulator
-        calcSp, calcOnMiInput, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
+        calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
         calcOnParamChange, calcOnCjcChange,
         calcTglS, calcTglF, calcTglP, calcClr,
         toggleEjxFlowFixed, toggleEjxBenchMode,
@@ -5529,6 +5656,7 @@
     initStickyHud();
     initMaStepper();
     initMaUndo();
+    initSrcMode();
     initCopyButtons();
     initLogSyncButton();
     loadTheme();

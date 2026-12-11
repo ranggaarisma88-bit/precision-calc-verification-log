@@ -122,7 +122,7 @@
                         </div>
 
                         <div id="dpInfoLine" class="dp-info-line" style="display:none;">
-                            DP: <span id="dpVal">0.00</span> <span id="dpUnitDisplay">mbar</span>
+                            <span id="dpRawPart">DP: <span id="dpVal">0.00</span> <span id="dpUnitDisplay">mbar</span></span>
                             <span id="cfInfoText" class="dp-cf-text"></span>
                         </div>
                         <div id="aoFlowLine" class="dp-info-line" style="display:none;">
@@ -285,6 +285,14 @@
                         </label>
                     </div>
                     <div class="calc-sim-box">
+                        <div class="calc-src-row" id="srcModeRow">
+                            <span class="calc-src-label">SOURCE</span>
+                            <div class="calc-src-seg" role="group" aria-label="Sumber input simulasi">
+                                <button type="button" class="calc-src-btn active" data-src="ma" onclick="calcSetSrc('ma', true)" aria-pressed="true">mA</button>
+                                <button type="button" class="calc-src-btn" data-src="dp" id="srcBtnDp" onclick="calcSetSrc('dp', true)" aria-pressed="false">DP</button>
+                                <button type="button" class="calc-src-btn" data-src="pv" id="srcBtnPv" onclick="calcSetSrc('pv', true)" aria-pressed="false">PV</button>
+                            </div>
+                        </div>
                         <div class="calc-sim-row calc-sim-row-top">
                             <div class="calc-sim-label">
                                 <span>NAMUR</span>
@@ -292,8 +300,7 @@
                             </div>
                             <div class="calc-sim-input-wrap">
                                 <input type="text" id="mi" placeholder="4.000" step="0.001" oninput="calcSanitizeInput(this);calcOnMiInput()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
-                                <span class="ma-src-tag" id="maSrcTag" hidden></span>
-                                <span class="calc-sim-unit">mA</span>
+                                <span class="calc-sim-unit" id="miUnitLbl">mA</span>
                             </div>
                         </div>
                         <div class="calc-sim-row calc-sim-row-damp" id="dampingContent" style="display:none;">
