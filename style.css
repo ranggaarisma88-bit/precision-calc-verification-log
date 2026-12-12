@@ -717,3 +717,13 @@ button.calc-toggle-mini { background:transparent; border:0; padding:0; font:inhe
 
 /* Pemisah antara header dan isi panel saat dibuka */
 #gDpStdContent { margin-top:10px; padding-top:10px; border-top:1px dashed var(--border2); }
+
+/* ==================== SEJAJARKAN SEMUA TOGGLE SWITCH ==================== */
+.calc-toggle-mini .toggle-status-txt, .flow-switch-btn .flow-switch-txt { width:22px; min-width:22px; text-align:left; }
+.calc-section-title .calc-toggle-mini { margin-right:12px; }
+#adcDacInfoBox .flow-switch-btn { margin-right:3px; }
+#pp .flow-switch-btn { margin-right:-1px; }
+/* Ukuran switch "Alur Konversi" disamakan dengan switch lain */
+.flow-switch-row .flow-switch-track { width:32px; height:17px; }
+.flow-switch-row .flow-switch-knob { width:13px; height:13px; }
+.flow-switch-row .flow-switch-btn.on .flow-switch-knob { transform:translateX(15px); }
