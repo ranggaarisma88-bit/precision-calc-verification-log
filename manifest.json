@@ -1,38 +1,27 @@
 {
-  "id": "./",
-  "name": "E&I - Calibration Tracking System",
-  "short_name": "Cal Track",
-  "description": "Electrical & Instrument Calibration Tracking System",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "background_color": "#141414",
-  "theme_color": "#141414",
-  "orientation": "any",
-  "icons": [
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "maskable"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
-  ]
+    "name": "Signal Converter & Verification Log",
+    "short_name": "Signal Calc",
+    "description": "Professional 4-20 mA Calculator & Calibration Logger",
+    "id": "./",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#0c0d10",
+    "theme_color": "#0c0d10",
+    "orientation": "portrait",
+    "lang": "id",
+    "icons": [
+        {
+            "src": "./icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "./icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        }
+    ]
 }

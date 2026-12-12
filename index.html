@@ -1,1142 +1,1419 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="industrial">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="dark light">
-    <meta name="theme-color" content="#090a0e">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="author" content="RANGGA.A">
+    <title>Signal Converter & Verification Log</title>
+
+    <meta name="theme-color" content="#0c0d10">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black">
-    <meta name="apple-mobile-web-app-title" content="Cal Track">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Signal Converter">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="description" content="Electrical and Instrument Calibration Tracking System">
-    <meta property="og:title" content="E&amp;I - Cal Track">
-    <meta property="og:description" content="Electrical and Instrument Calibration Tracking System">
+    <meta property="og:title" content="Signal Converter & Verification Log">
+    <meta property="og:description" content="Professional Signal Converter & Calibration Logger.">
     <meta property="og:type" content="website">
-    <meta name="application-name" content="Cal Track">
-    <link rel="manifest" href="manifest.json?v=5">
-    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-    <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
-    <link rel="apple-touch-icon" href="icon-192.png">
-    <title>E&amp;I - Cal Track | Calibration Tracking System</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <meta name="twitter:card" content="summary">
+    <meta name="description" content="Professional Signal Converter & Calibration Logger.">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121212'/%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='none' stroke='%23c9a830' stroke-width='1.5'/%3E%3Cpath d='M17.5 6L9.5 17.5H15.5L14 26L22.5 14H16.5L17.5 6Z' fill='%23c9a830'/%3E%3C/svg%3E">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+
     <link rel="stylesheet" href="./style.css">
+    <style>
+        .calc-row { align-items: flex-end; }
+        .calc-sim-row-bottom + .calc-sim-row-bottom { margin-top: 8px; }
+    </style>
 </head>
 <body>
-
-<!-- ==================== LOGIN SCREEN ==================== -->
-<div id="loginScreen">
-    <div class="login-box">
-        <div class="login-emblem" aria-hidden="true">
-            <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
-                <path class="bolt-ring" d="M6.35 17.65A8 8 0 1 1 17.65 17.65" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                <circle class="bolt-node" cx="17.65" cy="17.65" r="1.2" fill="currentColor"/>
-                <path class="bolt-core" d="M13 5.2L7.7 12.6H11.9L10.9 18.8L16.3 11.4H12.1L13 5.2Z" fill="currentColor"/>
-            </svg>
-        </div>
-        <h2 class="login-brand-title"><span class="brand-ei">E&amp;I</span> <span class="brand-cal">Cal</span><span class="brand-track">Track</span></h2>
-        <div class="login-sub">CALIBRATION TRACKING SYSTEM</div>
-        <div class="login-input-wrap">
-            <input type="password" id="codeInput" maxlength="20" placeholder="Enter Code or PIN" autofocus autocomplete="off" aria-label="Enter Engineer Code or Viewer PIN">
-            <button type="button" class="btn-toggle-pass" id="btnTogglePass" aria-label="Show password" aria-pressed="false" title="Show / Hide Code">
-                <svg class="ico-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-                    <circle cx="12" cy="12" r="3"/>
+<div class="app-container">
+    <header class="shared-header">
+        <div class="header-brand-row">
+            <div class="lightning" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10" stroke-opacity="0.35"/>
+                    <polygon points="13 5 7 13 12 13 11 19 17 11 12 11 13 5" fill="currentColor" stroke="none"/>
                 </svg>
-                <svg class="ico-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
-                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
-                    <line x1="1" y1="1" x2="23" y2="23"/>
+            </div>
+            <div class="header-titles">
+                <div class="brand">ELECTRICAL &amp; INSTRUMENT</div>
+                <div class="sub-brand">DEPARTMENT</div>
+            </div>
+        </div>
+        <button class="header-info-btn" onclick="openSpecModal()" title="Technical Specifications" aria-label="Technical Specifications">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M12 16v-4"/>
+                <path d="M12 8h.01"/>
+            </svg>
+        </button>
+    </header>
+
+    <nav class="tab-nav" aria-label="Main Navigation">
+        <button class="tab-btn active" onclick="switchTab('calc')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+            <span>Signal Converter</span>
+        </button>
+        <button class="theme-divider-btn" onclick="toggleThemeMenu()" title="Change Theme" aria-label="Change Theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2"/>
+                <path d="M12 20v2"/>
+                <path d="m4.93 4.93 1.41 1.41"/>
+                <path d="m17.66 17.66 1.41 1.41"/>
+                <path d="M2 12h2"/>
+                <path d="M20 12h2"/>
+                <path d="m6.34 17.66-1.41 1.41"/>
+                <path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+        </button>
+        <button class="tab-btn" onclick="switchTab('log')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+                <path d="m9 14 2 2 4-4"/>
+            </svg>
+            <span>Verification Log</span>
+        </button>
+    </nav>
+
+    <!-- ==================== TAB CALC ==================== -->
+    <div class="tab-content active" id="tab-calc">
+        <div class="calc-layout">
+            <!-- LEFT COLUMN (Primary Readout & Signal I/O) -->
+            <div class="calc-col-main">
+                <!-- 1. FINAL PROCESS VALUE -->
+                <section class="ui-card ui-card-hero">
+                    <div class="calc-section-title calc-section-title--first">Final Process Value</div>
+                    <div class="calc-res-box" id="resBox">
+                        <div class="calc-pv-readout">
+                            <span id="pv_val">0.00</span>
+                            <span id="pv_unit" class="calc-unit-large"></span>
+                        </div>
+
+                        <div class="calc-progress-container" id="progressContainer">
+                            <div id="progressLinear">
+                                <div class="calc-progress-row">
+                                    <div class="calc-progress-bar-bg calc-progress-bar-bg--lg">
+                                        <div id="progressBar" class="calc-progress-bar-fill calc-progress-bar-fill--green"></div>
+                                    </div>
+                                    <span id="pct_display" class="calc-progress-label">0.0%</span>
+                                </div>
+                            </div>
+                            <div id="progressFlow" style="display:none;">
+                                <div class="calc-progress-row calc-progress-row--tight">
+                                    <span class="calc-progress-tag">DP</span>
+                                    <div class="calc-progress-bar-bg calc-progress-bar-bg--sm">
+                                        <div id="dpProgressBar" class="calc-progress-bar-fill calc-progress-bar-fill--blue"></div>
+                                    </div>
+                                    <span id="dpPctDisplay" class="calc-progress-label-small calc-pct-blue">0%</span>
+                                </div>
+                                <div class="calc-progress-row">
+                                    <span class="calc-progress-tag">FLW</span>
+                                    <div class="calc-progress-bar-bg calc-progress-bar-bg--sm">
+                                        <div id="flowProgressBar" class="calc-progress-bar-fill calc-progress-bar-fill--gold"></div>
+                                    </div>
+                                    <span id="flowPctDisplay" class="calc-progress-label-small calc-pct-gold">0%</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="dpInfoLine" class="dp-info-line" style="display:none;">
+                            <span id="dpRawPart">DP: <span id="dpVal">0.00</span> <span id="dpUnitDisplay">mbar</span></span>
+                            <span id="cfInfoText" class="dp-cf-text"></span>
+                        </div>
+                        <div id="aoFlowLine" class="dp-info-line" style="display:none;">
+                            AO mA: <span id="aoFlowVal">4.000</span> mA
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. SENSOR INPUT -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">Sensor Input</div>
+                    <select id="sm" onchange="calcTglS()" class="calc-select calc-select--accent">
+                        <option value="ma">DIRECT 4-20 mA</option>
+                        <option value="ma-rev">REVERSE 20-4 mA</option>
+                        <option value="pt">RTD PT100 IEC 60751</option>
+                        <option value="tk">TC TYPE K NIST</option>
+                        <option value="ts">TC TYPE S NIST</option>
+                    </select>
+
+                    <div id="cjcBox" class="sensor-sub-box" style="display:none;">
+                        <div class="calc-row calc-row--flush">
+                            <div class="calc-col">
+                                <label class="calc-label" for="cjcTemp">CJC Temp (°C)</label>
+                                <input type="text" id="cjcTemp" value="25" oninput="calcSanitizeInput(this);calcOnCjcChange()" placeholder="25" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="leadOhmBox" class="sensor-sub-box" style="display:none;">
+                        <div class="calc-row calc-row--flush">
+                            <div class="calc-col">
+                                <label class="calc-label" for="leadOhm">Lead Resistance (Ω)</label>
+                                <input type="text" id="leadOhm" value="0" oninput="calcSanitizeInput(this);calcOnCjcChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <div class="sensor-range-hint" style="margin-top:4px;">*Isi jika pakai sensor 2-wire (3/4-wire biarkan 0)</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- CALIBRATION BOX -->
+                    <div id="calibBox" class="calib-card" style="display:none;">
+                        <label class="calc-label calib-card-title">
+                            Calibration: <span id="calibUnitLabel" class="text-gold">Unit</span>
+                        </label>
+
+                        <div class="calib-mode-tabs">
+                            <button type="button" id="calibModeTarget" class="ref-mode-btn ref-mode-btn--compact active" onclick="calcSetCalibMode('target')">TARGET °C</button>
+                            <button type="button" id="calibModeSensor" class="ref-mode-btn ref-mode-btn--compact" onclick="calcSetCalibMode('sensor')">SENSOR mV</button>
+                        </div>
+
+                        <div id="calibTargetMode">
+                            <div class="calc-row calc-row--flush">
+                                <div class="calc-col">
+                                    <label class="calc-label" for="calibTarget">Target (°C)</label>
+                                    <input type="text" id="calibTarget" placeholder="Target..." oninput="calcSanitizeInput(this);calcCalibToRaw()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="calibRawOut">Raw Output</label>
+                                    <input type="text" id="calibRawOut" placeholder="--" disabled class="calc-input calc-input--readonly-blue">
+                                </div>
+                            </div>
+                            <div class="sensor-range-hint" id="sensorRangeDisplay"></div>
+                        </div>
+
+                        <div id="calibSensorMode" style="display:none;">
+                            <div class="calc-row calc-row--flush">
+                                <div class="calc-col">
+                                    <label class="calc-label" id="calibSensorInputLabel" for="calibSensorMv">Sensor (mV)</label>
+                                    <input type="text" id="calibSensorMv" placeholder="mV..." oninput="calcSanitizeInput(this);calcMvToTarget()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="calibTempOut">Temp Result</label>
+                                    <input type="text" id="calibTempOut" placeholder="--" disabled class="calc-input calc-input--readonly-green">
+                                </div>
+                            </div>
+                            <div class="sensor-range-hint" id="sensorRangeDisplay2"></div>
+                        </div>
+
+                        <div class="calib-apply-wrap">
+                            <button type="button" class="custom-apply-btn" onclick="calcApplyCalib()">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="20 6 9 17 4 12"/>
+                                </svg>
+                                <span>APPLY TO SENSOR INPUT</span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. PROCESS TRANSMITTER -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">Process Transmitter</div>
+                    <div class="calc-row calc-row--flush">
+                        <div class="calc-col">
+                            <label class="calc-label" for="lrv">LRV</label>
+                            <input type="text" id="lrv" class="calc-input calc-dot-bg" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">
+                        </div>
+                        <div class="calc-col">
+                            <label class="calc-label" for="urv">URV</label>
+                            <input type="text" id="urv" class="calc-input calc-dot-bg" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="100" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">
+                        </div>
+                        <div class="calc-col">
+                            <label class="calc-label" for="unit">UNIT</label>
+                            <input type="text" id="unit" list="unitOptions" class="calc-input calc-dot-bg" oninput="calcOnParamChange()" placeholder="°C" maxlength="8" autocomplete="off">
+                        </div>
+                    </div>
+                    <div id="rangeError" class="calc-error-msg">LRV must be less than URV!</div>
+
+                    <!-- ADC -> MCU (HART) -> DAC -> LOOP OUT -->
+                    <div id="adcDacInfoBox" class="adc-pipeline-box" style="display:none;">
+                        <div class="adc-pipeline-grid">
+                            <div class="adc-stage">
+                                <div class="adc-stage-title adc-stage-title--green">ADC 24B</div>
+                                <div class="adc-stage-val adc-stage-title--green" id="adcValueDisplay">---</div>
+                                <div class="adc-stage-sub">0–16.7M</div>
+                            </div>
+                            <span class="adc-arrow">→</span>
+                            <div class="adc-stage adc-stage--mcu">
+                                <div class="adc-stage-title adc-stage-title--orange adc-mcu-header">
+                                    <span>MCU</span>
+                                    <span class="hart-badge" title="HART FSK Bell 202">
+                                        <svg width="10" height="8" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M1 5c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 5 0"/>
+                                        </svg>
+                                        HART
+                                    </span>
+                                </div>
+                                <div class="adc-stage-val adc-stage-title--orange" id="mcuValueDisplay">---</div>
+                                <div class="adc-stage-sub" id="mcuSubDisplay">Linear+Scale</div>
+                            </div>
+                            <span class="adc-arrow">→</span>
+                            <div class="adc-stage">
+                                <div class="adc-stage-title adc-stage-title--blue">DAC 16B</div>
+                                <div class="adc-stage-val adc-stage-title--blue" id="dacValueDisplay">---</div>
+                                <div class="adc-stage-sub">0–65K</div>
+                            </div>
+                            <span class="adc-arrow">→</span>
+                            <div class="adc-stage">
+                                <div class="adc-stage-title adc-stage-title--gold">LOOP OUT</div>
+                                <div class="adc-stage-val adc-stage-title--gold" id="dacMaDisplay">---</div>
+                                <div class="adc-stage-sub">4–20 mA</div>
+                            </div>
+                        </div>
+                        <div class="hart-strip">
+                            <svg width="12" height="9" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                                <path d="M1 5c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 5 0"/>
+                            </svg>
+                            <span id="hartInfoLine">HART FSK (1200/2200 Hz) ← MCU → Loop</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5. ANALOG & SIMULATION (+ DAMPING ON/OFF) -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">
+                        Analog &amp; Simulation
+                        <label class="calc-toggle-mini calc-toggle-off" id="dampingToggle" onclick="toggleDampingPanel()" title="Damping Simulation (first-order τ)">
+                            <span class="toggle-tag-txt">DAMP</span>
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="dampingToggleLabel">OFF</span>
+                        </label>
+                    </div>
+                    <div class="calc-sim-box">
+                        <div class="calc-src-row" id="srcModeRow">
+                            <span class="calc-src-label">SOURCE</span>
+                            <div class="calc-src-seg" role="group" aria-label="Sumber input simulasi">
+                                <button type="button" class="calc-src-btn active" data-src="ma" onclick="calcSetSrc('ma', true)" aria-pressed="true">mA</button>
+                                <button type="button" class="calc-src-btn" data-src="dp" id="srcBtnDp" onclick="calcSetSrc('dp', true)" aria-pressed="false">DP</button>
+                                <button type="button" class="calc-src-btn" data-src="pv" id="srcBtnPv" onclick="calcSetSrc('pv', true)" aria-pressed="false">PV</button>
+                            </div>
+                        </div>
+                        <div class="calc-sim-row calc-sim-row-top">
+                            <div class="calc-sim-label">
+                                <span>NAMUR</span>
+                                <div class="calc-sim-led normal" id="namurLed"></div>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="mi" placeholder="4.000" step="0.001" oninput="calcSanitizeInput(this);calcOnMiInput()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit" id="miUnitLbl">mA</span>
+                            </div>
+                        </div>
+                        <div class="calc-sim-row calc-sim-row-damp" id="dampingContent" style="display:none;">
+                            <div class="calc-sim-label">
+                                <span>DAMP</span>
+                                <span class="calc-sim-subtag">τ</span>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="damping" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0 = instant" aria-label="Damping time constant τ (sec)" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit">sec</span>
+                            </div>
+                        </div>
+                        <select id="dampingMode" onchange="calcResetDamping()" hidden>
+                            <option value="off">OFF</option>
+                            <option value="on">ON</option>
+                        </select>
+                        <div class="calc-damped-display" id="dampedDisplay"></div>
+                        <div class="calc-sim-row calc-sim-row-bottom" id="actualPVbox">
+                            <div class="calc-sim-label">
+                                <span>ACTUAL</span>
+                                <span class="calc-sim-subtag">PV→mA</span>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="actualPV" placeholder="Input PV..." step="0.01" oninput="calcSanitizeInput(this);calcActualToMA()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit" id="actualUnitLbl">°C</span>
+                            </div>
+                        </div>
+                        <div class="calc-sim-row calc-sim-row-bottom" id="actualDPbox" style="display:none;">
+                            <div class="calc-sim-label">
+                                <span>ACTUAL</span>
+                                <span class="calc-sim-subtag">DP→mA</span>
+                            </div>
+                            <div class="calc-sim-input-wrap">
+                                <input type="text" id="actualDP" placeholder="Input DP..." step="0.01" oninput="calcSanitizeInput(this);calcActualDPToMA()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                <span class="calc-sim-unit" id="actualDpUnitLbl">mbar</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="calc-btn-grid" id="btnGrid"></div>
+                </section>
+            </div>
+
+            <!-- RIGHT COLUMN (Compensation, Reference & Tools) -->
+            <div class="calc-col-side">
+                <!-- 4. FLOW COMPENSATION -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">Flow Compensation</div>
+                    <select id="fm" onchange="calcTglF()" class="calc-select">
+                        <option value="ln">LINEAR</option>
+                        <option value="dp">DP NO COMP</option>
+                        <option value="ol">OIL THERMAL</option>
+                        <option value="gs">GAS / STEAM (P,T,Z)</option>
+                        <option value="dn">DENSITY COMP (ρ)</option>
+                    </select>
+                    <div id="ca" class="calc-comp-box">
+                        <button type="button" class="flow-pop-open-btn" id="flowPopOpenBtn" onclick="toggleFlowPopup()">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+                            </svg>
+                            <span id="flowPopOpenLabel">ALUR KONVERSI FLOW</span>
+                        </button>
+                        <div id="dpRangeBlock" style="display:none;">
+                            <div class="calc-row">
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpLrv">DP LRV</label>
+                                    <input type="text" id="dpLrv" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpUrv">DP URV</label>
+                                    <input type="text" id="dpUrv" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="100" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpUnit">DP Unit</label>
+                                    <input type="text" id="dpUnit" list="dpUnitOptions" placeholder="mbar" maxlength="8" oninput="calcOnParamChange()" autocomplete="off" class="calc-input">
+                                </div>
+                            </div>
+                            <div class="calc-row">
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpDir">DIRECTION</label>
+                                    <select id="dpDir" onchange="calcOnDpDirChange()" class="calc-select">
+                                        <option value="uni">UNI-DIR</option>
+                                        <option value="bi">BI-DIR</option>
+                                    </select>
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="dpShowMode">DP INFO</label>
+                                    <select id="dpShowMode" onchange="calcOnParamChange()" class="calc-select">
+                                        <option value="off">OFF</option>
+                                        <option value="on">ON</option>
+                                    </select>
+                                </div>
+                                <div class="calc-col">
+                                    <label class="calc-label" for="lfcPct" title="Low-Flow Cutoff (%)">LFC (%)</label>
+                                    <input type="text" id="lfcPct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="ejxFixedBox" class="sensor-sub-box" style="display:none;margin-top:8px;margin-bottom:8px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                <label class="calc-label" style="margin-bottom:0;color:var(--gold);">EJX-MV Basic Flow Calc</label>
+                                <label class="calc-toggle-mini calc-toggle-off" id="ejxFixedToggle" onclick="toggleEjxFlowFixed()">
+                                    <span class="calc-toggle-track-mini"></span>
+                                    <span class="toggle-status-txt" id="ejxFixedToggleLabel">OFF</span>
+                                </label>
+                            </div>
+                            <div id="ejxFixedContent" class="toggle-panel-body" style="display:none;margin-top:8px;">
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="flowCalcFixed">Flow Calc Fixed</label>
+                                        <input type="text" id="flowCalcFixed" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="7610.27" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input calc-input--gold">
+                                    </div>
+                                </div>
+                                <div class="sensor-range-hint" style="margin-top:-4px;margin-bottom:8px;">Q = C × Y × Fa × √(ΔP × (T_base/T_act) × (P_act/P_base) × (Z_base/Z_act)) · ΔP sesuai DP Unit</div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxBaseTemp">Base Temp (°C)</label>
+                                        <input type="text" id="ejxBaseTemp" value="0" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxPBase">Base P (bar·a)</label>
+                                        <input type="text" id="ejxPBase" value="1.01325" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.01325" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxZBase">Base Z (Zb)</label>
+                                        <input type="text" id="ejxZBase" value="1" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxPressType">Static P Type</label>
+                                        <select id="ejxPressType" onchange="calcOnParamChange()" class="calc-select calc-select--sm">
+                                            <option value="gauge">Gauge (+Patm)</option>
+                                            <option value="abs">Absolute (bar·a)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxAdvComp">Y &amp; Fa / PR-EOS</label>
+                                        <select id="ejxAdvComp" onchange="calcOnParamChange()" class="calc-select calc-select--sm">
+                                            <option value="off">OFF (Basic EJX)</option>
+                                            <option value="on">ON (ISO Y·Fa + EOS)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="sensor-range-hint" style="margin-top:-2px;margin-bottom:8px;">Base P &amp; Z_base independen (default 1.01325 bar·a, Zb=1); Patm lokal di kolom Patm</div>
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                    <label class="calc-label" style="margin-bottom:0;color:var(--gold);">Bench Test Mode (SP = DP)</label>
+                                    <label class="calc-toggle-mini calc-toggle-off" id="ejxBenchToggle" onclick="toggleEjxBenchMode()">
+                                        <span class="calc-toggle-track-mini"></span>
+                                        <span class="toggle-status-txt" id="ejxBenchToggleLabel">OFF</span>
+                                    </label>
+                                </div>
+                                <div class="sensor-range-hint" style="margin-top:4px;">ON: Actual P otomatis = SP Offset + DP saat ini (bar·g). Untuk uji pompa tangan, port Low terbuka ke atmosfer.</div>
+                                <div id="ejxSpOffsetRow" class="calc-row" style="display:none;margin-top:8px;">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="ejxSpOffset">SP ZERO OFFSET (BAR)</label>
+                                        <input type="text" id="ejxSpOffset" value="0" step="any" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0.000" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                        <div class="sensor-range-hint" style="margin-top:4px;">Pembacaan SP pada HART saat pompa 0 mbar / atmosfer, misal -0.118</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <select id="ejxFixedMode" style="display:none;">
+                                <option value="off">OFF</option>
+                                <option value="on">ON</option>
+                            </select>
+                            <select id="ejxBenchMode" style="display:none;">
+                                <option value="off">OFF</option>
+                                <option value="on">ON</option>
+                            </select>
+                        </div>
+
+                        <div id="flowBasisRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="flowBasis">Flow Basis</label>
+                                <select id="flowBasis" onchange="calcOnParamChange()" class="calc-select">
+                                    <option value="mass">MASS / STD (√(ρa/ρd))</option>
+                                    <option value="vol">ACTUAL VOL (√(ρd/ρa))</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="tempCompRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="td">Design T (°C)</label>
+                                <input type="text" id="td" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Design" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="ta">Actual T (°C)</label>
+                                <input type="text" id="ta" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Actual" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="oilBetaRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="oilBeta">Thermal Exp β (/°C)</label>
+                                <input type="text" id="oilBeta" value="0.00085" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0.00085" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="go" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="pd">Design P (bar)</label>
+                                <input type="text" id="pd" placeholder="bar" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="pa">Actual P (bar)</label>
+                                <input type="text" id="pa" placeholder="bar" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="gasZRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="zd">Design Z</label>
+                                <input type="text" id="zd" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="za">Actual Z</label>
+                                <input type="text" id="za" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="pAtm">Patm (bar)</label>
+                                <input type="text" id="pAtm" value="1.01325" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="1.01325" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="densityCompRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="rhoD">Design ρd (kg/m³)</label>
+                                <input type="text" id="rhoD" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Design ρ" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="rhoA">Actual ρa (kg/m³)</label>
+                                <input type="text" id="rhoA" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Actual ρ" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="ff" class="calc-row calc-row--flush" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="ffc">Flow Fix (%)</label>
+                                <input type="text" id="ffc" placeholder="100" oninput="calcSanitizeInput(this);calcOnParamChange()" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="ffm">Flow Fix Mode</label>
+                                <select id="ffm" onchange="calcOnParamChange()" class="calc-select">
+                                    <option value="off">OFF</option>
+                                    <option value="on">ON</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- GLOBAL DP STANDARD (ISO 5167 / ASME MFC-3M / ROSEMOUNT 3051SMV / YOKOGAWA EJX910A) -->
+                        <div id="gDpStdBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
+                            <div class="gdp-head">
+                                <div class="gdp-head-text">
+                                    <div class="gdp-head-title">
+                                        <span>Global DP Standard</span>
+                                        <span class="gdp-head-std">(ISO 5167 / 3051SMV)</span>
+                                    </div>
+                                    <div class="gdp-head-tags">
+                                        <span class="gdp-tag">Cd(ReD)</span>
+                                        <span class="gdp-tag">Gas Exp Y</span>
+                                        <span class="gdp-tag">Thermal Fa</span>
+                                        <span class="gdp-tag">PR-EOS</span>
+                                    </div>
+                                </div>
+                                <div class="gdp-head-switch">
+                                    <label class="calc-toggle-mini calc-toggle-off" id="gDpStdToggle" onclick="toggleGlobalDpStd()" title="Global DP Standard ON/OFF">
+                                        <span class="calc-toggle-track-mini"></span>
+                                        <span class="toggle-status-txt" id="gDpStdToggleLabel">OFF</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <select id="gDpStdMode" style="display:none;">
+                                <option value="off">OFF</option>
+                                <option value="on">ON</option>
+                            </select>
+
+                            <div id="gDpStdContent" class="toggle-panel-body" style="display:none;">
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpOutType">Calc Output Mode</label>
+                                        <select id="gDpOutType" onchange="onGlobalDpOutTypeChange()" class="calc-select calc-select--sm">
+                                            <option value="ratio">Ratio Comp (LRV–URV)</option>
+                                            <option value="kgh">Mass Flow (kg/h)</option>
+                                            <option value="th">Mass Flow (t/h)</option>
+                                            <option value="lbh">Mass Flow (lb/h)</option>
+                                            <option value="nm3h">Normal Vol (Nm³/h)</option>
+                                            <option value="sm3h">Standard Vol (Sm³/h)</option>
+                                            <option value="scfm">Standard Vol (SCFM)</option>
+                                            <option value="m3h">Actual Vol (m³/h)</option>
+                                            <option value="gpm">Actual Vol (GPM)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPressType">Static P Type</label>
+                                        <select id="gDpPressType" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="gauge">Gauge (+Patm)</option>
+                                            <option value="abs">Absolute (bar·a)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpElement">Primary Element (ISO 5167 / ASME)</label>
+                                        <select id="gDpElement" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="orifice_flange">Orifice - Flange Taps (ISO 5167-2 / AGA-3)</option>
+                                            <option value="orifice_corner">Orifice - Corner Taps (ISO 5167-2)</option>
+                                            <option value="orifice_dd2">Orifice - D &amp; D/2 Taps (ISO 5167-2)</option>
+                                            <option value="nozzle_isa">ISA 1932 Nozzle (ISO 5167-3)</option>
+                                            <option value="nozzle_lr">Long-Radius Nozzle (ISO 5167-3)</option>
+                                            <option value="venturi_machined">Venturi Machined (ISO 5167-4, Cd 0.995)</option>
+                                            <option value="venturi_cast">Venturi Rough-Cast (ISO 5167-4, Cd 0.984)</option>
+                                            <option value="venturi_welded">Venturi Rough-Welded (ISO 5167-4, Cd 0.985)</option>
+                                            <option value="vcone">V-Cone / Cone Meter (ISO 5167-5)</option>
+                                            <option value="pitot">Averaging Pitot / Annubar (K-Factor)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPipeD">Pipe D (mm)</label>
+                                        <input type="text" id="gDpPipeD" value="102.26" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col" id="gDpBoreWrap">
+                                        <label class="calc-label" id="gDpBoreLbl" for="gDpBoreD">Bore d (mm)</label>
+                                        <input type="text" id="gDpBoreD" value="50" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpCdOverride">Cd / K</label>
+                                        <input type="text" id="gDpCdOverride" placeholder="Auto ISO" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPipeMat">Pipe Mat.</label>
+                                        <select id="gDpPipeMat" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="ss316">316 / 316L SS</option>
+                                            <option value="ss304">304 / 304L SS</option>
+                                            <option value="cs" selected>Carbon Steel</option>
+                                            <option value="crmo">Cr-Mo Alloy</option>
+                                            <option value="monel">Monel 400</option>
+                                            <option value="hastelloy">Hastelloy C276</option>
+                                            <option value="none">None (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpPlateMat">Elem. Mat.</label>
+                                        <select id="gDpPlateMat" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="ss316" selected>316 / 316L SS</option>
+                                            <option value="ss304">304 / 304L SS</option>
+                                            <option value="cs">Carbon Steel</option>
+                                            <option value="crmo">Cr-Mo Alloy</option>
+                                            <option value="monel">Monel 400</option>
+                                            <option value="hastelloy">Hastelloy C276</option>
+                                            <option value="none">None (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpRefTemp">Ref T (°C)</label>
+                                        <input type="text" id="gDpRefTemp" value="20" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpFluid">Fluid Library</label>
+                                        <select id="gDpFluid" onchange="onGlobalDpFluidChange(false)" class="calc-select calc-select--sm">
+                                            <option value="custom">Custom Fluid (Manual / Design)</option>
+                                            <option value="air">Air (Dry)</option>
+                                            <option value="methane">Methane (CH4)</option>
+                                            <option value="natgas">Natural Gas (Typ.)</option>
+                                            <option value="n2">Nitrogen (N2)</option>
+                                            <option value="o2">Oxygen (O2)</option>
+                                            <option value="co2">Carbon Dioxide (CO2)</option>
+                                            <option value="h2">Hydrogen (H2)</option>
+                                            <option value="steam">Steam (H2O Vapor)</option>
+                                            <option value="water">Water (Liquid)</option>
+                                            <option value="diesel">Diesel / Gas Oil</option>
+                                            <option value="crude">Light Crude Oil</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpEosMode">Z &amp; Density Model</label>
+                                        <select id="gDpEosMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="manual">Manual Z / Design</option>
+                                            <option value="pr_eos">Peng-Robinson EOS</option>
+                                            <option value="if97">IAPWS-IF97 (Steam)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpMw">Mw (g/mol)</label>
+                                        <input type="text" id="gDpMw" value="28.9647" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpKappa">κ (Cp/Cv)</label>
+                                        <input type="text" id="gDpKappa" value="1.40" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpMu">Visc. μ (cP)</label>
+                                        <input type="text" id="gDpMu" value="0.0185" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                    </div>
+                                </div>
+
+                                <div id="gDpEosRow" style="display:none;">
+                                    <div class="calc-row">
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpTc">Tc (K)</label>
+                                            <input type="text" id="gDpTc" value="132.53" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpPc">Pc (bar a)</label>
+                                            <input type="text" id="gDpPc" value="37.86" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpOmega">Acentric ω</label>
+                                            <input type="text" id="gDpOmega" value="0.0335" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div id="gDpBaseRow">
+                                    <div class="calc-row">
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpPBase">Base P (bar a)</label>
+                                            <input type="text" id="gDpPBase" value="1.01325" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpTBase">Base T (°C)</label>
+                                            <input type="text" id="gDpTBase" value="0" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                        <div class="calc-col">
+                                            <label class="calc-label" for="gDpZBase">Base Zb</label>
+                                            <input type="text" id="gDpZBase" value="1" oninput="calcSanitizeInput(this);onGlobalDpParamChange()" lang="en" inputmode="decimal" autocomplete="off" class="calc-input">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpExpOn">Gas Exp. Factor Y</label>
+                                        <select id="gDpExpOn" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="on">ON (ISO 5167)</option>
+                                            <option value="off">OFF (Y = 1)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpFaOn">Thermal Exp. Fa</label>
+                                        <select id="gDpFaOn" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="on">ON (ASME/ISO)</option>
+                                            <option value="off">OFF (Fa = 1)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="calc-row calc-row--flush">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpLfcMode">Low Flow Cutoff</label>
+                                        <select id="gDpLfcMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="zero">Zero Drop (Rosemount/EJX)</option>
+                                            <option value="linear">Linear Ramp (Yokogawa)</option>
+                                        </select>
+                                    </div>
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="gDpVcfMode">Liquid Thermal VCF</label>
+                                        <select id="gDpVcfMode" onchange="onGlobalDpParamChange()" class="calc-select calc-select--sm">
+                                            <option value="api">API MPMS 11.1 (Exp)</option>
+                                            <option value="linear">Linear 1/(1+βΔT)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div id="gDpDiagBox" class="gdp-diag"></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 6. PLC REGISTER (TOGGLE) -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">
+                        PLC Register (for education)
+                        <label class="calc-toggle-mini calc-toggle-off" id="plcToggle" onclick="togglePlcPanel()">
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="plcToggleLabel">OFF</span>
+                        </label>
+                    </div>
+                    <div id="plcContent" class="toggle-panel-body" style="display:none;">
+                        <select id="pb" onchange="onPlcSelectChange()" class="calc-select calc-select--blue">
+                            <option value="hi">HIDE</option>
+                            <option value="27648">SIEMENS S7</option>
+                            <option value="32767">ALLEN BRADLEY</option>
+                            <option value="4000">MITSUBISHI FX</option>
+                            <option value="abraw">AB RAW 3277-16383</option>
+                        </select>
+                        <div id="pp" class="calc-plc-panel">
+                            <div id="pr" class="calc-plc-val">0</div>
+                            <div class="plc-range-sub" id="plcRangeDisplay"></div>
+                            <label class="plc-reg-caption">RAW INTEGER REGISTER</label>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 7. REFERENCE TABLE (TOGGLE) -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">
+                        Reference Table
+                        <label class="calc-toggle-mini" id="refTableToggle" onclick="calcToggleRefTable()">
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="refTableLabel">ON</span>
+                        </label>
+                    </div>
+                    <div id="refTableContent" class="toggle-panel-body">
+                        <div class="ref-mode-row">
+                            <button class="ref-mode-btn active" id="refModeCustom" onclick="calcSetRefMode('custom')">CUSTOM</button>
+                            <button class="ref-mode-btn" id="refModeStandard" onclick="calcSetRefMode('standard')">STANDARD</button>
+                        </div>
+                        <div id="customRefPanel">
+                            <div class="calc-row">
+                                <div class="calc-col">
+                                    <label class="calc-label" for="customPointCount">Total Point</label>
+                                    <select id="customPointCount" onchange="calcBuildCustomInputs();calcApplyCustomPoints(true);calcSaveStateDebounced()" class="calc-select calc-select--sm">
+                                        <option value="0" selected>0 Points</option>
+                                        <option value="2">2 Points</option>
+                                        <option value="3">3 Points</option>
+                                        <option value="4">4 Points</option>
+                                        <option value="5">5 Points</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div id="customInputsContainer"></div>
+                            <button class="custom-apply-btn" onclick="calcApplyCustomPoints()">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="20 6 9 17 4 12"/>
+                                </svg>
+                                <span>APPLY</span>
+                            </button>
+                        </div>
+                        <div id="standardRefTable" style="display:none;">
+                            <table class="calc-table">
+                                <thead>
+                                    <tr>
+                                        <th class="calc-th">%</th>
+                                        <th class="calc-th">mA</th>
+                                        <th class="calc-th">RESULT</th>
+                                        <th class="calc-th" id="thRaw" style="display:none">RAW</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tb"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TOOLS DIVIDER -->
+                <hr class="conv-divider">
+
+                <!-- 8. PRESSURE CONVERTER (TOGGLE) -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">
+                        Pressure Converter
+                        <label class="calc-toggle-mini calc-toggle-off" id="convToggle" onclick="togglePressurePanel()">
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="convToggleLabel">OFF</span>
+                        </label>
+                    </div>
+                    <div id="convContent" class="toggle-panel-body" style="display:none;">
+                        <div class="calc-row">
+                            <div class="calc-col-2">
+                                <label class="calc-label" for="convInput">VALUE</label>
+                                <input type="text" id="convInput" oninput="convertUnit()" placeholder="0.00" lang="en" inputmode="decimal" class="calc-input calc-input--gold">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="convFrom">FROM</label>
+                                <select id="convFrom" onchange="convertUnit()" class="calc-select calc-select--gold-left">
+                                    <option value="bar">bar</option>
+                                    <option value="mbar" selected>mbar</option>
+                                    <option value="kPa">kPa</option>
+                                    <option value="Pa">Pa</option>
+                                    <option value="MPa">MPa</option>
+                                    <option value="psi">psi</option>
+                                    <option value="mmHg">mmHg</option>
+                                    <option value="mmH2O">mmH₂O</option>
+                                    <option value="inH2O">inH₂O</option>
+                                    <option value="kgcm2">kg/cm²</option>
+                                    <option value="atm">atm</option>
+                                </select>
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="convTo">TO</label>
+                                <select id="convTo" onchange="convertUnit()" class="calc-select calc-select--gold-left">
+                                    <option value="kPa">kPa</option>
+                                    <option value="bar">bar</option>
+                                    <option value="mbar">mbar</option>
+                                    <option value="Pa">Pa</option>
+                                    <option value="MPa">MPa</option>
+                                    <option value="psi">psi</option>
+                                    <option value="mmHg">mmHg</option>
+                                    <option value="mmH2O">mmH₂O</option>
+                                    <option value="inH2O">inH₂O</option>
+                                    <option value="kgcm2">kg/cm²</option>
+                                    <option value="atm">atm</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="conv-result-box" id="convResultBox">
+                            <span id="convResult" class="conv-result-val">0.00</span>
+                            <span id="convToUnit" class="conv-result-unit">kPa</span>
+                        </div>
+                        <div class="conv-actions">
+                            <button class="conv-btn-swap" onclick="swapConvUnit()">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m17 2 4 4-4 4"/>
+                                    <path d="M3 11v-1a4 4 0 0 1 4-4h14"/>
+                                    <path d="m7 22-4-4 4-4"/>
+                                    <path d="M21 13v1a4 4 0 0 1-4 4H3"/>
+                                </svg>
+                                <span>SWAP</span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 9. OLEOCHEMICAL DENSITY (TOGGLE) -->
+                <section class="ui-card">
+                    <div class="calc-section-title calc-section-title--first">
+                        Oleochemical Density
+                        <label class="calc-toggle-mini calc-toggle-off" id="oleoToggle" onclick="toggleOleoPanel()">
+                            <span class="calc-toggle-track-mini"></span>
+                            <span class="toggle-status-txt" id="oleoToggleLabel">OFF</span>
+                        </label>
+                    </div>
+                    <div id="oleoContent" class="toggle-panel-body" style="display:none;">
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="oleoPreset">Product Preset</label>
+                                <select id="oleoPreset" onchange="applyOleoPreset()" class="calc-select">
+                                    <option value="custom">CUSTOM INPUT</option>
+                                    <option value="cpo">CPO (50°C)</option>
+                                    <option value="rbdpo">RBDPO (50°C)</option>
+                                    <option value="olein">RBD PALM OLEIN (40°C)</option>
+                                    <option value="stearin">RBD PALM STEARIN (60°C)</option>
+                                    <option value="cpko">CPKO / PKO (40°C)</option>
+                                    <option value="fa">FATTY ACID (50°C)</option>
+                                    <option value="fame">FAME / BIODIESEL (40°C)</option>
+                                    <option value="falc">FATTY ALCOHOL (40°C)</option>
+                                    <option value="glyc">GLYCERINE (20°C)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="oleoRhoRef">REF DENSITY (kg/m³)</label>
+                                <input type="text" id="oleoRhoRef" oninput="calcSanitizeInput(this);convertOleoDensity()" placeholder="891.0" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input calc-input--gold">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="oleoCef">CEF (kg/m³·°C)</label>
+                                <input type="text" id="oleoCef" value="0.67" oninput="calcSanitizeInput(this);convertOleoDensity()" placeholder="0.67" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="oleoTRef">T REF (°C)</label>
+                                <input type="text" id="oleoTRef" oninput="calcSanitizeInput(this);convertOleoDensity()" placeholder="50" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="oleoTAct">T ACTUAL (°C)</label>
+                                <input type="text" id="oleoTAct" oninput="calcSanitizeInput(this);convertOleoDensity()" placeholder="Actual" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div class="conv-result-box" id="oleoResultBox">
+                            <span id="oleoResult" class="conv-result-val">0.00</span>
+                            <span id="oleoToUnit" class="conv-result-unit">kg/m³</span>
+                            <span id="oleoSubInfo" class="oleo-sub-info" style="display:none;"></span>
+                        </div>
+                    </div>
+                </section>
+
+                <button class="calc-reset" onclick="calcClr()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                        <path d="M3 3v5h5"/>
+                    </svg>
+                    <span>RESET ALL DATA</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TAB LOG ==================== -->
+    <div class="tab-content" id="tab-log">
+        <div class="log-layout">
+            <!-- LEFT COLUMN (Setup & Data Entry) -->
+            <div class="log-col-main">
+                <section class="ui-card">
+                    <div class="log-section-title log-section-title--first">ADMINISTRATIVE INFO</div>
+                    <input type="text" id="log-tech" placeholder="TECHNICIAN NAME" autocomplete="off" oninput="logSaveSettings()" class="log-input log-input--sans log-mb">
+                    <div class="log-row">
+                        <div class="log-col">
+                            <input type="date" id="log-date" required autocomplete="off" onchange="logSaveSettings()" class="log-input">
+                        </div>
+                        <div class="log-col">
+                            <input type="text" id="log-tag" placeholder="TAG NUMBER" autocomplete="off" oninput="logSaveSettings()" class="log-input">
+                        </div>
+                    </div>
+                    <div class="log-row log-row--flush">
+                        <div class="log-col">
+                            <input type="text" id="log-sn" placeholder="SERIAL NUMBER" autocomplete="off" oninput="logSaveSettings()" class="log-input">
+                        </div>
+                        <div class="log-col">
+                            <input type="text" id="log-area" placeholder="PLANT AREA" autocomplete="off" oninput="logSaveSettings()" class="log-input log-input--sans">
+                        </div>
+                    </div>
+                </section>
+
+                <section class="ui-card">
+                    <div class="log-section-title log-section-title--first">CONFIGURATION</div>
+                    <select id="log-vMode" autocomplete="off" onchange="logChgMode()" class="log-select log-select--accent log-mb">
+                        <option value="ma">TRANSMITTER (4-20 mA)</option>
+                        <option value="pt">RTD PT100 (CVD IEC 60751)</option>
+                        <option value="tk">TC TYPE K (NIST ITS-90)</option>
+                        <option value="ts">TC TYPE S (NIST ITS-90)</option>
+                    </select>
+                    <div class="log-row">
+                        <div class="log-col">
+                            <label class="log-label" for="log-lrv">LRV</label>
+                            <input type="number" inputmode="decimal" id="log-lrv" autocomplete="off" oninput="logUpd();logRecalcAllRows();logDrawChart();logSaveSettings()" class="log-input">
+                        </div>
+                        <div class="log-col">
+                            <label class="log-label" for="log-urv">URV</label>
+                            <input type="number" inputmode="decimal" id="log-urv" autocomplete="off" oninput="logUpd();logRecalcAllRows();logDrawChart();logSaveSettings()" class="log-input">
+                        </div>
+                        <div class="log-col">
+                            <label class="log-label" for="log-unit">UNIT</label>
+                            <input type="text" id="log-unit" list="unitOptions" placeholder="bar" autocomplete="off" oninput="logUpd();logUpdateTolUnit();logSaveSettings()" class="log-input">
+                        </div>
+                    </div>
+                    <div class="log-row" id="log-cjRow" style="display:none;">
+                        <div class="log-col">
+                            <label class="log-label log-label--orange" for="log-coldJunction">COLD JUNCTION °C</label>
+                            <input type="number" inputmode="decimal" id="log-coldJunction" value="" step="0.1" autocomplete="off" oninput="logUpd();logRecalcAllRows();logSaveSettings()" class="log-input log-input--orange" placeholder="25.0">
+                        </div>
+                    </div>
+                    <div class="log-row" id="log-leadRow" style="display:none;">
+                        <div class="log-col">
+                            <label class="log-label log-label--blue" for="log-leadOhm">LEAD RESISTANCE (Ω)</label>
+                            <input type="number" inputmode="decimal" id="log-leadOhm" value="0" step="0.01" autocomplete="off" oninput="logUpd();logRecalcAllRows();logSaveSettings()" class="log-input log-input--blue" placeholder="0.0">
+                        </div>
+                    </div>
+                    <div id="log-validationMsg" class="log-validation-msg">LRV &amp; URV required and URV must be greater than LRV</div>
+                </section>
+
+                <section class="ui-card">
+                    <div class="log-section-title log-section-title--first">TOLERANCE</div>
+                    <div class="log-tol-selector-row">
+                        <div class="log-tol-mode-btn active" id="log-tolModeNone" onclick="logSetTolMode('none')">VERIF ONLY</div>
+                        <div class="log-tol-mode-btn" id="log-tolModeActive" onclick="logSetTolMode('active')">TOLERANCE</div>
+                    </div>
+                    <div class="log-tol-input-row" id="log-tolInputRow" style="display:none;">
+                        <div class="log-tol-input-col">
+                            <label class="log-label" for="log-tolValue">TOLERANCE VALUE</label>
+                            <input type="number" inputmode="decimal" id="log-tolValue" value="" step="any" autocomplete="off" oninput="logRebuildTable();logDrawChart();logSaveSettings()" class="log-input" placeholder="0.00">
+                        </div>
+                        <div class="log-tol-input-col">
+                            <label class="log-label">UNIT (AUTO)</label>
+                            <div class="log-tol-unit-display" id="log-tolUnitDisplay">bar</div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="ui-card">
+                    <div class="log-section-title log-section-title--first">ACTION</div>
+                    <div class="log-work-zone">
+                        <div class="log-state-row">
+                            <div class="log-state-btn found-active" id="log-stateFound" onclick="logSetState('found')">AS FOUND</div>
+                            <div class="log-state-btn" id="log-stateLeft" onclick="logSetState('left')">AS LEFT</div>
+                        </div>
+                        <div class="log-direction-row">
+                            <div class="log-dir-btn active" id="log-dirUp" onclick="logSetDir('up')">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m18 15-6-6-6 6"/>
+                                </svg>
+                                <span>UPSCALE</span>
+                            </div>
+                            <div class="log-dir-btn" id="log-dirDown" onclick="logSetDir('down')">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m6 9 6 6 6-6"/>
+                                </svg>
+                                <span>DOWNSCALE</span>
+                            </div>
+                        </div>
+                        <label class="log-label log-label--gold-left" for="log-actIn">INPUT REFERENCE</label>
+                        <input type="number" inputmode="decimal" id="log-actIn" placeholder="0.00" autocomplete="off" class="log-input log-input--gold" oninput="logUpd()">
+                        <div class="log-ideal-display">
+                            <div id="log-maIdeal" class="log-ideal-val">---</div>
+                            <div id="log-unitIdeal" class="log-ideal-unit"></div>
+                        </div>
+                        <label class="log-label log-label--blue-left" for="log-maMeasured">MEASURED OUTPUT</label>
+                        <input type="number" inputmode="decimal" id="log-maMeasured" placeholder="0.000" step="0.001" autocomplete="off" class="log-input log-input--blue-strong" oninput="logConvLive()">
+                        <div id="log-convOut" class="log-conv-out"></div>
+                        <div id="log-clampMsg" class="log-clamp-msg"></div>
+                        <div id="log-measWarn" class="log-validation-msg log-meas-warn"></div>
+                        <button class="log-btn-add" onclick="logAddLog()">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="10"/>
+                                <path d="M8 12h8"/>
+                                <path d="M12 8v8"/>
+                            </svg>
+                            <span>SAVE DATA POINT</span>
+                        </button>
+                        <button class="log-btn-auto" id="log-btnAuto" onclick="logAutoStep()">AUTO STEP (0%–100%)</button>
+                        <button type="button" class="log-btn-import-ref" id="log-btnImportRef" onclick="logImportRefTable()">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                <polyline points="7 10 12 15 17 10"/>
+                                <line x1="12" y1="15" x2="12" y2="3"/>
+                            </svg>
+                            <span>IMPORT REF TABLE TO LOG</span>
+                        </button>
+                    </div>
+                </section>
+            </div>
+
+            <!-- RIGHT COLUMN (Verification Chart, Log Table & Export) -->
+            <div class="log-col-side">
+                <section class="ui-card">
+                    <div class="log-section-title log-section-title--first">VERIFICATION LOG</div>
+
+                    <div id="log-print-header" style="display:none;">
+                        <div class="print-banner">
+                            <span class="print-banner-title">ELECTRICAL &amp; INSTRUMENT</span>
+                            <span class="print-banner-sub">DEPARTMENT</span>
+                        </div>
+                        <div class="pdf-report-title">INSTRUMENT VERIFICATION REPORT</div>
+                        <div class="print-meta-grid">
+                            <div>
+                                <div class="print-meta-row"><span class="print-meta-key">TECHNICIAN</span><span>: <span id="log-p-tech"></span></span></div>
+                                <div class="print-meta-row"><span class="print-meta-key">TAG NO</span><span>: <span id="log-p-tag"></span></span></div>
+                                <div class="print-meta-row"><span class="print-meta-key">SERIAL NO</span><span>: <span id="log-p-sn"></span></span></div>
+                            </div>
+                            <div>
+                                <div class="print-meta-row"><span class="print-meta-key">DATE</span><span>: <span id="log-p-date"></span></span></div>
+                                <div class="print-meta-row"><span class="print-meta-key">PLANT AREA</span><span>: <span id="log-p-area"></span></span></div>
+                                <div class="print-meta-row"><span class="print-meta-key">RANGE</span><span>: <span id="log-p-range"></span></span></div>
+                            </div>
+                        </div>
+                        <div class="print-tol-box">
+                            <div class="print-tol-label">TOLERANCE LIMIT</div>
+                            <div class="print-tol-value" id="log-p-tolerance"></div>
+                        </div>
+                    </div>
+
+                    <div class="log-error-chart-container" id="log-errorChartBox">
+                        <canvas id="log-errorChart" width="400" height="160"></canvas>
+                        <div class="log-error-legend">
+                            <span><span class="log-legend-dot-up"></span> UP</span>
+                            <span><span class="log-legend-dot-down"></span> DOWN</span>
+                            <span><span class="log-legend-tol-line"></span> TOLERANCE</span>
+                        </div>
+                    </div>
+
+                    <div class="log-table-scroll">
+                        <table class="log-table" id="log-mainTable">
+                            <thead>
+                                <tr>
+                                    <th class="log-th">STATE</th>
+                                    <th class="log-th">DIR</th>
+                                    <th class="log-th" id="log-th-in">INPUT</th>
+                                    <th class="log-th" id="log-th-meas">MEAS</th>
+                                    <th class="log-th" id="log-th-pv">PV</th>
+                                    <th class="log-th" id="log-th-tar">TARGET</th>
+                                    <th class="log-th">ERR</th>
+                                    <th class="log-th">STATUS</th>
+                                    <th class="log-th log-no-print">DEL</th>
+                                </tr>
+                            </thead>
+                            <tbody id="log-logBody"></tbody>
+                        </table>
+                    </div>
+
+                    <div id="log-tableWarn" class="log-validation-msg log-meas-warn"></div>
+                    <div id="log-liveMetrics" class="log-metrics-bar" style="display:none;"></div>
+
+                    <div id="log-print-summary" style="display:none;">
+                        <div class="summary-title">CALIBRATION SUMMARY</div>
+                        <div class="summary-result" id="log-p-summary-result"></div>
+                        <div class="summary-detail" id="log-p-summary-detail"></div>
+                    </div>
+                    <div id="log-print-footer" style="display:none;">Support by : E&amp;I Cal.Team<sup>TM</sup></div>
+                </section>
+
+                <button class="log-btn-print log-no-print" onclick="logSavePdf()">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                        <path d="M12 18v-6"/>
+                        <path d="m9 15 3 3 3-3"/>
+                    </svg>
+                    <span>EXPORT TO PDF</span>
+                </button>
+                <button class="log-btn-clear log-no-print" id="log-btnClear" onclick="logClearLogs()">RESET LOG ONLY</button>
+                <button class="log-btn-reset-all log-no-print" id="log-btnResetAll" onclick="logResetAll()">RESET ALL SETTINGS</button>
+            </div>
+        </div>
+    </div>
+
+    <footer class="shared-signature">
+        <span class="shared-sig-support">designed by</span>
+        <span class="shared-sig-name">necessity</span>
+    </footer>
+</div>
+
+<!-- Flow Conversion Popup -->
+<div class="flow-popup" id="flowPopup" role="dialog" aria-label="Alur Konversi Flow">
+    <div class="flow-popup-header">
+        <span class="flow-popup-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+            </svg>
+            Alur Konversi Flow
+        </span>
+        <button type="button" class="flow-popup-close" onclick="closeFlowPopup()" aria-label="Tutup">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+        </button>
+    </div>
+    <div class="flow-popup-body" id="flowPopupBody"></div>
+</div>
+
+<!-- Theme Popup -->
+<div class="theme-popup" id="themePopup">
+    <div class="theme-popup-title">Select Theme</div>
+    <button onclick="setTheme('industrial')" class="theme-option active" data-theme-btn="industrial">
+        <span class="theme-dot theme-dot--industrial"></span>
+        Industrial Dark
+        <span class="theme-badge">DEFAULT</span>
+    </button>
+    <button onclick="setTheme('oled')" class="theme-option" data-theme-btn="oled">
+        <span class="theme-dot theme-dot--oled"></span>
+        OLED Black
+    </button>
+    <button onclick="setTheme('light')" class="theme-option" data-theme-btn="light">
+        <span class="theme-dot theme-dot--light"></span>
+        Light Mode
+    </button>
+    <button onclick="setTheme('blue')" class="theme-option" data-theme-btn="blue">
+        <span class="theme-dot theme-dot--blue"></span>
+        Blue Night
+    </button>
+    <button onclick="setTheme('carbon')" class="theme-option" data-theme-btn="carbon">
+        <span class="theme-dot theme-dot--carbon"></span>
+        Obsidian Carbon
+        <span class="theme-badge">OLED PRO</span>
+    </button>
+    <button onclick="setTheme('premium')" class="theme-option" data-theme-btn="premium">
+        <span class="theme-dot theme-dot--premium"></span>
+        Premium Class
+    </button>
+</div>
+
+<!-- Modal Spesifikasi -->
+<div class="modal-overlay" id="specModal" onclick="closeSpecModal(event)">
+    <div class="modal-content" onclick="event.stopPropagation()">
+        <div class="modal-header">
+            <span class="modal-title">Technical Specifications (v2.1.0)</span>
+            <button class="modal-close" onclick="closeSpecModal()" aria-label="Close">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                    <line x1="6" y1="6" x2="18" y2="18"/>
                 </svg>
             </button>
         </div>
-        <div class="login-hint">Engineer: Access Code &middot; Viewer: 4-digit PIN</div>
-        <button type="button" class="btn-login" id="btnLogin">SIGN IN</button>
-        <div class="login-error" id="loginError" role="alert">Wrong Code or PIN! Try again.</div>
-    </div>
-</div>
-
-<!-- ==================== MAIN APP ==================== -->
-<div id="mainApp">
-    <div class="offline-badge" id="offlineBadge" role="status">OFFLINE MODE &mdash; Changes saved locally</div>
-    <div class="pending-badge" id="pendingBadge" role="status">PENDING SYNC &mdash; Waiting for connection...</div>
-
-    <div class="container">
-        <!-- TOP APP BAR (ROLLING DOOR DOCK) -->
-        <div class="top-bar-dock" id="topBarDock">
-            <header class="top-bar">
-                <div class="top-bar-left">
-                    <div class="brand-mark" aria-hidden="true">
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
-                            <path class="bolt-ring" d="M6.35 17.65A8 8 0 1 1 17.65 17.65" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-                            <circle class="bolt-node" cx="17.65" cy="17.65" r="1.25" fill="currentColor"/>
-                            <path class="bolt-core" d="M13 5.2L7.7 12.6H11.9L10.9 18.8L16.3 11.4H12.1L13 5.2Z" fill="currentColor"/>
-                        </svg>
-                    </div>
-                    <div class="brand-text">
-                        <div class="brand"><span class="brand-ei">E&amp;I</span> <span class="brand-cal">Cal</span><span class="brand-track">Track</span></div>
-                        <div class="sub">CALIBRATION TRACKING</div>
-                    </div>
-                    <div class="user-badge-mini admin" id="userBadge">ENGINEER</div>
-                </div>
-
-                <nav class="view-tabs" aria-label="View Switcher" id="viewTabs">
-                    <button type="button" class="view-tab active" data-view="all">All</button>
-                    <button type="button" class="view-tab" data-view="overview">Overview</button>
-                    <button type="button" class="view-tab" data-view="list">Instruments</button>
-                </nav>
-
-                <div class="top-bar-right">
-                    <div class="header-time" id="hdrTime" aria-label="Current Time">--:--:--</div>
-                    <button type="button" class="btn-icon-circle" id="btnSettings" title="Settings" aria-label="Settings">
-                        <svg class="ico-theme" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
-                            <circle cx="12" cy="12" r="8.5"/>
-                            <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>
-                        </svg>
-                        <svg class="ico-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="12" cy="12" r="3"/>
-                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                        </svg>
-                    </button>
-                    <button type="button" class="btn-icon-circle danger" id="btnLogout" title="Logout" aria-label="Logout">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-                            <polyline points="16 17 21 12 16 7"/>
-                            <line x1="21" y1="12" x2="9" y2="12"/>
-                        </svg>
-                    </button>
-                </div>
-            </header>
+        <div class="modal-body">
+            <div class="spec-section">4-20 mA Loop</div>
+            <div class="spec-item">NAMUR NE43 (Fault Detection)</div>
+            <div class="spec-item">IEC 60381-1 (Analog Signal Standard)</div>
+            <div class="spec-formula">Linear: PV = LRV + (mA-4)/16 × (URV-LRV)</div>
+            <div class="spec-formula">Reverse: PV = LRV + (20-mA)/16 × (URV-LRV)</div>
+            <div class="spec-section">RTD PT100 (IEC 60751)</div>
+            <div class="spec-item">ITS-90 Callendar-Van Dusen Equation + Lead R</div>
+            <div class="spec-formula">T ≥ 0°C: R = R₀(1 + AT + BT²) + R_lead</div>
+            <div class="spec-formula">T &lt; 0°C: R = R₀(1 + AT + BT² + C(T-100)T³) + R_lead</div>
+            <div class="spec-item-sub">A = 3.9083×10⁻³, B = -5.775×10⁻⁷, C = -4.183×10⁻¹²</div>
+            <div class="spec-item-sub">R ≥ 100Ω: Quadratic; R &lt; 100Ω: Newton-Raphson (50 cycles)</div>
+            <div class="spec-item-sub">Range: -200°C to +850°C</div>
+            <div class="spec-section">TC Type K / S (NIST ITS-90)</div>
+            <div class="spec-item">Type K (-270 to +1372°C) · Type S (-50 to +1768°C)</div>
+            <div class="spec-item">Cold Junction Compensation (CJC) on all TC types</div>
+            <div class="spec-formula">V_meas = E(T_hot) - E(T_cjc)</div>
+            <div class="spec-section">Flow Compensation (ISO 5167 / ASME MFC-3M / AGA-3 / API MPMS)</div>
+            <div class="spec-item">Yokogawa EJX910A &amp; Rosemount 3051SMV Global Flow Engine</div>
+            <div class="spec-formula">Master: q_m = Cd(Re_D) · E · Y · Fa · (π/4)·d² · √(2 · ρ_f · ΔP)</div>
+            <div class="spec-formula">Orifice Cd: Reader-Harris/Gallagher (ISO 5167-2:2003 Flange, Corner, D &amp; D/2 + D&lt;71.12mm)</div>
+            <div class="spec-formula">Nozzle / Venturi / V-Cone: ISO 5167-3 / 5167-4 / 5167-5 &amp; Averaging Pitot (K)</div>
+            <div class="spec-formula">Expansion Y: 1 − (0.351 + 0.256β⁴ + 0.93β⁸)[1 − (P₂/P₁)^(1/κ)] (Orifice)</div>
+            <div class="spec-formula">Thermal Fa: d_f = d₀[1 + α_d(T_f − T_ref)] · D_f = D₀[1 + α_D(T_f − T_ref)]</div>
+            <div class="spec-formula">Real Gas EOS: Peng-Robinson Cubic Z(P,T), ρ_f = (P·Mw)/(Z·R·T) + Wagner-Pruss Steam Check</div>
+            <div class="spec-formula">Base Flow &amp; LFC: Zero Drop (Rosemount/EJX) atau Linear Ramp (Yokogawa: ΔP%/LFC%)</div>
+            <div class="spec-formula">Bi-Dir Flow: Q_norm = sgn(DP_norm) × √|DP_norm| (Zero at ΔP = 0)</div>
+            <div class="spec-formula">Basis: Mass/Std CF = √(ρ_a / ρ_d) · Actual Vol CF = √(ρ_d / ρ_a)</div>
+            <div class="spec-formula">Oil Thermal (API MPMS 11.1): ρ_a/ρ_d = exp[−β·ΔT·(1 + 0.8·β·ΔT)] (atau Linear)</div>
+            <div class="spec-formula">Gas/Steam Ratio: ρ_a/ρ_d = ((T_d+273.15)/(T_a+273.15)) × (P_a_abs/P_d_abs) × (Z_d/Z_a)</div>
+            <div class="spec-item">Yokogawa EJX910A Flow Calculation</div>
+            <div class="spec-formula">EJX-MV Fixed: Q = C × Y × Fa × √(ΔP × (T_base/T_act) × (P_act/P_base) × (Z_base/Z_act))</div>
+            <div class="spec-item-sub">ΔP dipakai langsung sesuai DP Unit · P_base independen (default 1.01325 bar·a)</div>
+            <div class="spec-item-sub">Static P mendukung Gauge (+Patm) maupun Absolute (bar·a)</div>
+            <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = SP Offset + ΔP dalam bar·g</div>
+            <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
+            <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
+            <div class="spec-section">Damping Simulation (Analog &amp; Simulation → DAMP)</div>
+            <div class="spec-item">First-order Low Pass Filter</div>
+            <div class="spec-formula">α = 1 - e^(-Δt/τ)</div>
+            <div class="spec-formula">Output = Prev + α × (Input - Prev)</div>
+            <div class="spec-item-sub">τ = Time Constant (0-60 seconds)</div>
+            <div class="spec-section">PLC Register (For Education)</div>
+            <div class="spec-item">Siemens S7: 0-27648 (16-bit)</div>
+            <div class="spec-item">Allen Bradley: 0-32767 (15-bit)</div>
+            <div class="spec-item">Mitsubishi FX: 0-4000 (12-bit)</div>
+            <div class="spec-item">AB Raw: 3277-16383 (Scaled)</div>
+            <div class="spec-formula">Reg = Round(Pct × MaxRaw)</div>
+            <div class="spec-section">ADC/DAC Type (Education)</div>
+            <div class="spec-item">ADC: Sigma-Delta 24-bit (Sensor Input)</div>
+            <div class="spec-item">DAC: 16-bit (4-20 mA Output)</div>
+            <div class="spec-section">Pressure Converter</div>
+            <div class="spec-item">11 International Units (Bar Basis)</div>
+            <div class="spec-formula">1 bar = 1000 mbar = 100 kPa = 10⁵ Pa = 0.1 MPa</div>
+            <div class="spec-formula">1 bar = 14.5038 psi = 750.062 mmHg (Torr)</div>
+            <div class="spec-formula">1 bar = 10197.16 mmH₂O = 401.463 inH₂O</div>
+            <div class="spec-formula">1 bar = 1.01972 kg/cm² = 0.986923 atm</div>
+            <div class="spec-section">Oleochemical Density</div>
+            <div class="spec-item">MPOB / PORIM &amp; AOCS Temperature Compensation</div>
+            <div class="spec-formula">ρ(T_act) = ρ_ref - CEF × (T_act - T_ref)</div>
+            <div class="spec-formula">ρ_g/cm³ = ρ_kg/m³ ÷ 1000 (1 g/cm³ = 1 kg/L)</div>
+            <div class="spec-item-sub">CEF ≈ 0.67–0.72 kg/(m³·°C) Oils/FAME · 0.62 Glycerine</div>
+            <div class="spec-item-sub">Presets are typical values; adjust per Lab COA</div>
+            <hr class="modal-divider">
+            <div class="modal-footer-note">All calculations based on international standards</div>
         </div>
-
-        <!-- ==================== OVERVIEW SECTION ==================== -->
-        <section id="overviewSection" class="app-section">
-            <div class="target-bar" id="targetBar">
-                <div class="target-item">
-                    <span class="target-label">Total Instruments</span>
-                    <span class="target-value" id="targetTotal">0</span>
-                </div>
-                <div class="target-divider"></div>
-                <div class="target-item">
-                    <span class="target-label">Monthly Target</span>
-                    <span class="target-value" id="targetBulanan">0</span>
-                </div>
-                <div class="target-divider"></div>
-                <div class="target-item actual">
-                    <span class="target-label">Actual This Month</span>
-                    <span class="target-value" id="targetAktual">0</span>
-                </div>
-                <div class="target-divider"></div>
-                <div class="target-item">
-                    <span class="target-label">WO by Month</span>
-                    <span class="target-value" id="targetMingguan">0</span>
-                </div>
-            </div>
-
-            <div class="dash-grid">
-                <div class="dash-card valid clickable" id="cardValid" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">Valid</span><span class="val-pct" id="pctValid">0%</span></div>
-                    <div class="val" id="dashValid">0</div>
-                </div>
-                <div class="dash-card warn clickable" id="cardWarn" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">Approach</span><span class="val-pct" id="pctApproach">0%</span></div>
-                    <div class="val" id="dashApproach">0</div>
-                </div>
-                <div class="dash-card exp clickable" id="cardExp" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">Expired</span><span class="val-pct" id="pctExpired">0%</span></div>
-                    <div class="val" id="dashExpired">0</div>
-                </div>
-                <div class="dash-card pending clickable" id="cardPending" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">Pending</span><span class="val-pct" id="pctPending">0%</span></div>
-                    <div class="val" id="dashPending">0</div>
-                </div>
-                <div class="dash-card printed clickable" id="cardPrinted" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">With WO</span><span class="val-pct" id="pctPrinted">0%</span></div>
-                    <div class="val" id="dashPrinted">0</div>
-                </div>
-                <div class="dash-card unprinted clickable" id="cardUnprinted" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">No WO</span><span class="val-pct" id="pctUnprinted">0%</span></div>
-                    <div class="val" id="dashUnprinted">0</div>
-                </div>
-                <div class="dash-card updated clickable" id="cardUpdated" role="button" tabindex="0">
-                    <div class="dash-card-top"><span class="lbl">Recent</span><span class="val-pct" id="pctUpdated">0%</span></div>
-                    <div class="val" id="dashUpdated">0</div>
-                </div>
-            </div>
-
-            <div class="status-strip">
-                <div class="cloud-sync-bar" id="cloudSyncBar">
-                    <div class="sync-dot synced" id="syncDot"></div>
-                    <span class="sync-status-text synced" id="syncStatusText">Connected</span>
-                    <div class="sync-line synced" id="syncLine"></div>
-                    <span class="sync-time" id="syncTime"></span>
-                    <button type="button" class="btn-sync-manual" id="btnRefresh">
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-                        </svg>
-                        Sync
-                    </button>
-                </div>
-                <div class="backup-info">
-                    <span>Records: <b id="infoJumlah">0</b></span>
-                    <span class="dot-sep">&bull;</span>
-                    <span>Cloud Firestore</span>
-                </div>
-            </div>
-
-            <div class="wo-progress-box">
-                <div class="wo-progress-header">
-                    <span class="wo-label">Work Order Completion</span>
-                    <span class="wo-percent" id="woPercent">0%</span>
-                </div>
-                <div class="wo-progress-bar">
-                    <div class="wo-progress-fill" id="woBar" style="width:0%"></div>
-                </div>
-                <div class="wo-progress-stats">
-                    <span>Done: <b id="woDone" class="stat-green">0</b></span>
-                    <span>Pending: <b id="woPending" class="stat-orange">0</b></span>
-                    <span>Total: <b id="woTotal" class="stat-gold">0</b></span>
-                </div>
-            </div>
-
-            <div class="chart-grid">
-                <div class="chart-box">
-                    <div class="chart-hdr">
-                        <h4>Expiry Schedule by Month</h4>
-                        <span class="chart-hint">Click month to filter</span>
-                    </div>
-                    <div class="chart-canvas-wrap">
-                        <canvas id="chartBulan"></canvas>
-                    </div>
-                </div>
-                <div class="chart-box">
-                    <div class="chart-hdr">
-                        <h4>WO Status</h4>
-                        <span class="chart-hint">Filtered view</span>
-                    </div>
-                    <div class="chart-canvas-wrap">
-                        <canvas id="chartWO"></canvas>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- ==================== INSTRUMENTS SECTION ==================== -->
-        <section id="instrumentsSection" class="app-section">
-            <div class="toolbar-panel">
-                <div class="filter-top">
-                    <div class="search-input-wrap">
-                        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                        </svg>
-                        <input type="text" id="fSearchTag" placeholder="Search Tag No..." autocomplete="off" aria-label="Search Tag Number">
-                        <button type="button" class="search-clear-btn" id="btnClearSearch" title="Clear search" aria-label="Clear search">
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                        </button>
-                    </div>
-                    <select id="fStatus" aria-label="Filter by Status">
-                        <option value="">All Status</option>
-                        <option value="ok">Valid</option>
-                        <option value="warn">Approaching</option>
-                        <option value="exp">Expired</option>
-                        <option value="pending">Pending</option>
-                    </select>
-                    <select id="fPrinted" aria-label="Filter by WO Status">
-                        <option value="">All WO</option>
-                        <option value="yes">With WO</option>
-                        <option value="no">Without WO</option>
-                    </select>
-                    <select id="fBulanCal" aria-label="Filter by Calibration Month"><option value="">Cal Month</option></select>
-                    <select id="fBulanExp" aria-label="Filter by Expiry Month"><option value="">Exp Month</option></select>
-                    <select id="fTahun" aria-label="Filter by Year"><option value="">All Years</option></select>
-
-                    <div class="filter-by-wrapper">
-                        <button type="button" class="btn-filter-by" id="btnFilterBy">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
-                            </svg>
-                            Filter By
-                        </button>
-                        <div class="filter-by-dropdown" id="filterByDropdown">
-                            <div class="filter-by-top-bar">
-                                <span class="filter-by-title">Advanced Filters</span>
-                                <button type="button" class="filter-by-close-btn" id="btnFilterByClose">Close</button>
-                            </div>
-                            <div class="filter-by-group" data-filter-group="wo">
-                                <div class="filter-by-header" data-filter-header="wo">
-                                    <div class="filter-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
-                                    <div class="filter-label">WO Count</div>
-                                    <div class="filter-check"></div>
-                                </div>
-                                <div class="filter-by-sub" data-filter-sub="wo">
-                                    <div class="sub-options" data-sub-options="wo">
-                                        <span class="sub-option" data-value="yes">With WO</span>
-                                        <span class="sub-option" data-value="no">Without WO</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="filter-by-group" data-filter-group="dept">
-                                <div class="filter-by-header" data-filter-header="dept">
-                                    <div class="filter-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/></svg></div>
-                                    <div class="filter-label">Dept / Plant</div>
-                                    <div class="filter-check"></div>
-                                </div>
-                                <div class="filter-by-sub" data-filter-sub="dept">
-                                    <div id="mobileDeptList" class="multi-checkbox-list"></div>
-                                </div>
-                            </div>
-                            <div class="filter-by-group" data-filter-group="section">
-                                <div class="filter-by-header" data-filter-header="section">
-                                    <div class="filter-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></div>
-                                    <div class="filter-label">Section</div>
-                                    <div class="filter-check"></div>
-                                </div>
-                                <div class="filter-by-sub" data-filter-sub="section">
-                                    <div id="mobileSectionList" class="multi-checkbox-list"></div>
-                                </div>
-                            </div>
-                            <div class="filter-by-group" data-filter-group="site">
-                                <div class="filter-by-header" data-filter-header="site">
-                                    <div class="filter-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></div>
-                                    <div class="filter-label">Site</div>
-                                    <div class="filter-check"></div>
-                                </div>
-                                <div class="filter-by-sub" data-filter-sub="site">
-                                    <div id="mobileSiteList" class="multi-checkbox-list"></div>
-                                </div>
-                            </div>
-                            <div class="filter-by-group" data-filter-group="status">
-                                <div class="filter-by-header" data-filter-header="status">
-                                    <div class="filter-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
-                                    <div class="filter-label">Status</div>
-                                    <div class="filter-check"></div>
-                                </div>
-                                <div class="filter-by-sub" data-filter-sub="status">
-                                    <div class="sub-options" data-sub-options="status">
-                                        <span class="sub-option" data-value="ok">Valid</span>
-                                        <span class="sub-option" data-value="warn">Approaching</span>
-                                        <span class="sub-option" data-value="exp">Expired</span>
-                                        <span class="sub-option" data-value="pending">Pending</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <button type="button" class="btn-filter" id="btnResetFilter">Reset</button>
-                    <span class="tag-status" id="tagStatus"></span>
-                </div>
-
-                <div class="filter-date-bar">
-                    <span class="date-bar-title">Calibrated Date Range</span>
-                    <div class="date-field">
-                        <label for="printDari">From</label>
-                        <div class="date-input-combo">
-                            <input type="text" id="printDari" placeholder="DD/MM/YYYY" inputmode="numeric" autocomplete="off">
-                            <input type="date" class="native-date-overlay" id="pickDari" aria-label="Pick start date">
-                            <span class="cal-ico" aria-hidden="true">
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                            </span>
-                        </div>
-                    </div>
-                    <div class="date-field">
-                        <label for="printSampai">To</label>
-                        <div class="date-input-combo">
-                            <input type="text" id="printSampai" placeholder="DD/MM/YYYY" inputmode="numeric" autocomplete="off">
-                            <input type="date" class="native-date-overlay" id="pickSampai" aria-label="Pick end date">
-                            <span class="cal-ico" aria-hidden="true">
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                            </span>
-                        </div>
-                    </div>
-                    <div class="date-quick-actions">
-                        <button type="button" class="btn-date-quick" id="btnDateThisMonth">This Month</button>
-                        <button type="button" class="btn-date-quick clear" id="btnClearDate" style="display:none">Clear</button>
-                    </div>
-                </div>
-
-                <div class="print-actions">
-                    <button type="button" class="btn-sm btn-green" id="btnImport">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                        Import CSV
-                    </button>
-                    <button type="button" class="btn-sm btn-outline" id="btnBackupCSV">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                        Backup CSV
-                    </button>
-                    <button type="button" class="btn-sm btn-gold" id="btnTambah">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        Add Instrument
-                    </button>
-                    <button type="button" class="btn-sm btn-warn" id="btnCekDup">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                        Check Duplicates
-                    </button>
-                    <button type="button" class="btn-print-save" id="btnPrint">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-                        Print / PDF
-                    </button>
-                </div>
-            </div>
-
-            <!-- FILTERED PROGRESS -->
-            <div id="filterProgressBox" class="filter-progress-card" style="display:none">
-                <div class="fp-kicker">FILTERED PROGRESS</div>
-                <div id="lblFilterTitle" class="fp-title">ALL DATA</div>
-                <div class="fp-grid">
-                    <div class="fp-col">
-                        <div class="fp-lbl">COMPLETED</div>
-                        <div id="lblSelesai" class="fp-val ok">0%</div>
-                        <div id="lblSelesaiNum" class="fp-sub">0 Inst</div>
-                    </div>
-                    <div class="fp-sep"></div>
-                    <div class="fp-col">
-                        <div class="fp-lbl">OUTSTANDING</div>
-                        <div id="lblBelum" class="fp-val bad">0%</div>
-                        <div id="lblBelumNum" class="fp-sub">0 Inst</div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="active-filter-chips" id="activeFilterChips" style="display:none"></div>
-
-            <div class="table-controls" id="tableControls">
-                <button type="button" role="switch" aria-checked="true" class="btn-toggle-table is-on" id="btnToggleTable" title="Hide Table" aria-label="Toggle Instruments Table">
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </button>
-                <span class="table-title-lbl" id="tableTitleLbl">INSTRUMENTS TABLE</span>
-                <span id="filterCountBadge" class="filter-count-badge" style="display:none"></span>
-                <span class="table-info-txt" id="tableInfo"></span>
-            </div>
-
-            <div class="card-view" id="cardView"></div>
-            <div class="card-pagination" id="cardPagination"></div>
-
-            <div class="table-wrap">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>No</th>
-                            <th>WO</th>
-                            <th>
-                                <span class="filter-btn" id="fWOStBtn" role="button" tabindex="0">WO Count &#9662;</span>
-                                <div class="filter-dropdown" id="fWOStDropdown"></div>
-                            </th>
-                            <th class="sortable" id="thTag" tabindex="0">Tag No</th>
-                            <th class="sortable th-left" id="thDept" tabindex="0">
-                                <span class="filter-btn" id="fDeptPlantBtn" role="button" tabindex="0">Dept/Plant &#9662;</span>
-                                <div class="filter-dropdown" id="fDeptPlantDropdown"></div>
-                            </th>
-                            <th class="sortable" id="thSec" tabindex="0">
-                                <span class="filter-btn" id="fSectionBtn" role="button" tabindex="0">Section &#9662;</span>
-                                <div class="filter-dropdown" id="fSectionDropdown"></div>
-                            </th>
-                            <th class="sortable" id="thSite" tabindex="0">
-                                <span class="filter-btn" id="fSiteBtn" role="button" tabindex="0">Site &#9662;</span>
-                                <div class="filter-dropdown" id="fSiteDropdown"></div>
-                            </th>
-                            <th class="sortable" id="thPeriod" tabindex="0">
-                                <span class="filter-btn" id="fPeriodBtn" role="button" tabindex="0">Period &#9662;</span>
-                                <div class="filter-dropdown" id="fPeriodDropdown"></div>
-                            </th>
-                            <th class="sortable" id="thTglCal" tabindex="0">Calibrated</th>
-                            <th class="sortable" id="thTglExp" tabindex="0">Expires</th>
-                            <th>
-                                <span class="filter-btn" id="fStatusBtn" role="button" tabindex="0">Status &#9662;</span>
-                                <div class="filter-dropdown" id="fStatusDropdown"></div>
-                            </th>
-                            <th>Range / Tol</th>
-                            <th>Cal Result</th>
-                            <th class="th-left">Remarks</th>
-                            <th>Repair Cal</th>
-                            <th id="thAksi">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="tabelBody">
-                        <tr><td colspan="16" class="empty-state">Loading data...</td></tr>
-                    </tbody>
-                </table>
-            </div>
-            <div class="pagination" id="pagination"></div>
-        </section>
     </div>
 </div>
 
-<button type="button" class="scroll-top-btn" id="scrollTopBtn" title="Scroll to top" aria-label="Scroll to top">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
-</button>
-<div class="search-jump-bubble" id="searchJumpBubble" role="status" aria-live="polite">
-    <button type="button" class="sjb-main" id="btnSearchJump">
-        <span class="sjb-dot" aria-hidden="true"></span>
-        <span class="sjb-text" id="searchJumpText">0 found</span>
-        <span class="sjb-cta" id="searchJumpCta">Open &darr;</span>
+<!-- PWA Install Bubble -->
+<div id="installPWA" class="pwa-install-bubble" role="dialog" aria-label="Install Application">
+    <div class="pwa-install-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor" stroke="none"/>
+        </svg>
+    </div>
+    <div class="pwa-install-text">
+        <div class="pwa-install-title">Install Signal Converter</div>
+        <div class="pwa-install-sub" id="installPwaSub">Akses cepat &amp; mode offline di perangkat</div>
+    </div>
+    <button type="button" id="installPwaBtn" class="pwa-install-btn">INSTALL</button>
+    <button type="button" id="installPwaClose" class="pwa-install-close" aria-label="Tutup">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
     </button>
-    <button type="button" class="sjb-close" id="btnSearchJumpClose" title="Close" aria-label="Close notification">&times;</button>
 </div>
 
-<!-- ==================== MODAL FORM ==================== -->
-<div class="modal-overlay" id="modalForm" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal-box">
-        <h3 id="modalTitle">Input Instrument</h3>
-        <input type="hidden" id="editId">
+<!-- Unit Options Datalist -->
+<datalist id="unitOptions">
+    <option value="°C">
+    <option value="°F">
+    <option value="K">
+    <option value="bar">
+    <option value="mbar">
+    <option value="kPa">
+    <option value="MPa">
+    <option value="psi">
+    <option value="kg/cm²">
+    <option value="mmH₂O">
+    <option value="inH₂O">
+    <option value="mmHg">
+    <option value="m³/h">
+    <option value="Nm³/h">
+    <option value="Sm³/h">
+    <option value="SCFM">
+    <option value="L/min">
+    <option value="L/h">
+    <option value="kg/h">
+    <option value="t/h">
+    <option value="lb/h">
+    <option value="GPM">
+    <option value="%">
+    <option value="mm">
+    <option value="cm">
+    <option value="m">
+    <option value="pH">
+    <option value="ppm">
+    <option value="μS/cm">
+    <option value="Hz">
+    <option value="RPM">
+</datalist>
 
-        <div id="expiredEditBanner" class="expired-edit-banner" style="display:none">
-            <span>This instrument is <b>Expired</b>. Clear old WO before entering a new calibration cycle?</span>
-            <button type="button" class="btn-clear-old-wo" id="btnClearOldWO">Clear Old WO</button>
-        </div>
+<datalist id="dpUnitOptions">
+    <option value="mbar">
+    <option value="bar">
+    <option value="kPa">
+    <option value="Pa">
+    <option value="mmH₂O">
+    <option value="inH₂O">
+    <option value="psi">
+</datalist>
 
-        <!-- SESI 1: IDENTITAS & WORK ORDER -->
-        <div class="modal-section">
-            <div class="modal-section-hdr">
-                <span class="modal-section-num">01</span>
-                <span class="modal-section-title">Instrument &amp; Work Order</span>
-                <span class="modal-section-sub">Primary Info</span>
-            </div>
-            <div class="modal-row">
-                <div class="modal-col">
-                    <label for="mTag">Tag No *</label>
-                    <input type="text" id="mTag" placeholder="PT-001" autocomplete="off">
-                </div>
-                <div class="modal-col">
-                    <label for="mWO">WO No (Optional)</label>
-                    <input type="text" id="mWO" placeholder="118775" autocomplete="off">
-                </div>
-            </div>
-            <div class="wo-check-row">
-                <input type="checkbox" id="mWOPrinted">
-                <label for="mWOPrinted">WO Printed</label>
-            </div>
-        </div>
-
-        <!-- SESI 2: LOKASI & PERIODE -->
-        <div class="modal-section">
-            <div class="modal-section-hdr">
-                <span class="modal-section-num">02</span>
-                <span class="modal-section-title">Location &amp; Period</span>
-                <span class="modal-section-sub">Area &amp; Cycle</span>
-            </div>
-            <div class="modal-row">
-                <div class="modal-col">
-                    <label for="mDeptPlantSelect">Dept / Plant</label>
-                    <select id="mDeptPlantSelect"><option value="">-- Select or type below --</option></select>
-                    <input type="text" id="mDeptPlant" aria-label="New Dept / Plant" placeholder="Or type new" autocomplete="off">
-                </div>
-                <div class="modal-col">
-                    <label for="mSectionSelect">Section</label>
-                    <select id="mSectionSelect"><option value="">-- Select or type below --</option></select>
-                    <input type="text" id="mSection" aria-label="New Section" placeholder="Or type new" autocomplete="off">
-                </div>
-            </div>
-            <div class="modal-row">
-                <div class="modal-col">
-                    <label for="mSite">Site</label>
-                    <input type="text" id="mSite" placeholder="A1" autocomplete="off">
-                </div>
-                <div class="modal-col">
-                    <label for="mPeriod">Calibration Period</label>
-                    <select id="mPeriod">
-                        <option value="6">6 Months</option>
-                        <option value="12" selected>1 Year</option>
-                        <option value="18">1.5 Years</option>
-                        <option value="24">2 Years</option>
-                    </select>
-                </div>
-            </div>
-        </div>
-
-        <!-- SESI 3: JADWAL KALIBRASI -->
-        <div class="modal-section">
-            <div class="modal-section-hdr">
-                <span class="modal-section-num">03</span>
-                <span class="modal-section-title">Calibration Schedule</span>
-                <span class="modal-section-sub">Dates</span>
-            </div>
-            <div class="modal-row">
-                <div class="modal-col">
-                    <label for="mTglCal">Calibration Date (Empty = Pending)</label>
-                    <div class="modal-date-wrap">
-                        <div class="date-input-combo modal-combo">
-                            <input type="text" id="mTglCal" placeholder="DD/MM/YYYY" inputmode="numeric" autocomplete="off">
-                            <input type="date" class="native-date-overlay" id="pickTglCal" aria-label="Pick calibration date">
-                            <span class="cal-ico" aria-hidden="true">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                            </span>
-                        </div>
-                        <button type="button" class="btn-date-today" id="btnTodayCal" title="Fill with today's date">Today</button>
-                    </div>
-                    <span class="field-err" id="mTglCalErr"></span>
-                </div>
-                <div class="modal-col">
-                    <label for="mTglExp">Expiry Date (Auto)</label>
-                    <input type="text" id="mTglExp" class="input-auto-exp" placeholder="Auto" readonly>
-                </div>
-            </div>
-        </div>
-
-        <!-- SESI 4: HASIL KALIBRASI MULTI-TITIK (DENGAN SWITCH OPSIONAL) -->
-        <div class="modal-section" id="calResultSection">
-            <div class="modal-section-hdr cal-switch-hdr is-collapsed" id="calSwitchHdr">
-                <span class="modal-section-num">04</span>
-                <span class="modal-section-title">Calibration Result</span>
-                <span class="cal-switch-badge" id="calSwitchStatus">OFF</span>
-                <button type="button" role="switch" aria-checked="false" class="btn-toggle-table" id="btnToggleCalResult" title="Enable calibration result input" aria-label="Toggle Calibration Result Input">
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </button>
-            </div>
-
-            <div class="cal-res-panel" id="calResPanel" style="display:none">
-                <div class="modal-row">
-                    <div class="modal-col full">
-                        <label for="mCalRangeMin">Range</label>
-                        <div class="cal-range-pair" id="calRangePair">
-                            <input type="text" id="mCalRangeMin" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Range minimum">
-                            <span class="cal-range-sep">to</span>
-                            <input type="text" id="mCalRangeMax" inputmode="decimal" placeholder="10" autocomplete="off" aria-label="Range maximum">
-                        </div>
-                    </div>
-                </div>
-                <div class="modal-row">
-                    <div class="modal-col">
-                        <label for="mCalUnit">Unit (Satuan)</label>
-                        <input type="text" id="mCalUnit" list="calUnitList" placeholder="mA / bar / °C" autocomplete="off">
-                        <datalist id="calUnitList">
-                            <option value="mA">
-                            <option value="bar">
-                            <option value="psi">
-                            <option value="kPa">
-                            <option value="°C">
-                            <option value="V">
-                            <option value="mm">
-                            <option value="%">
-                        </datalist>
-                    </div>
-                    <div class="modal-col">
-                        <label for="mTolerance">Tolerance (&plusmn;)</label>
-                        <input type="text" id="mTolerance" placeholder="0.05" inputmode="decimal" autocomplete="off">
-                    </div>
-                </div>
-
-                <div class="verif-toolbar">
-                    <button type="button" class="btn-verif-mini" id="btnAddCalPt">+ Point</button>
-                    <button type="button" class="btn-verif-mini accent" id="btnPreset3Pt">3-Pt Linear</button>
-                    <button type="button" class="btn-verif-mini accent" id="btnPreset5Pt">5-Pt Linear</button>
-                    <button type="button" class="btn-verif-mini danger" id="btnClearCalPts">Clear</button>
-                </div>
-
-                <div class="verif-edit-wrap">
-                    <table class="verif-edit-table">
-                        <thead>
-                            <tr>
-                                <th>Input (%)</th>
-                                <th>Target</th>
-                                <th>Actual</th>
-                                <th>Err</th>
-                                <th>Status</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody id="calPtsBody"></tbody>
-                    </table>
-                </div>
-
-                <div class="verif-summary-bar">
-                    <div class="vs-item"><span class="vs-lbl">MAX ERR</span><span class="vs-val" id="vsMaxErr">-</span></div>
-                    <div class="vs-item"><span class="vs-lbl">TOLERANCE</span><span class="vs-val" id="vsTol">-</span></div>
-                    <div class="vs-item"><span class="vs-lbl">RESULT</span><span class="vs-val" id="vsResult">-</span></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- SESI 5: REMARKS & REPAIR -->
-        <div class="modal-section">
-            <div class="modal-section-hdr">
-                <span class="modal-section-num">05</span>
-                <span class="modal-section-title">Remarks &amp; Repair</span>
-                <span class="modal-section-sub">Additional Notes</span>
-            </div>
-            <div class="modal-row">
-                <div class="modal-col">
-                    <label for="mKetQuick">Remarks</label>
-                    <select id="mKetQuick">
-                        <option value="">-- Quick Remarks --</option>
-                        <option value="Regular calibration">Regular calibration</option>
-                        <option value="Drift detected - adjusted">Drift detected - adjusted</option>
-                        <option value="Audit requirement">Audit requirement</option>
-                        <option value="Relocation">Relocation</option>
-                        <option value="Incident/Repair">Incident/Repair</option>
-                        <option value="Probe replacement">Probe replacement</option>
-                        <option value="Reading unstable">Reading unstable</option>
-                        <option value="Waiting for user/process">Waiting for user/process</option>
-                        <option value="Not yet calibrated">Not yet calibrated</option>
-                        <option value="Custom...">Custom (type below)</option>
-                    </select>
-                    <input type="text" id="mKet" aria-label="Custom remarks" placeholder="Or type custom remarks" autocomplete="off">
-                </div>
-                <div class="modal-col">
-                    <label for="mRepairCal" class="label-accent-orange">Repair Calibration Date (Optional)</label>
-                    <div class="modal-date-wrap">
-                        <div class="date-input-combo modal-combo">
-                            <input type="text" id="mRepairCal" placeholder="DD/MM/YYYY - Outside schedule" inputmode="numeric" autocomplete="off">
-                            <input type="date" class="native-date-overlay" id="pickRepairCal" aria-label="Pick repair date">
-                            <span class="cal-ico" aria-hidden="true">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                            </span>
-                        </div>
-                        <button type="button" class="btn-date-today" id="btnTodayRepair" title="Fill with today's date">Today</button>
-                    </div>
-                    <span class="field-hint">For maintenance record only; does not affect expiry validity.</span>
-                </div>
-            </div>
-        </div>
-
-        <div class="modal-footer-btns">
-            <button type="button" class="btn-submit" id="btnSimpan">SAVE</button>
-            <button type="button" class="btn-submit btn-secondary" id="btnCancel">CANCEL</button>
-        </div>
-    </div>
-</div>
-
-<!-- ==================== MODAL IMPORT ==================== -->
-<div class="modal-overlay" id="modalImport" role="dialog" aria-modal="true" aria-label="Import CSV">
-    <div class="modal-box modal-sm">
-        <h3>IMPORT CSV</h3>
-        <div class="import-info-box">
-            <b>Expected Header Format:</b><br>
-            <span class="fmt">WO,WO Status,Tag No,Dept/Plant,Section,Site,Period,Calibration Date,Expiry Date,Remarks,Repair Cal</span>
-        </div>
-        <input type="file" id="fileCSV" aria-label="CSV file" accept=".csv">
-        <button type="button" class="btn-submit" id="btnSelectCSV">Select CSV File</button>
-        <button type="button" class="btn-submit btn-secondary" id="btnCloseImport">Close</button>
-    </div>
-</div>
-
-<!-- ==================== MODAL SETTINGS ==================== -->
-<div class="modal-overlay" id="modalSettings" role="dialog" aria-modal="true" aria-label="Settings">
-    <div class="modal-box modal-sm">
-        <h3>Settings</h3>
-        <div class="settings-menu">
-            <div class="settings-row">
-                <span>Auto Logout</span>
-                <select id="autoLogoutSelect" aria-label="Auto Logout">
-                    <option value="5">5 min</option>
-                    <option value="15" selected>15 min</option>
-                    <option value="30">30 min</option>
-                    <option value="60">60 min</option>
-                </select>
-            </div>
-            <div class="settings-row">
-                <span>Recent Period</span>
-                <select id="recentDaysSelect" aria-label="Recent Period">
-                    <option value="7">7 days</option>
-                    <option value="14">14 days</option>
-                    <option value="30" selected>30 days</option>
-                    <option value="60">60 days</option>
-                </select>
-            </div>
-            <div class="settings-row">
-                <span>Theme</span>
-                <select id="themeSelect" aria-label="Theme">
-                    <option value="obsidian">Obsidian Champagne (Default)</option>
-                    <option value="charcoal" selected>Charcoal Pro (Classic)</option>
-                    <option value="dark">Pitch Black (OLED)</option>
-                    <option value="sogan">Batik Sogan</option>
-                    <option value="navy">Slate Navy</option>
-                    <option value="sepia">Warm Sepia</option>
-                    <option value="batik">Batik Indigo</option>
-                </select>
-            </div>
-            <button type="button" id="btnGantiEngineer">Change Engineer Code</button>
-            <button type="button" id="btnGantiViewer">Change Viewer PIN</button>
-            <button type="button" id="btnBackupSettings">Backup CSV</button>
-            <button type="button" id="btnImportSettings">Import CSV</button>
-            <div class="settings-divider"></div>
-            <button type="button" class="warn" id="btnResetWOExpired">Reset WO for Expired Items</button>
-            <button type="button" class="danger" id="btnResetSettings">Danger Zone: Reset All Data</button>
-            <button type="button" class="btn-close-settings" id="btnCloseSettings">Close</button>
-        </div>
-    </div>
-</div>
-
-<!-- ==================== MODAL CHANGE CODE ==================== -->
-<div class="modal-overlay" id="modalGantiCode" role="dialog" aria-modal="true" aria-labelledby="gantiCodeTitle">
-    <div class="modal-box modal-xs">
-        <h3 id="gantiCodeTitle">Change Code / PIN</h3>
-        <div id="rowOldCode" class="modal-row">
-            <div class="modal-col full">
-                <label for="oldCodeInput">Current Code / PIN</label>
-                <input type="password" id="oldCodeInput" maxlength="20" placeholder="******" class="pin-input-large" autocomplete="off">
-            </div>
-        </div>
-        <div class="modal-row">
-            <div class="modal-col full">
-                <label id="labelNewCode" for="newCodeInput">New Code / PIN</label>
-                <input type="password" id="newCodeInput" maxlength="20" placeholder="******" class="pin-input-large" autocomplete="new-password">
-            </div>
-        </div>
-        <div class="modal-row">
-            <div class="modal-col full">
-                <label for="confirmCodeInput">Confirm</label>
-                <input type="password" id="confirmCodeInput" maxlength="20" placeholder="******" class="pin-input-large" autocomplete="new-password">
-            </div>
-        </div>
-        <p id="gantiCodeMsg" class="code-msg"></p>
-        <button type="button" class="btn-submit" id="btnSimpanCode">SAVE</button>
-        <button type="button" class="btn-submit btn-secondary" id="btnCancelCode">Cancel</button>
-    </div>
-</div>
-
-<!-- ==================== MODAL PRINT REPORT ==================== -->
-<div class="modal-overlay" id="modalPrintReport" role="dialog" aria-modal="true" aria-label="Print or Save to PDF">
-    <div class="modal-box print-modal-box">
-        <h3>PRINT OR SAVE TO PDF</h3>
-        <div class="print-summary-box" id="printReportSummary"></div>
-        <div class="print-preview-wrap" id="printPreviewWrap"></div>
-        <div class="print-modal-hint">Use <b>Download PDF</b> to save a ready-to-share landscape A4 report on mobile, APK, or desktop.</div>
-        <div class="print-modal-actions">
-            <button type="button" class="btn-submit" id="btnDownloadPDF">DOWNLOAD PDF (.pdf)</button>
-            <button type="button" class="btn-submit btn-print-outline" id="btnTriggerSystemPrint">SYSTEM PRINT DIALOG</button>
-            <button type="button" class="btn-submit btn-secondary" id="btnClosePrintModal">CLOSE</button>
-        </div>
-    </div>
-</div>
-
-<!-- ==================== MODAL PREVIEW HASIL KALIBRASI ==================== -->
-<div class="modal-overlay" id="modalVerifView" role="dialog" aria-modal="true" aria-labelledby="verifViewTitle">
-    <div class="modal-box modal-sm verif-view-box">
-        <h3 id="verifViewTitle">CALIBRATION RESULT</h3>
-        <div class="verif-view-meta" id="verifViewMeta"></div>
-        <div class="verif-view-table-wrap" id="verifViewTableWrap"></div>
-        <div class="verif-summary-bar" id="verifViewSummary"></div>
-        <button type="button" class="btn-submit btn-secondary" id="btnCloseVerifView" style="margin-top:14px">CLOSE</button>
-    </div>
-</div>
-
-<!-- ==================== MODAL CONFIRM DELETE ==================== -->
-<div class="modal-overlay" id="modalConfirmDelete" role="dialog" aria-modal="true" aria-labelledby="confirmDeleteTitle">
-    <div class="modal-box modal-xs">
-        <h3 id="confirmDeleteTitle">CONFIRM RESET DATA</h3>
-        <div class="dialog-msg danger">
-            This will permanently delete <b>ALL</b> instrument records. Type <b>DELETE</b> below to continue.
-        </div>
-        <div class="modal-row">
-            <div class="modal-col full">
-                <label for="confirmDeleteInput">Type DELETE</label>
-                <input type="text" id="confirmDeleteInput" class="pin-input-large" placeholder="DELETE" autocomplete="off">
-            </div>
-        </div>
-        <div class="modal-footer-btns">
-            <button type="button" class="btn-submit" id="btnExecConfirmDelete" disabled>CONFIRM</button>
-            <button type="button" class="btn-submit btn-secondary" id="btnCancelConfirmDelete">Cancel</button>
-        </div>
-    </div>
-</div>
-
-<script>
-/* Tema Obsidian Champagne.
-   Bagi script.js, Obsidian dan Charcoal Pro sama-sama bernilai "charcoal",
-   jadi script.js tidak perlu diubah. Pembedanya class body.theme-classic. */
-(function(){
-    var KEY = 'ei_caltrack_classic';
-    var OTHERS = ['theme-dark', 'theme-navy', 'theme-sepia', 'theme-batik', 'theme-sogan'];
-    var body = document.body;
-    var sel = document.getElementById('themeSelect');
-    var meta = document.querySelector('meta[name="theme-color"]');
-    if (!sel) return;
-
-    var classic = false;
-    try { classic = localStorage.getItem(KEY) === '1'; } catch (e) {}
-
-    function otherTheme(){
-        return OTHERS.filter(function(c){ return body.classList.contains(c); })[0];
-    }
-    function syncClass(){
-        var other = otherTheme();
-        var want = classic && !other;
-        if (body.classList.contains('theme-classic') !== want) body.classList.toggle('theme-classic', want);
-        if (meta && !other) {
-            var color = classic ? '#121316' : '#090a0e';
-            if (meta.getAttribute('content') !== color) meta.setAttribute('content', color);
-        }
-    }
-    function syncSelect(){
-        syncClass();
-        var other = otherTheme();
-        sel.value = other ? other.replace('theme-', '') : (classic ? 'charcoal' : 'obsidian');
-    }
-    function syncLater(){ setTimeout(syncSelect, 0); }
-
-    /* Fase capture: berjalan sebelum handler milik script.js */
-    document.addEventListener('change', function(e){
-        if (e.target !== sel || !e.isTrusted) return;
-        var picked = sel.value;
-        var isBase = picked === 'obsidian' || picked === 'charcoal';
-        classic = picked === 'charcoal';
-        try { localStorage.setItem(KEY, classic ? '1' : '0'); } catch (err) {}
-        if (isBase) OTHERS.forEach(function(c){ body.classList.remove(c); });
-        body.classList.toggle('theme-classic', classic);
-        if (picked === 'obsidian') sel.value = 'charcoal';
-        if (isBase) syncLater();
-    }, true);
-
-    new MutationObserver(syncClass).observe(body, { attributes: true, attributeFilter: ['class'] });
-    document.addEventListener('DOMContentLoaded', syncLater);
-    window.addEventListener('load', syncLater);
-    var btnSettings = document.getElementById('btnSettings');
-    if (btnSettings) btnSettings.addEventListener('click', syncLater);
-    syncClass();
-})();
-</script>
+<script type="module" src="/src/pdfBridge.ts"></script>
+<script src="./flow-engine.js"></script>
+<script src="./verification-log.js"></script>
 <script src="./script.js"></script>
-<script>
-/* Viewer: tombol Settings hanya berisi Theme -> tampilkan ikon tema (lingkaran setengah isi) */
-(function(){
-    var badge = document.getElementById('userBadge');
-    var btn = document.getElementById('btnSettings');
-    if (!badge || !btn) return;
-    var gear = btn.querySelector('.ico-gear');
-    var theme = btn.querySelector('.ico-theme');
-    function sync(){
-        var viewer = badge.classList.contains('viewer');
-        if (gear) gear.style.display = viewer ? 'none' : '';
-        if (theme) theme.style.display = viewer ? '' : 'none';
-        var label = viewer ? 'Theme' : 'Settings';
-        btn.title = label;
-        btn.setAttribute('aria-label', label);
-    }
-    new MutationObserver(sync).observe(badge, { attributes: true, attributeFilter: ['class'] });
-    sync();
-})();
-</script>
-<script>
-/* Rolling Door Top Bar Dock + Cascading Tuck Effect */
-(function(){
-    var dock = document.getElementById('topBarDock');
-    var bar = document.querySelector('.top-bar'), lastY = 0;
-    if (!bar) return;
-    document.body.dataset.scrollFx = '1';
-
-    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var mainApp = document.getElementById('mainApp');
-    var tuckSel = '.target-bar, .dash-card, .status-strip, .wo-progress-box, .chart-box, .cal-card';
-    var rafId = 0;
-
-    function updateTuck(){
-        rafId = 0;
-        if (!dock || reduceMotion || !mainApp || mainApp.offsetParent === null) return;
-        var dockBottom = dock.getBoundingClientRect().bottom;
-        var els = mainApp.querySelectorAll(tuckSel);
-        var reads = [];
-        for (var i = 0; i < els.length; i++) {
-            var el = els[i];
-            if (el.offsetParent === null) continue;
-            var r = el.getBoundingClientRect();
-            reads.push({ el: el, top: r.top, bottom: r.bottom, height: r.height });
-        }
-        for (var j = 0; j < reads.length; j++) {
-            var item = reads[j];
-            var el = item.el;
-            if (item.top >= dockBottom - 0.5) {
-                if (el.classList.contains('is-tucking')) {
-                    el.classList.remove('is-tucking');
-                    el.style.removeProperty('--tuck');
-                }
-            } else if (item.bottom <= dockBottom) {
-                if (!el.classList.contains('is-tucking')) el.classList.add('is-tucking');
-                if (el.style.getPropertyValue('--tuck') !== '1') el.style.setProperty('--tuck', '1');
-            } else {
-                var rem = item.bottom - dockBottom;
-                var zone = Math.min(Math.max(item.height * 0.85, 24), 74);
-                var p = 1 - Math.max(0, Math.min(1, rem / zone));
-                var val = (p * p).toFixed(3);
-                if (!el.classList.contains('is-tucking')) el.classList.add('is-tucking');
-                el.style.setProperty('--tuck', val);
-            }
-        }
-    }
-
-    function scheduleTuck(){
-        if (!rafId) rafId = requestAnimationFrame(updateTuck);
-    }
-
-    function onScroll(){
-        var y = window.scrollY || document.documentElement.scrollTop || 0;
-        if (dock) dock.classList.toggle('is-docked', y > 0);
-        bar.classList.toggle('is-scrolled', y > 12);
-        bar.classList.toggle('is-scroll-up', y > 12 && y < lastY);
-        lastY = y;
-        scheduleTuck();
-    }
-
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', scheduleTuck, { passive: true });
-
-    if (window.MutationObserver) {
-        var cardView = document.getElementById('cardView');
-        if (cardView) new MutationObserver(scheduleTuck).observe(cardView, { childList: true });
-        if (mainApp) new MutationObserver(scheduleTuck).observe(mainApp, { attributes: true, attributeFilter: ['style'] });
-        ['overviewSection', 'instrumentsSection'].forEach(function(id){
-            var sec = document.getElementById(id);
-            if (sec) new MutationObserver(scheduleTuck).observe(sec, { attributes: true, attributeFilter: ['class'] });
-        });
-    }
-
-    var viewTabs = document.getElementById('viewTabs');
-    if (viewTabs) viewTabs.addEventListener('click', function(){ setTimeout(scheduleTuck, 30); });
-
-    onScroll();
-})();
-</script>
-<script>
-(function(){
-    var ctrl = document.getElementById('tableControls');
-    var wrap = document.querySelector('.table-wrap');
-    var pag  = document.getElementById('pagination');
-    if (!ctrl || !wrap || !pag) return;
-
-    var nav = document.createElement('div');
-    nav.className = 'table-quick-nav';
-    nav.innerHTML =
-        '<div class="tqn-scroll">' +
-            '<button type="button" class="tqn-btn" id="btnTblLeft" title="Geser tabel ke kiri" aria-label="Geser kiri">&#9664;</button>' +
-            '<button type="button" class="tqn-btn" id="btnTblRight" title="Geser tabel ke kanan" aria-label="Geser kanan">&#9654;</button>' +
-        '</div>' +
-        '<div class="tqn-pag" id="paginationTop"></div>';
-    ctrl.appendChild(nav);
-
-    document.getElementById('btnTblLeft').addEventListener('click', function(){
-        wrap.scrollBy({ left: -280, behavior: 'smooth' });
-    });
-    document.getElementById('btnTblRight').addEventListener('click', function(){
-        wrap.scrollBy({ left: 280, behavior: 'smooth' });
-    });
-
-    var pagTop = document.getElementById('paginationTop');
-    function syncPag(){
-        pagTop.innerHTML = '';
-        var items = pag.children;
-        for (var i = 0; i < items.length; i++) {
-            var el = items[i];
-            if (el.tagName === 'BUTTON') {
-                (function(origBtn){
-                    var b = document.createElement('button');
-                    b.type = 'button';
-                    b.className = 'tqn-btn';
-                    b.textContent = origBtn.textContent;
-                    b.disabled = origBtn.disabled;
-                    b.addEventListener('click', function(){ origBtn.click(); });
-                    pagTop.appendChild(b);
-                })(el);
-            } else {
-                var s = document.createElement('span');
-                s.className = el.className || 'tqn-info';
-                s.textContent = el.textContent;
-                pagTop.appendChild(s);
-            }
-        }
-    }
-
-    new MutationObserver(syncPag).observe(pag, { childList: true, subtree: true, characterData: true });
-    syncPag();
-})();
-</script>
-<script>
-(function(){
-    var btnReset = document.getElementById('btnResetSettings');
-    var modal = document.getElementById('modalConfirmDelete');
-    var inp = document.getElementById('confirmDeleteInput');
-    var btnOk = document.getElementById('btnExecConfirmDelete');
-    var btnCancel = document.getElementById('btnCancelConfirmDelete');
-    if (!btnReset || !modal || !inp || !btnOk || !btnCancel) return;
-
-    var allowProceed = false;
-
-    function closeModal(){
-        modal.classList.remove('active');
-        inp.value = '';
-        btnOk.disabled = true;
-    }
-
-    btnReset.addEventListener('click', function(e){
-        if (allowProceed) { allowProceed = false; return; }
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        inp.value = '';
-        btnOk.disabled = true;
-        modal.classList.add('active');
-        setTimeout(function(){ inp.focus(); }, 60);
-    }, true);
-
-    inp.addEventListener('input', function(){
-        btnOk.disabled = inp.value.trim().toUpperCase() !== 'DELETE';
-    });
-
-    btnOk.addEventListener('click', function(){
-        if (inp.value.trim().toUpperCase() !== 'DELETE') return;
-        closeModal();
-        allowProceed = true;
-        btnReset.click();
-    });
-
-    btnCancel.addEventListener('click', closeModal);
-    modal.addEventListener('click', function(e){
-        if (e.target === modal) closeModal();
-    });
-})();
-</script>
-<script>
-(function(){
-    var input = document.getElementById('codeInput');
-    var toggle = document.getElementById('btnTogglePass');
-    var btnLogin = document.getElementById('btnLogin');
-    var errEl = document.getElementById('loginError');
-    var screen = document.getElementById('loginScreen');
-
-    if (input && toggle && !toggle.hasAttribute('onclick')) {
-        var eye = toggle.querySelector('.ico-eye');
-        var eyeOff = toggle.querySelector('.ico-eye-off');
-        toggle.addEventListener('click', function(){
-            var show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            toggle.setAttribute('aria-pressed', String(show));
-            toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-            if (eye) eye.style.display = show ? 'none' : '';
-            if (eyeOff) eyeOff.style.display = show ? '' : 'none';
-        });
-    }
-
-    if (btnLogin && screen) {
-        var resetTimer = null;
-        function stopLoading(){
-            clearTimeout(resetTimer);
-            btnLogin.classList.remove('is-loading');
-            btnLogin.disabled = false;
-            btnLogin.textContent = 'SIGN IN';
-        }
-        btnLogin.addEventListener('click', function(){
-            setTimeout(function(){
-                if (getComputedStyle(screen).display === 'none') return;
-                if (errEl && getComputedStyle(errEl).display !== 'none') return;
-                btnLogin.classList.add('is-loading');
-                btnLogin.disabled = true;
-                btnLogin.textContent = 'SIGNING IN...';
-                clearTimeout(resetTimer);
-                resetTimer = setTimeout(stopLoading, 1500);
-            }, 0);
-        });
-        if (errEl) {
-            new MutationObserver(function(){
-                if (getComputedStyle(errEl).display !== 'none') stopLoading();
-            }).observe(errEl, { attributes: true, attributeFilter: ['style', 'class'] });
-        }
-    }
-})();
-</script>
+<script src="./oleo-density.js"></script>
 </body>
 </html>
