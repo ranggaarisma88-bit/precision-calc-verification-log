@@ -287,6 +287,7 @@ body { font-family:var(--font-sans); background:var(--bg); color:var(--text1); p
 .calc-error-msg { font-size:10.5px; font-weight:600; color:var(--red); text-align:center; margin-top:6px; display:none; }
 
 .calc-toggle-mini { user-select:none; flex-shrink:0; cursor:pointer; display:flex; align-items:center; gap:6px; order:2; margin-left:2px; }
+button.calc-toggle-mini { background:transparent; border:0; padding:0; font:inherit; }
 .toggle-tag-txt { font-size:9px; font-weight:700; color:var(--text3); letter-spacing:0.8px; }
 .toggle-status-txt { font-size:9px; color:var(--text3); letter-spacing:0.6px; min-width:22px; }
 .calc-toggle-track-mini { width:32px; height:17px; background:var(--green); border-radius:9px; position:relative; transition:background 0.25s; display:inline-block; }

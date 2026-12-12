@@ -2781,9 +2781,6 @@ ATURAN SAAT UPGRADE
       .sync-conv-btn{width:100%;padding:9px 10px;margin-bottom:10px;background:var(--gold-tint);border:1px dashed var(--gold);border-radius:10px;color:var(--gold);font-family:var(--font-sans);font-size:10px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .2s;}
       .sync-conv-btn:hover{background:var(--gold);color:var(--active-text);}
       .gdp-box{margin-top:10px;padding:10px;background:var(--surface-alt);border:1px solid var(--border2);border-radius:10px;}
-      .gdp-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;}
-      .gdp-title{font-size:9.5px;font-weight:800;letter-spacing:0.8px;color:var(--gold);text-transform:uppercase;}
-      .gdp-sub{font-size:8.5px;color:var(--text3);margin-top:2px;}
       .gdp-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}
       .gdp-grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px;}
       .gdp-fld{display:flex;flex-direction:column;gap:3px;}
@@ -2877,17 +2874,26 @@ ATURAN SAAT UPGRADE
       box.className = 'gdp-box';
       box.style.display = 'none';
       box.innerHTML =
-        `<div class="gdp-hdr">` +
-          `<div>` +
-            `<div class="gdp-title">Global DP Standard (ISO 5167 / 3051SMV / EJX)</div>` +
-            `<div class="gdp-sub">Cd(ReD) · Gas Exp Y · Thermal Fa · Real-Gas EOS</div>` +
+        `<div class="gdp-head">` +
+          `<div class="gdp-head-text">` +
+            `<div class="gdp-head-title">Global DP Standard</div>` +
+            `<div class="gdp-head-std">ISO 5167 / 3051SMV / EJX</div>` +
+            `<div class="gdp-head-tags">` +
+              `<span class="gdp-tag">Cd(ReD)</span>` +
+              `<span class="gdp-tag">Gas Exp Y</span>` +
+              `<span class="gdp-tag">Thermal Fa</span>` +
+              `<span class="gdp-tag">Real-Gas EOS</span>` +
+            `</div>` +
           `</div>` +
-          `<input type="hidden" id="gDpStdMode" value="off">` +
-          `<button type="button" id="gDpStdToggle" class="calc-toggle calc-toggle-off" onclick="toggleGlobalDpStd()">` +
-            `<span id="gDpStdToggleLabel">OFF</span>` +
-          `</button>` +
+          `<div class="gdp-head-switch">` +
+            `<input type="hidden" id="gDpStdMode" value="off">` +
+            `<button type="button" id="gDpStdToggle" class="calc-toggle-mini calc-toggle-off" onclick="toggleGlobalDpStd()">` +
+              `<span class="calc-toggle-track-mini"></span>` +
+              `<span id="gDpStdToggleLabel" class="toggle-status-txt">OFF</span>` +
+            `</button>` +
+          `</div>` +
         `</div>` +
-        `<div id="gDpStdContent" style="display:none;margin-top:8px;">` +
+        `<div id="gDpStdContent" style="display:none;">` +
           `<div class="gdp-grid2">` +
             gdpSelectField('gDpOutType', 'Calc Output Mode', gdpOptions([
               ['ratio', 'Ratio Comp (LRV–URV)'], ['kgh', 'Mass Flow (kg/h)'], ['th', 'Mass Flow (t/h)'],
