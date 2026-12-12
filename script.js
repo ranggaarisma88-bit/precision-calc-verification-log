@@ -1,5674 +1,6761 @@
-/* ====================================================================
-   script.js - Signal Converter, Global DP Flow & Verification Log
-
-   PETA ISI
-     1 Konstanta          8B Flow engine       17 Log: tabel & ringkasan
-     2 State              9  Damping           18 Log: import & auto step
-     3 Utilitas           10 Tampilan hasil    19 Log: grafik
-     4 Tema & modal       11 Mode & input      20 Log: cetak / PDF
-     5 Konverter tekanan  12 Kalibrasi sensor  20b Popup alur flow
-     6 Matematika sensor  13 Tabel referensi   21 UI tambahan & Global DP
-     7 Simpan & muat      14 Reset             22 PWA
-     8A Termo & ISO 5167  15 Log: pengaturan   23 API publik
-                          16 Log: range & PV   24 Init
-
-   ATURAN SAAT UPGRADE
-   - Semua kode ada di dalam satu fungsi pembungkus (tidak bocor ke global).
-   - Ubah fungsi di tempat aslinya. JANGAN menimpa ulang di akhir file.
-   - Damping (termasuk tombol ON/OFF) hanya diubah di bagian 9.
-   - File lain yang perlu ikut RESET ALL DATA: dengarkan event 'app:reset'.
-     JANGAN membungkus atau menimpa calcClr.
-   - Fungsi baru yang dipanggil dari HTML: daftarkan di PUBLIC_API (bagian 23).
-   - Fitur di file JS terpisah: bungkus juga, lalu pakai window.InstrumentApp.
-   - Kunci localStorage lama dipertahankan agar data pengguna tidak hilang.
-   - Naikkan APP_VERSION (dan versi cache di sw.js) setiap rilis.
-   ==================================================================== */
+/* ==========================================================
+   E&I CAL TRACK - APPLICATION ENGINE
+   SESI 1/6 : Config, Firebase Init, SHA-256, Theme, Helpers,
+              Calibration Result Helpers, Toast & Dialog Modal
+   ----------------------------------------------------------
+   CARA GABUNG:
+   1. Tempel Sesi 1 -> 2 -> 3 -> 4 -> 5 -> 6 berurutan dalam
+      1 file script.js.
+   2. Sesi 1 membuka IIFE, Sesi 6 menutupnya. Jangan dipisah
+      menjadi beberapa tag <script>.
+   ========================================================== */
 (function () {
-    'use strict';
+'use strict';
 
-    if (window.InstrumentApp) return; // cegah script termuat dua kali
+/* ---------- Global State ---------- */
+var isSaving = false;
+var isSyncingPending = false;
+var lastSavedId = null;
+var _duplicateGroups = {};
+var _duplicateTags = [];
+var _lastActivityWrite = 0;
+var _realtimeUnsub = null;
+var _resubTimer = null;
+var _woCleared = false;
 
-    /* ====================================================================
-       1. KONSTANTA
-       ==================================================================== */
-    const APP_VERSION = '2.1.1';
-    const DEFAULT_THEME = 'industrial';
-    const THEME_COLORS = {
-        industrial: '#0c0d10',
-        oled: '#000000',
-        light: '#eef1f6',
-        blue: '#070b14',
-        carbon: '#000000',
-        premium: '#06060a'
-    };
+/* ---------- Firebase Init (Safe Offline Fallback) ---------- */
+var db = null;
+try {
+    if (typeof firebase !== 'undefined') {
+        if (!firebase.apps || !firebase.apps.length) {
+            firebase.initializeApp({
+                apiKey: "AIzaSyC9KPimvuD-1mBXOT3qj1QE6V_NZlsxAAg",
+                authDomain: "cal-track-e215e.firebaseapp.com",
+                projectId: "cal-track-e215e",
+                storageBucket: "cal-track-e215e.firebasestorage.app",
+                messagingSenderId: "278218576584",
+                appId: "1:278218576584:web:5926e1667240eb507d4bfd"
+            });
+        }
+        db = firebase.firestore();
+        db.enablePersistence({ synchronizeTabs: true }).catch(function (e) {
+            console.warn('Persistence error:', e);
+        });
+    }
+} catch (e) {
+    console.warn('Firebase init error:', e);
+}
 
-    const pressureToBar = {
-        bar: 1,
-        mbar: 0.001,
-        kPa: 0.01,
-        Pa: 0.00001,
-        MPa: 10,
-        psi: 0.0689475729,
-        mmHg: 0.00133322387,
-        mmH2O: 0.0000980665,
-        inH2O: 0.0024908891,
-        kgcm2: 0.980665,
-        atm: 1.01325
-    };
+/* ---------- Storage Keys ---------- */
+var LEGACY_ENGINEER_CODE_KEY = 'calTrack_engineerCode';
+var LEGACY_VIEWER_PIN_KEY    = 'calTrack_viewerPin';
+var ENGINEER_HASH_KEY        = 'calTrack_engineerHash';
+var VIEWER_HASH_KEY          = 'calTrack_viewerHash';
+var AUTH_SALT                = 'CalTrack_EI_SHA256_v1:';
+var DEFAULT_ENGINEER_CODE    = 'C4l-Tr4ck!';
+var DEFAULT_VIEWER_PIN       = '0000';
+var ROLE_KEY            = 'calTrack_role';
+var LOGIN_TIME_KEY      = 'calTrack_loginTime';
+var CACHE_KEY           = 'calTrack_cachedData';
+var CACHE_TIME_KEY      = 'calTrack_cacheTime';
+var LAST_DELTA_SYNC_KEY = 'calTrack_lastDeltaSyncMs';
+var LAST_FULL_SYNC_KEY  = 'calTrack_lastFullSyncMs';
+var SAVE_ACK_TIMEOUT    = 8000;
+var THEME_KEY           = 'calTrack_theme';
+var VIEW_MODE_KEY       = 'calTrack_viewMode';
+var CACHE_DURATION      = 48 * 60 * 60 * 1000;
 
-    const DP_UNIT_ALIASES = Object.freeze({
-        bar: pressureToBar.bar,
-        mbar: pressureToBar.mbar,
-        kpa: pressureToBar.kPa,
-        pa: pressureToBar.Pa,
-        mpa: pressureToBar.MPa,
-        psi: pressureToBar.psi,
-        mmhg: pressureToBar.mmHg,
-        torr: pressureToBar.mmHg,
-        mmh2o: pressureToBar.mmH2O,
-        mmaq: pressureToBar.mmH2O,
-        inh2o: pressureToBar.inH2O,
-        inwc: pressureToBar.inH2O,
-        kgcm2: pressureToBar.kgcm2,
-        kgfcm2: pressureToBar.kgcm2,
-        atm: pressureToBar.atm
-    });
+var _rawAutoLogout = parseInt(localStorage.getItem('calTrack_autoLogout'), 10);
+var AUTO_LOGOUT    = isNaN(_rawAutoLogout) ? (15 * 60 * 1000) : _rawAutoLogout;
+var _rawRecentDays = parseInt(localStorage.getItem('calTrack_recentDays'), 10);
+var RECENT_DAYS    = (isNaN(_rawRecentDays) || _rawRecentDays <= 0) ? 30 : _rawRecentDays;
 
-    const FLOW_OUT_UNITS = Object.freeze({
-        kgh: 'kg/h',
-        th: 't/h',
-        lbh: 'lb/h',
-        nm3h: 'Nm³/h',
-        sm3h: 'Sm³/h',
-        scfm: 'SCFM',
-        m3h: 'm³/h',
-        gpm: 'GPM'
-    });
+/* ---------- UI State ---------- */
+var tableVisible   = true;
+var currentPage    = 1;
+var rowsPerPage    = 50;
+var cardPage       = 1;
+var cardPerPage    = 15;
+var logoutInterval = null;
+var clockInterval  = null;
+var sortColumn     = null;
+var sortDirection  = 'asc';
+var allData        = [];
+var chartBulanInstance = null;
+var chartWOInstance    = null;
+var filterCheckboxes = {
+    fWOSt: {}, fDeptPlant: {}, fSection: {},
+    fSite: {}, fPeriod: {}, fStatus: {}
+};
+var settingMode = 'engineer';
 
-    const GLOBAL_DP_FIELD_IDS = [
-        'ejxPBase', 'ejxZBase', 'ejxPressType', 'ejxAdvComp',
-        'gDpStdMode', 'gDpOutType', 'gDpElement', 'gDpPipeD', 'gDpBoreD',
-        'gDpCdOverride', 'gDpPipeMat', 'gDpPlateMat', 'gDpRefTemp',
-        'gDpFluid', 'gDpEosMode', 'gDpMw', 'gDpTc', 'gDpPc', 'gDpOmega',
-        'gDpKappa', 'gDpMu', 'gDpPressType', 'gDpPBase', 'gDpTBase',
-        'gDpZBase', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'
+/* ==========================================================
+   SHA-256 (WebCrypto + Pure JS Fallback)
+   ========================================================== */
+function utf8ToBytes(str) {
+    var s = String(str == null ? '' : str);
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s);
+    var bytes = [];
+    for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        if (c < 0x80) {
+            bytes.push(c);
+        } else if (c < 0x800) {
+            bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+        } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+            var c2 = s.charCodeAt(++i);
+            var cp = 0x10000 + (((c & 0x3ff) << 10) | (c2 & 0x3ff));
+            bytes.push(
+                0xf0 | (cp >> 18),
+                0x80 | ((cp >> 12) & 0x3f),
+                0x80 | ((cp >> 6) & 0x3f),
+                0x80 | (cp & 0x3f)
+            );
+        } else {
+            bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+        }
+    }
+    return new Uint8Array(bytes);
+}
+
+function sha256PureJS(str) {
+    var K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
     ];
-
-    const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
-    const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
-    const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16384;
-    // Siemens S7 4-20 mA: modul tetap membaca di luar 0..27648 (under-range / over-range)
-    const CALC_SIEMENS_UNDER = -4864, CALC_SIEMENS_OVER = 32511;
-    const CALC_NAMUR = { faultLow: 3.6, low: 3.8, high: 20.5, faultHigh: 21.0 };
-    // Undo mA: jendela satu rangkaian perubahan (ms) & toleransi "nilai sama" (mA)
-    const CALC_UNDO_WINDOW_MS = 700, CALC_UNDO_EPS = 0.0005;
-
-    // Konstanta sensor temperatur (IEC 60751 & NIST ITS-90)
-    const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
-    const CALC_TC_S_LOW = [0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8, 3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17, -1.25068871393e-20, 2.71443176145e-24];
-    // NIST ITS-90 Type S: semua rentang memakai pangkat T (bukan T - 1064.18)
-    const CALC_TC_S_MID = [1.32900444085, 3.34509311344e-3, 6.54805192818e-6, -1.64856259209e-9, 1.29989605174e-14];     // 1064.18 .. 1664.5
-    const CALC_TC_S_HIGH = [1.46628232636e2, -2.58430516752e-1, 1.63693574641e-4, -3.30439046987e-8, -9.43223690612e-15]; // 1664.5 .. 1768
-    const CALC_TC_K_LOW = [0.0, 3.94501280250e-2, 2.36223735980e-5, -3.28589067840e-7, -4.99048287770e-9, -6.75090591730e-11, -5.74103274280e-13, -3.10888728940e-15, -1.04516093650e-17, -1.98892668780e-20, -1.63226974860e-23];
-    const CALC_TC_K_HIGH = [-1.76004136860e-2, 3.89212049750e-2, 1.85587700320e-5, -9.94575928740e-8, 3.18409457190e-10, -5.60728448890e-13, 5.60750590590e-16, -3.20207200030e-19, 9.71511471520e-23, -1.21047212750e-26];
-    const CALC_TC_K_HIGH_A = [1.18597600000e-1, -1.18343200000e-4, 1.26968600000e2];
-    const CALC_TC_K_INV_LOW = [0.0, 2.5173462e1, -1.1662878, -1.0833638, -8.9773540e-1, -3.7342377e-1, -8.6632643e-2, -1.0450598e-2, -5.1920577e-4];
-    const CALC_TC_K_INV_MID = [0.0, 2.508355e1, 7.860106e-2, -2.503131e-1, 8.315270e-2, -1.228034e-2, 9.804036e-4, -4.413030e-5, 1.057734e-6, -1.052755e-8];
-    const CALC_TC_K_INV_HIGH = [-1.318058e2, 4.830222e1, -1.646031, 5.464731e-2, -9.650715e-4, 8.802193e-6, -3.110810e-8];
-
-    const CALC_SENSOR_LIMITS = {
-        pt: { minT: -200, maxT: 850, unit: 'Ω' },
-        tk: { minT: -270, maxT: 1372, unit: 'mV' },
-        ts: { minT: -50, maxT: 1768, unit: 'mV' }
-    };
-
-    const logClampMap = {
-        ma: { min: 3.6, max: 21.0, unit: 'mA' },
-        pt: { min: 18.52, max: 390.48, unit: 'Ω' },
-        tk: { min: -6.458, max: 54.886, unit: 'mV' },
-        ts: { min: -0.236, max: 18.693, unit: 'mV' }
-    };
-
-    const LOG_STEPS_UP = [0, 25, 50, 75, 100];
-    const LOG_STEPS_DOWN = [100, 75, 50, 25, 0];
-
-    const CALC_PCT_BUTTONS = {
-        linear: [[0, '0%'], [25, '25%'], [50, '50%'], [75, '75%'], [100, '100%']],
-        // Nilai = % FLOW. Pengkuadratan ke % DP dilakukan di calcFlowTargetToMA
-        flow: [[0, 'F0%'], [25, 'F25%'], [50, 'F50%'], [75, 'F75%'], [100, 'F100%']],
-        flowBi: [[-100, 'F-100%'], [-50, 'F-50%'], [0, 'F0%'], [50, 'F+50%'], [100, 'F+100%']]
-    };
-
-    // Konstanta Global DP Flow (ISO 5167-2/3/4/5, ASME MFC-3M, AGA-3, CODATA 2018)
-    const GAS_CONST_R = 8.314462618; // J / (mol·K)
-    const STD_PATM_BAR = 1.01325;    // bar abs (101.325 kPa)
-
-    // IAPWS-95 Wagner-Pruss saturation curve untuk uap air (0.01 .. 373.946 °C)
-    const STEAM_WAGNER = {
-        tc: 647.096,
-        pc: 220.64, // bar abs
-        a: [-7.85951783, 1.84408259, -11.7866497, 22.6807411, -15.9618719, 1.80122502]
-    };
-
-    // Koefisien ekspansi termal linear rata-rata material (1/°C), ASME MFC-3M / ISO 5167
-    const PIPE_MATERIALS = {
-        ss316:     { label: '316 / 316L SS',  alpha: 16.0e-6 },
-        ss304:     { label: '304 / 304L SS',  alpha: 17.3e-6 },
-        cs:        { label: 'Carbon Steel',   alpha: 11.5e-6 },
-        crmo:      { label: 'Cr-Mo Alloy',    alpha: 12.1e-6 },
-        monel:     { label: 'Monel 400',      alpha: 13.9e-6 },
-        hastelloy: { label: 'Hastelloy C276', alpha: 11.2e-6 },
-        none:      { label: 'None (Fa = 1)',  alpha: 0 }
-    };
-
-    // Elemen primer DP standar global (Yokogawa EJX910A & Rosemount 3051SMV)
-    const DP_ELEMENTS = {
-        orifice_flange:   { label: 'Orifice - Flange Taps (ISO 5167-2 / AGA-3)', type: 'orifice', tap: 'flange' },
-        orifice_corner:   { label: 'Orifice - Corner Taps (ISO 5167-2)',         type: 'orifice', tap: 'corner' },
-        orifice_dd2:      { label: 'Orifice - D & D/2 Taps (ISO 5167-2)',        type: 'orifice', tap: 'dd2' },
-        nozzle_isa:       { label: 'ISA 1932 Nozzle (ISO 5167-3)',               type: 'nozzle',  tap: 'isa' },
-        nozzle_lr:        { label: 'Long-Radius Nozzle (ISO 5167-3)',            type: 'nozzle',  tap: 'lr' },
-        venturi_machined: { label: 'Venturi Machined (ISO 5167-4, Cd 0.995)',    type: 'venturi', cdFixed: 0.995 },
-        venturi_cast:     { label: 'Venturi Rough-Cast (ISO 5167-4, Cd 0.984)',  type: 'venturi', cdFixed: 0.984 },
-        venturi_welded:   { label: 'Venturi Rough-Welded (ISO 5167-4, Cd 0.985)',type: 'venturi', cdFixed: 0.985 },
-        vcone:            { label: 'V-Cone / Cone Meter (ISO 5167-5)',           type: 'vcone',   cdFixed: 0.82 },
-        pitot:            { label: 'Averaging Pitot / Annubar (K-Factor)',       type: 'pitot',   cdFixed: 0.65 }
-    };
-
-    // Batas pemakaian persamaan Cd (D dalam mm). Di luar batas: hasil tetap dihitung + peringatan
-    const ISO_ORIFICE_LIMIT = { std: 'ISO 5167-2', D: [50, 1000], beta: [0.10, 0.75], reMin: b => (b <= 0.56 ? 5000 : 16000 * b * b), reMax: 1e8 };
-    const ISO_LIMITS = {
-        orifice_flange:   ISO_ORIFICE_LIMIT,
-        orifice_corner:   ISO_ORIFICE_LIMIT,
-        orifice_dd2:      ISO_ORIFICE_LIMIT,
-        nozzle_isa:       { std: 'ISO 5167-3', D: [50, 500],  beta: [0.30, 0.80], reMin: b => (b < 0.44 ? 7e4 : 2e4), reMax: 1e7 },
-        nozzle_lr:        { std: 'ISO 5167-3', D: [50, 630],  beta: [0.20, 0.80], reMin: 1e4, reMax: 1e7 },
-        venturi_machined: { std: 'ISO 5167-4', D: [50, 250],  beta: [0.40, 0.75], reMin: 2e5, reMax: 1e6 },
-        venturi_cast:     { std: 'ISO 5167-4', D: [100, 800], beta: [0.30, 0.75], reMin: 2e5, reMax: 2e6 },
-        venturi_welded:   { std: 'ISO 5167-4', D: [200, 1200],beta: [0.40, 0.70], reMin: 2e5, reMax: 2e6 },
-        vcone:            { std: 'ISO 5167-5', D: [50, 500],  beta: [0.45, 0.75], reMin: 8e4, reMax: 1.2e7 }
-    };
-
-    // Pustaka sifat fisik fluida (Reid/Poling/NIST + Peng-Robinson critical constants)
-    const FLUID_LIBRARY = {
-        custom:  { label: 'Custom Fluid (Manual / Design)', phase: 'auto',   mw: 28.9647, tc: 132.53,  pc: 37.86,   omega: 0.0335, kappa: 1.40,  muCp: 0.0185, rhoRef: 840,    tRef: 15, betaOil: 0.00085 },
-        air:     { label: 'Air (Dry)',                      phase: 'gas',    mw: 28.9647, tc: 132.53,  pc: 37.860,  omega: 0.0335, kappa: 1.400, muCp: 0.0185 },
-        methane: { label: 'Methane (CH4)',                  phase: 'gas',    mw: 16.0425, tc: 190.564, pc: 45.992,  omega: 0.0114, kappa: 1.304, muCp: 0.0112 },
-        natgas:  { label: 'Natural Gas (Typ.)',             phase: 'gas',    mw: 17.8000, tc: 201.000, pc: 46.200,  omega: 0.0250, kappa: 1.290, muCp: 0.0115 },
-        n2:      { label: 'Nitrogen (N2)',                  phase: 'gas',    mw: 28.0134, tc: 126.192, pc: 33.958,  omega: 0.0372, kappa: 1.400, muCp: 0.0178 },
-        o2:      { label: 'Oxygen (O2)',                    phase: 'gas',    mw: 31.9988, tc: 154.581, pc: 50.430,  omega: 0.0222, kappa: 1.395, muCp: 0.0206 },
-        co2:     { label: 'Carbon Dioxide (CO2)',           phase: 'gas',    mw: 44.0095, tc: 304.128, pc: 73.773,  omega: 0.2239, kappa: 1.289, muCp: 0.0150 },
-        h2:      { label: 'Hydrogen (H2)',                  phase: 'gas',    mw: 2.01588, tc: 33.145,  pc: 12.964,  omega: -0.219, kappa: 1.405, muCp: 0.0089 },
-        steam:   { label: 'Steam (H2O Vapor)',              phase: 'steam',  mw: 18.0153, tc: 647.096, pc: 220.640, omega: 0.3443, kappa: 1.310, muCp: 0.0135 },
-        water:   { label: 'Water (Liquid)',                 phase: 'liquid', mw: 18.0153, rhoRef: 999.10, tRef: 15, betaOil: 0.00021, muCp: 1.002 },
-        diesel:  { label: 'Diesel / Gas Oil',               phase: 'liquid', mw: 200.0,   rhoRef: 840.00, tRef: 15, betaOil: 0.00085, muCp: 3.000 },
-        crude:   { label: 'Light Crude Oil',                phase: 'liquid', mw: 180.0,   rhoRef: 860.00, tRef: 15, betaOil: 0.00080, muCp: 8.000 }
-    };
-
-
-    /* ====================================================================
-       2. STATE (variabel yang berubah; state damping ada di bagian 9)
-       ==================================================================== */
-    // Kalkulator
-    let calcRefMode = 'custom';
-    let calibMode = 'target';
-    let calcUpdatePending = false;
-    let calcSaveTimer = null;
-    let calcClrArmed = false;
-    let calcClrTimer = null;
-    let flowPopupOpen = false; // status popup alur konversi flow
-
-    // Undo mA: satu langkah, tidak disimpan ke localStorage
-    let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
-    let calcPrevMaOpen = false;  // true selama rangkaian perubahan itu masih berjalan
-    let calcPrevMaTimer = null;
-    let calcSrcMode = 'ma';      // SOURCE aktif: 'ma' | 'dp' | 'pv' (Flow/PV). Kolom lain = hasil hitungan
-    let calcMaSnap = NaN;        // mA terakhir yang diketahui = nilai "sebelum" untuk ketikan berikutnya
-
-    // EJX-MV Bench Test (SP = DP)
-    let ejxBenchActive = false; // true selama mode bench ON
-    let ejxBenchAutoKey = '';   // kunci input terakhir yang mengisi Actual P otomatis
-    let ejxPaBackup = '';       // nilai Actual P manual sebelum mode bench dinyalakan
-
-    // Log verifikasi
-    let logData = [];
-    let logCurrentDir = 'up';
-    let logCurrentState = 'found';
-    let logTolMode = 'none';
-    let logConfirmTimer = null;
-    let logConfirmState = null;
-    let logAutoStepIdx = -1;
-    let logAutoStepActive = false;
-    let logActiveSteps = LOG_STEPS_UP;
-    let logChartRaf = null;
-    let logIsPrinting = false;
-
-    // HUD melayang
-    let hudElement = null;
-    let hudResultOutOfView = false;
-
-
-    /* ====================================================================
-       3. UTILITAS UMUM
-       ==================================================================== */
-    function calc$(id) { return document.getElementById(id); }
-    const log$ = calc$;
-
-    // Elemen yang sering dipakai (script harus dimuat di akhir <body>)
-    const calcEl = {
-        mi: calc$('mi'), pvVal: calc$('pv_val'), pvUnit: calc$('pv_unit'), tb: calc$('tb'),
-        pr: calc$('pr'), pctDisplay: calc$('pct_display'), rangeError: calc$('rangeError'),
-        dampedDisplay: calc$('dampedDisplay'), namurLed: calc$('namurLed'),
-        actualPVbox: calc$('actualPVbox'), actualPV: calc$('actualPV'), actualUnitLbl: calc$('actualUnitLbl'),
-        actualDPbox: calc$('actualDPbox'), actualDP: calc$('actualDP'), actualDpUnitLbl: calc$('actualDpUnitLbl'),
-        btnGrid: calc$('btnGrid'), thRaw: calc$('thRaw')
-    };
-
-    const isMaMode = mode => mode === 'ma' || mode === 'ma-rev';
-    const isTcMode = mode => mode === 'tk' || mode === 'ts';
-    const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs' || fm === 'dn';
-    const isReverseMa = () => calc$('sm')?.value === 'ma-rev';
-
-    const calcMaToDpPct = mA => isReverseMa()
-        ? (CALC_MA_MAX - mA) / CALC_MA_SPAN
-        : (mA - CALC_MA_MIN) / CALC_MA_SPAN;
-
-    const calcDpPctToMa = dpPct =>
-        CALC_MA_MIN + (isReverseMa() ? 1 - dpPct : dpPct) * CALC_MA_SPAN;
-
-    function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
-
-    function calcToNum(s) {
-        if (typeof s !== 'string') s = String(s ?? '');
-        s = s.trim();
-        if (s === '' || s === '-' || s === '.' || s === '-.') return NaN;
-        s = s.replace(/,/g, '.');
-        const v = parseFloat(s);
-        return isNaN(v) ? NaN : v;
-    }
-
-    function escapeHtml(s) {
-        return String(s).replace(/[&<>"']/g, ch => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;'
-        }[ch]));
-    }
-
-    function calcSanitizeInput(el) {
-        let v = el.value;
-        v = v.replace(/,/g, '.');
-        v = v.replace(/[^0-9.\-]/g, '');
-        if (v.includes('-')) {
-            v = (v[0] === '-' ? '-' : '') + v.replace(/-/g, '');
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var raw = utf8ToBytes(str);
+    var origLen = raw.length;
+    var bitLen = origLen * 8;
+    var totalLen = Math.ceil((origLen + 9) / 64) * 64;
+    var msg = new Uint8Array(totalLen);
+    msg.set(raw);
+    msg[origLen] = 0x80;
+    var hi = Math.floor(bitLen / 0x100000000);
+    var lo = bitLen >>> 0;
+    msg[totalLen - 8] = (hi >>> 24) & 0xff;
+    msg[totalLen - 7] = (hi >>> 16) & 0xff;
+    msg[totalLen - 6] = (hi >>> 8) & 0xff;
+    msg[totalLen - 5] = hi & 0xff;
+    msg[totalLen - 4] = (lo >>> 24) & 0xff;
+    msg[totalLen - 3] = (lo >>> 16) & 0xff;
+    msg[totalLen - 2] = (lo >>> 8) & 0xff;
+    msg[totalLen - 1] = lo & 0xff;
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    var w = new Int32Array(64);
+    for (var offset = 0; offset < totalLen; offset += 64) {
+        for (var i = 0; i < 16; i++) {
+            var j = offset + i * 4;
+            w[i] = (msg[j] << 24) | (msg[j + 1] << 16) | (msg[j + 2] << 8) | msg[j + 3];
         }
-        const parts = v.split('.');
-        if (parts.length > 2) {
-            v = parts[0] + '.' + parts.slice(1).join('');
+        for (var i2 = 16; i2 < 64; i2++) {
+            var s0 = rotr(w[i2 - 15], 7) ^ rotr(w[i2 - 15], 18) ^ (w[i2 - 15] >>> 3);
+            var s1 = rotr(w[i2 - 2], 17) ^ rotr(w[i2 - 2], 19) ^ (w[i2 - 2] >>> 10);
+            w[i2] = (w[i2 - 16] + s0 + w[i2 - 7] + s1) | 0;
         }
-        el.value = v;
+        var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (var r = 0; r < 64; r++) {
+            var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            var ch = (e & f) ^ ((~e) & g);
+            var temp1 = (h + S1 + ch + K[r] + w[r]) | 0;
+            var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            var maj = (a & b) ^ (a & c) ^ (b & c);
+            var temp2 = (S0 + maj) | 0;
+            h = g; g = f; f = e; e = (d + temp1) | 0;
+            d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+        }
+        H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0;
+        H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+        H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0;
+        H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
     }
+    var hex = '';
+    for (var k = 0; k < 8; k++) hex += ('00000000' + (H[k] >>> 0).toString(16)).slice(-8);
+    return hex;
+}
 
-    // Buang sisa pembulatan float (0.19999999999999998 -> 0.2) untuk teks rumus
-    function fmtNum(n) { return Number(n.toPrecision(12)); }
-    function fmtSignedTerm(value, digits) {
-        const sign = value >= -0.5 * Math.pow(10, -digits) ? '+' : '-';
-        return `${sign} ${Math.abs(value).toFixed(digits)}`;
+function sha256(str) {
+    var s = String(str == null ? '' : str);
+    if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === 'function') {
+        try {
+            var bytes = utf8ToBytes(s);
+            return window.crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+                var arr = new Uint8Array(buf), hex = '';
+                for (var i = 0; i < arr.length; i++) hex += ('0' + arr[i].toString(16)).slice(-2);
+                return hex;
+            }).catch(function () { return sha256PureJS(s); });
+        } catch (e) { return Promise.resolve(sha256PureJS(s)); }
     }
+    return Promise.resolve(sha256PureJS(s));
+}
 
-    function todayISO() {
-        const t = new Date();
-        return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+function hashSecret(raw) {
+    return sha256(AUTH_SALT + String(raw == null ? '' : raw));
+}
+
+function migrateCredentials() {
+    var tasks = [];
+    var legacyEng = localStorage.getItem(LEGACY_ENGINEER_CODE_KEY);
+    if (legacyEng) {
+        tasks.push(hashSecret(legacyEng).then(function (h) {
+            localStorage.setItem(ENGINEER_HASH_KEY, h);
+            localStorage.removeItem(LEGACY_ENGINEER_CODE_KEY);
+        }));
+    } else if (!localStorage.getItem(ENGINEER_HASH_KEY)) {
+        tasks.push(hashSecret(DEFAULT_ENGINEER_CODE).then(function (h) {
+            localStorage.setItem(ENGINEER_HASH_KEY, h);
+        }));
     }
-
-    // Buka/tutup panel ber-tombol ON/OFF
-    function setPanelOpen(contentId, toggleId, labelId, isOpen) {
-        const content = calc$(contentId), toggle = calc$(toggleId), label = calc$(labelId);
-        if (content) content.style.display = isOpen ? '' : 'none';
-        if (toggle) toggle.classList.toggle('calc-toggle-off', !isOpen);
-        if (label) label.textContent = isOpen ? 'ON' : 'OFF';
+    var legacyView = localStorage.getItem(LEGACY_VIEWER_PIN_KEY);
+    if (legacyView) {
+        tasks.push(hashSecret(legacyView).then(function (h) {
+            localStorage.setItem(VIEWER_HASH_KEY, h);
+            localStorage.removeItem(LEGACY_VIEWER_PIN_KEY);
+        }));
+    } else if (!localStorage.getItem(VIEWER_HASH_KEY)) {
+        tasks.push(hashSecret(DEFAULT_VIEWER_PIN).then(function (h) {
+            localStorage.setItem(VIEWER_HASH_KEY, h);
+        }));
     }
+    return Promise.all(tasks);
+}
+var credentialsReady = migrateCredentials();
 
-    function vibrate(ms) {
-        // Browser menolak getar sebelum halaman pernah disentuh (mis. saat init)
-        if (!navigator.vibrate || (navigator.userActivation && !navigator.userActivation.hasBeenActive)) return;
-        try { navigator.vibrate(ms); } catch (e) {}
+/* ==========================================================
+   SINKRON ENGINEER CODE & VIEWER PIN (FIRESTORE)
+   ========================================================== */
+var AUTH_COLLECTION   = 'settings';
+var AUTH_DOC_ID       = 'auth';
+var AUTH_SYNCED_KEY   = 'calTrack_authSyncedAt';
+var AUTH_LOGIN_WAIT   = 5000;
+var AUTH_SAVE_TIMEOUT = 10000;
+var _authUnsub = null;
+var _authSynced = false;
+var _authDenied = false;
+var _authRemote = null;
+var _authSeeding = false;
+var _authWaiters = [];
+
+function isValidHash(h) {
+    return typeof h === 'string' && /^[0-9a-f]{64}$/.test(h);
+}
+
+function authDocRef() {
+    return db.collection(AUTH_COLLECTION).doc(AUTH_DOC_ID);
+}
+
+function authError(message) {
+    var e = new Error(message);
+    e.isAuthMessage = true;
+    return e;
+}
+
+function applyRemoteAuth(data) {
+    if (isValidHash(data.engineerHash)) localStorage.setItem(ENGINEER_HASH_KEY, data.engineerHash);
+    if (isValidHash(data.viewerHash)) localStorage.setItem(VIEWER_HASH_KEY, data.viewerHash);
+}
+
+function settleAuthWaiters() {
+    var waiters = _authWaiters;
+    _authWaiters = [];
+    waiters.forEach(function (done) { done(); });
+}
+
+function startAuthSync() {
+    if (_authUnsub || !db) return;
+    try {
+        _authUnsub = authDocRef().onSnapshot({ includeMetadataChanges: true }, function (snap) {
+            if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
+                _authSynced = false;
+                return;
+            }
+            _authDenied = false;
+            _authRemote = snap.exists ? snap.data() : {};
+            applyRemoteAuth(_authRemote);
+            _authSynced = true;
+            localStorage.setItem(AUTH_SYNCED_KEY, String(Date.now()));
+            settleAuthWaiters();
+            seedRemoteAuth();
+        }, function (err) {
+            console.warn('Auth sync error:', err);
+            _authUnsub = null;
+            _authSynced = false;
+            _authDenied = !!err && err.code === 'permission-denied';
+            settleAuthWaiters();
+        });
+    } catch (e) {
+        console.warn('Auth sync error:', e);
+        _authUnsub = null;
     }
+}
 
-    function showToast(msg) {
-        const existingToast = document.querySelector('.theme-toast');
-        if (existingToast) existingToast.remove();
+function waitForAuthSync(ms) {
+    if (_authSynced || !db || !navigator.onLine) return Promise.resolve();
+    startAuthSync();
+    if (!_authUnsub) return Promise.resolve();
+    return new Promise(function (resolve) {
+        var timer = null;
+        function done() { clearTimeout(timer); resolve(); }
+        timer = setTimeout(done, ms);
+        _authWaiters.push(done);
+    });
+}
 
-        const toast = document.createElement('div');
-        toast.className = 'theme-toast';
-        toast.style.cssText = `
-            position: fixed;
-            bottom: 76px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: var(--gold);
-            color: var(--active-text, #000);
-            padding: 9px 18px;
-            border-radius: 20px;
-            font-size: 11px;
-            font-weight: 800;
-            z-index: 9999;
-            animation: slideUp 0.25s ease;
-            letter-spacing: 0.8px;
-            box-shadow: 0 6px 22px rgba(0,0,0,0.35);
-            white-space: nowrap;
-            max-width: 90vw;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        `;
-        toast.textContent = msg;
-        document.body.appendChild(toast);
-
-        setTimeout(() => {
-            toast.style.opacity = '0';
-            toast.style.transition = 'opacity 0.25s';
-            setTimeout(() => toast.remove(), 250);
-        }, 1900);
-    }
-
-
-    /* ====================================================================
-       4. TEMA, TAB & MODAL
-       ==================================================================== */
-    function applyTheme(themeName) {
-        document.documentElement.setAttribute('data-theme', themeName);
-
-        const metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) metaTheme.content = THEME_COLORS[themeName] || THEME_COLORS[DEFAULT_THEME];
-
-        document.querySelectorAll('.theme-option').forEach(btn => {
-            btn.classList.remove('active');
-            btn.querySelectorAll('.theme-badge').forEach(badge => {
-                if (badge.textContent === 'DEFAULT') badge.remove();
+function seedRemoteAuth() {
+    if (_authSeeding || !_authSynced || !_authRemote) return;
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (isValidHash(_authRemote.engineerHash) && isValidHash(_authRemote.viewerHash)) return;
+    _authSeeding = true;
+    Promise.all([hashSecret(DEFAULT_ENGINEER_CODE), hashSecret(DEFAULT_VIEWER_PIN)]).then(function (defaults) {
+        var ref = authDocRef();
+        return db.runTransaction(function (tx) {
+            return tx.get(ref).then(function (snap) {
+                var data = snap.exists ? snap.data() : {};
+                var engLocal = localStorage.getItem(ENGINEER_HASH_KEY);
+                var viewLocal = localStorage.getItem(VIEWER_HASH_KEY);
+                var patch = {};
+                if (!isValidHash(data.engineerHash) && isValidHash(engLocal) && engLocal !== defaults[0]) {
+                    patch.engineerHash = engLocal;
+                }
+                if (!isValidHash(data.viewerHash) && isValidHash(viewLocal) && viewLocal !== defaults[1]) {
+                    patch.viewerHash = viewLocal;
+                }
+                if (!Object.keys(patch).length) return;
+                patch.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
+                tx.set(ref, patch, { merge: true });
             });
         });
-        const activeBtn = document.querySelector(`[data-theme-btn="${themeName}"]`);
-        if (activeBtn) {
-            activeBtn.classList.add('active');
-            if (themeName === DEFAULT_THEME) {
-                activeBtn.insertAdjacentHTML('beforeend', '<span class="theme-badge">DEFAULT</span>');
+    }).catch(function (e) {
+        console.warn('Auth seed failed:', e);
+        if (e && e.code === 'permission-denied') {
+            showToast('Code/PIN not uploaded: check Firestore Rules.', 'error');
+        }
+    }).then(function () { _authSeeding = false; });
+}
+
+function saveRemoteSecret(mode, oldHash, newHash) {
+    var isEng = mode === 'engineer';
+    var ref = authDocRef();
+    var write = db.runTransaction(function (tx) {
+        return tx.get(ref).then(function (snap) {
+            var data = snap.exists ? snap.data() : {};
+            var curEng = isValidHash(data.engineerHash) ? data.engineerHash : localStorage.getItem(ENGINEER_HASH_KEY);
+            var curView = isValidHash(data.viewerHash) ? data.viewerHash : localStorage.getItem(VIEWER_HASH_KEY);
+            if (isEng && oldHash !== curEng) throw authError('Incorrect current code!');
+            if (newHash === (isEng ? curView : curEng)) {
+                throw authError('Engineer Code and Viewer PIN must be different!');
             }
+            var patch = { updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+            patch[isEng ? 'engineerHash' : 'viewerHash'] = newHash;
+            tx.set(ref, patch, { merge: true });
+        });
+    }).then(function () {
+        localStorage.setItem(isEng ? ENGINEER_HASH_KEY : VIEWER_HASH_KEY, newHash);
+    });
+    return new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+            reject(authError('No response from server. It may still be saved; try the new one before retrying.'));
+        }, AUTH_SAVE_TIMEOUT);
+        write.then(function () { clearTimeout(timer); resolve(); },
+            function (e) { clearTimeout(timer); reject(e); });
+    });
+}
+
+window.addEventListener('online', function () { startAuthSync(); });
+window.addEventListener('offline', function () { _authSynced = false; });
+
+/* ==========================================================
+   THEME, VIEW MODE & ANIMATION HELPERS
+   ========================================================== */
+function colorWithAlpha(color, alpha) {
+    var a = (typeof alpha === 'number' && isFinite(alpha)) ? Math.max(0, Math.min(1, alpha)) : 1;
+    var c = String(color || '').trim();
+    if (!c) return 'rgba(229, 184, 75, ' + a + ')';
+    if (c.charAt(0) === '#') {
+        var hex = c.slice(1);
+        if (hex.length === 3) {
+            hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2);
+        } else if (hex.length === 8) {
+            hex = hex.slice(0, 6);
+        }
+        if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+            var r = parseInt(hex.slice(0, 2), 16);
+            var g = parseInt(hex.slice(2, 4), 16);
+            var b = parseInt(hex.slice(4, 6), 16);
+            return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')';
         }
     }
+    var m = c.match(/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/i);
+    if (m) return 'rgba(' + m[1] + ', ' + m[2] + ', ' + m[3] + ', ' + a + ')';
+    return 'rgba(229, 184, 75, ' + a + ')';
+}
 
-    function loadTheme() {
-        let saved = DEFAULT_THEME;
-        try { saved = localStorage.getItem('app_theme') || DEFAULT_THEME; } catch (e) {}
-        applyTheme(saved);
+function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function animateValue(id, target, suffix) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var sfx = suffix || '';
+    var to = parseInt(target, 10) || 0;
+    var from = parseInt(el.dataset.lastVal !== undefined ? el.dataset.lastVal : el.textContent, 10);
+    if (isNaN(from)) from = 0;
+    el.dataset.lastVal = to;
+    if (from === to || prefersReducedMotion()) { el.textContent = to + sfx; return; }
+    if (el._animFrame) cancelAnimationFrame(el._animFrame);
+    var duration = 380, start = null;
+    function step(ts) {
+        if (!start) start = ts;
+        var p = Math.min((ts - start) / duration, 1);
+        var eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = Math.round(from + (to - from) * eased) + sfx;
+        if (p < 1) el._animFrame = requestAnimationFrame(step);
+        else { el.textContent = to + sfx; el._animFrame = null; }
+    }
+    el._animFrame = requestAnimationFrame(step);
+}
+
+function changeTheme(theme) {
+    document.body.classList.remove('theme-light', 'theme-navy', 'theme-sepia', 'theme-charcoal', 'theme-dark', 'theme-batik', 'theme-sogan');
+    if (theme && theme !== 'charcoal') document.body.classList.add('theme-' + theme);
+    localStorage.setItem(THEME_KEY, theme || 'charcoal');
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+        var bgMap = { sogan: '#0e0806', dark: '#050506', navy: '#0b1120', sepia: '#17120c', batik: '#090b1c', charcoal: '#111215' };
+        metaTheme.setAttribute('content', bgMap[theme] || '#111215');
+    }
+    if (typeof updateCharts === 'function') updateCharts();
+}
+
+function loadTheme() {
+    var saved = localStorage.getItem(THEME_KEY);
+    if (!localStorage.getItem('calTrack_defaultCharcoalV1')) {
+        if (!saved || saved === 'dark') saved = 'charcoal';
+        localStorage.setItem('calTrack_defaultCharcoalV1', '1');
+    }
+    var theme = saved || 'charcoal';
+    /* Clean Daylight sudah diganti Batik Sogan: perangkat yang menyimpan "light" dipindah otomatis */
+    if (theme === 'light') theme = 'sogan';
+    changeTheme(theme);
+    var themeSelect = document.getElementById('themeSelect');
+    if (themeSelect) themeSelect.value = theme;
+}
+
+function setViewMode(mode) {
+    var validMode = (mode === 'overview' || mode === 'list') ? mode : 'all';
+    localStorage.setItem(VIEW_MODE_KEY, validMode);
+    var ov = document.getElementById('overviewSection');
+    var ins = document.getElementById('instrumentsSection');
+    if (ov) ov.classList.toggle('is-hidden', validMode === 'list');
+    if (ins) ins.classList.toggle('is-hidden', validMode === 'overview');
+    document.querySelectorAll('#viewTabs .view-tab').forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-view') === validMode);
+    });
+    if (validMode !== 'list') {
+        if (typeof scheduleChartRefresh === 'function') scheduleChartRefresh();
+        else if (typeof updateCharts === 'function') setTimeout(function () { updateCharts(); }, 40);
+    }
+}
+
+function loadViewMode() {
+    var saved = localStorage.getItem(VIEW_MODE_KEY) || 'all';
+    setViewMode(saved);
+}
+
+/* ==========================================================
+   DATE, SANITIZE, STATUS & CALIBRATION RESULT HELPERS
+   ========================================================== */
+function sanitizeInput(s) {
+    return s ? String(s).trim() : '';
+}
+
+function strVal(v) {
+    return (v === undefined || v === null) ? '' : String(v);
+}
+
+function escHTML(s) {
+    var d = document.createElement('div');
+    d.textContent = (s === null || s === undefined) ? '' : String(s);
+    return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function getPeriod(item) {
+    var n = parseInt(item && item.period, 10);
+    return n > 0 ? n : 12;
+}
+
+function safeTimestamp() {
+    if (navigator.onLine && typeof firebase !== 'undefined' && firebase.firestore && firebase.firestore.FieldValue) {
+        return firebase.firestore.FieldValue.serverTimestamp();
+    }
+    return new Date().toISOString();
+}
+
+function tsToMillis(val) {
+    if (!val) return 0;
+    if (typeof val === 'number') return val;
+    if (typeof val === 'string') { var t = Date.parse(val); return isNaN(t) ? 0 : t; }
+    if (typeof val === 'object') {
+        if (typeof val.toMillis === 'function') return val.toMillis();
+        if (typeof val.toDate === 'function') return val.toDate().getTime();
+        if (typeof val.seconds === 'number') return (val.seconds * 1000) + Math.floor((val.nanoseconds || 0) / 1000000);
+        if (typeof val._seconds === 'number') return (val._seconds * 1000) + Math.floor((val._nanoseconds || 0) / 1000000);
+    }
+    return 0;
+}
+
+function getMaxUpdatedMillis(items) {
+    var maxMs = 0;
+    for (var i = 0; i < items.length; i++) {
+        var ms = Math.ceil(tsToMillis(items[i].updatedAt));
+        if (ms > maxMs) maxMs = ms;
+    }
+    return maxMs;
+}
+
+function generateOfflineId() {
+    try { if (db) return db.collection('instruments').doc().id; } catch { /* abaikan */ }
+    return 'tmp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+}
+
+function cleanPayloadForFirestore(data) {
+    var c = Object.assign({}, data);
+    delete c.id;
+    return c;
+}
+
+function parseDate(s) {
+    if (!s) return '';
+    if (typeof s === 'object' && (s.toDate || typeof s.seconds === 'number' || typeof s._seconds === 'number')) {
+        var ms = tsToMillis(s);
+        if (ms) {
+            var td = new Date(ms);
+            return td.getFullYear() + '-' + String(td.getMonth() + 1).padStart(2, '0') + '-' + String(td.getDate()).padStart(2, '0');
+        }
+        return '';
+    }
+    s = String(s).trim();
+    if (!s) return '';
+    var m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+    if (m) {
+        var dd = parseInt(m[1], 10), mm = parseInt(m[2], 10), yyyy = parseInt(m[3], 10);
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            var check = new Date(yyyy, mm - 1, dd);
+            if (check.getFullYear() === yyyy && check.getMonth() === mm - 1 && check.getDate() === dd) {
+                return m[3] + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+            }
+        }
+        return '';
+    }
+    var c = s.match(/^(\d{2})(\d{2})(\d{4})$/);
+    if (c) {
+        var dd2 = parseInt(c[1], 10), mm2 = parseInt(c[2], 10), yyyy2 = parseInt(c[3], 10);
+        if (mm2 >= 1 && mm2 <= 12 && dd2 >= 1 && dd2 <= 31) {
+            var check2 = new Date(yyyy2, mm2 - 1, dd2);
+            if (check2.getFullYear() === yyyy2 && check2.getMonth() === mm2 - 1 && check2.getDate() === dd2) {
+                return c[3] + '-' + c[2] + '-' + c[1];
+            }
+        }
+        return '';
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        var p = s.split('-');
+        var yy = parseInt(p[0], 10), mo = parseInt(p[1], 10), da = parseInt(p[2], 10);
+        var checkIso = new Date(yy, mo - 1, da);
+        if (checkIso.getFullYear() === yy && checkIso.getMonth() === mo - 1 && checkIso.getDate() === da) return s;
+        return '';
+    }
+    var y1 = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+    if (y1) return buildYMD(+y1[1], +y1[2], +y1[3]);
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) {
+        var d = new Date(s);
+        return localDateToYMD(d);
+    }
+    var a = s.match(/^(\d{1,2})[ \-\/.]+([A-Za-z]{3,9})\.?[ \-\/.,]+(\d{4}|\d{2})$/);
+    if (a) return buildYMD(a[3].length === 2 ? 2000 + (+a[3]) : +a[3], monthFromName(a[2]), +a[1]);
+    var b = s.match(/^([A-Za-z]{3,9})\.?[ \-]+(\d{1,2})[ ,\-]+(\d{4})$/);
+    if (b) return buildYMD(+b[3], monthFromName(b[1]), +b[2]);
+    return '';
+}
+
+function monthFromName(name) {
+    var full = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
+        'august', 'september', 'october', 'november', 'december'];
+    var n = String(name).toLowerCase();
+    for (var i = 0; i < 12; i++) {
+        if (full[i].indexOf(n) === 0) return i + 1;
+    }
+    return 0;
+}
+
+function buildYMD(y, m, d) {
+    var x = new Date(y, m - 1, d);
+    if (x.getFullYear() !== y || x.getMonth() !== m - 1 || x.getDate() !== d) return '';
+    return localDateToYMD(x);
+}
+
+function fmtTgl(s) {
+    if (!s) return '-';
+    var ymd = parseDate(s);
+    if (ymd) return ymdToDMY(ymd);
+    if (typeof s === 'object') return '-';
+    return String(s).replace(/[<>&"']/g, '');
+}
+
+function ymdToDMY(s) {
+    if (!s) return '';
+    var p = String(s).split('-');
+    if (p.length !== 3) return '';
+    return p[2] + '/' + p[1] + '/' + p[0];
+}
+
+function ymdToLocalDate(ymd) {
+    if (!ymd) return null;
+    var p = String(ymd).split('-');
+    if (p.length !== 3) return null;
+    var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+    return isNaN(d.getTime()) ? null : d;
+}
+
+function addMonthsClamped(dateObj, months) {
+    var d = new Date(dateObj.getTime());
+    var origDay = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + months);
+    var maxDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(origDay, maxDay));
+    return d;
+}
+
+function localDateToYMD(d) {
+    if (!d || isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function parseItemLocalDate(e) {
+    if (!e) return null;
+    if (typeof e === 'object') {
+        var ms = tsToMillis(e);
+        if (ms) {
+            var td = new Date(ms);
+            return new Date(td.getFullYear(), td.getMonth(), td.getDate());
+        }
+        return null;
+    }
+    var ymd = parseDate(e);
+    return ymd ? ymdToLocalDate(ymd) : null;
+}
+
+function getStatus(e) {
+    if (!e) return { label: 'Pending', cls: 'status-pending' };
+    try {
+        var expDate = parseItemLocalDate(e);
+        if (!expDate) return { label: 'Pending', cls: 'status-pending' };
+        var now = new Date();
+        var todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var diff = Math.round((expDate.getTime() - todayMidnight.getTime()) / 86400000);
+        if (diff < 0) return { label: 'Exp ' + Math.abs(diff) + 'd', cls: 'status-exp' };
+        if (diff <= 30) return { label: 'Due ' + diff + 'd', cls: 'status-warn' };
+        return { label: 'Valid ' + diff + 'd', cls: 'status-ok' };
+    } catch (err) {
+        return { label: 'Pending', cls: 'status-pending' };
+    }
+}
+
+/* ---------- Calibration Result Helpers (Multi-Point & Linear) ---------- */
+function parseNumInput(v) {
+    if (v === null || v === undefined) return NaN;
+    var s = String(v).trim().replace(/^(±|\+\/-)\s*/, '').replace(/,/g, '.');
+    if (!s) return NaN;
+    var n = Number(s);
+    return isFinite(n) ? n : NaN;
+}
+
+function fmtNum(n) {
+    if (!isFinite(n)) return '';
+    return String(parseFloat(Number(n).toFixed(4)));
+}
+
+function parsePctInput(v) {
+    if (v === null || v === undefined) return NaN;
+    var s = String(v).trim();
+    if (!s) return NaN;
+    var m = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*%?$/);
+    if (!m) return NaN;
+    var n = Number(m[1].replace(/,/g, '.'));
+    return isFinite(n) ? n : NaN;
+}
+
+function parseToleranceSpec(raw) {
+    var s = strVal(raw).trim();
+    if (!s) return null;
+    var norm = s.replace(/^(±|\+\/-)\s*/, '').replace(/,/g, '.').trim();
+    if (!norm) return null;
+
+    var fixed = Number(norm);
+    if (isFinite(fixed)) {
+        return fixed >= 0 ? { mode: 'fixed', fixed: fixed, raw: fmtNum(fixed) } : { invalid: true };
     }
 
-    function setTheme(themeName) {
-        vibrate(15);
-        try { localStorage.setItem('app_theme', themeName); } catch (e) {}
-        applyTheme(themeName);
-        setTimeout(closeThemeMenu, 280);
-        logDrawChart();
-        showToast('Theme: ' + themeName);
+    var m = norm.match(/^((?:\d+(?:\.\d+)?|\.\d+))\s*%(?:\s*(?:of\s+)?(fs|span|rdg|reading))?(?:\s*\+\s*((?:\d+(?:\.\d+)?|\.\d+)))?$/i);
+    if (m) {
+        var pct = Number(m[1]);
+        var kind = (m[2] || 'span').toLowerCase();
+        var addFixed = m[3] ? Number(m[3]) : 0;
+        if (!isFinite(pct) || pct < 0 || !isFinite(addFixed) || addFixed < 0) return { invalid: true };
+        return {
+            mode: (kind === 'rdg' || kind === 'reading') ? 'rdg' : 'span',
+            pct: pct,
+            addFixed: addFixed,
+            raw: norm
+        };
     }
 
-    function toggleThemeMenu() {
-        vibrate(10);
-        document.getElementById('themePopup')?.classList.toggle('show');
+    var m2 = norm.match(/^((?:\d+(?:\.\d+)?|\.\d+))\s*\+\s*((?:\d+(?:\.\d+)?|\.\d+))\s*%(?:\s*(?:of\s+)?(fs|span|rdg|reading))?$/i);
+    if (m2) {
+        var addFixed2 = Number(m2[1]);
+        var pct2 = Number(m2[2]);
+        var kind2 = (m2[3] || 'span').toLowerCase();
+        if (!isFinite(pct2) || pct2 < 0 || !isFinite(addFixed2) || addFixed2 < 0) return { invalid: true };
+        return {
+            mode: (kind2 === 'rdg' || kind2 === 'reading') ? 'rdg' : 'span',
+            pct: pct2,
+            addFixed: addFixed2,
+            raw: norm
+        };
     }
 
-    function closeThemeMenu() {
-        document.getElementById('themePopup')?.classList.remove('show');
-    }
+    return { invalid: true };
+}
 
-    function switchTab(tab) {
-        vibrate(10);
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        if (tab === 'calc') {
-            document.querySelectorAll('.tab-btn')[0].classList.add('active');
-            document.getElementById('tab-calc').classList.add('active');
-            calcScheduleUpdate();
+function parseCalRangeText(raw) {
+    var s = strVal(raw).trim();
+    if (!s) return { min: '', max: '' };
+    var m = s.match(/^\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:to|s\/d|sd|\.\.|~|–|—|-)\s*([+-]?\d+(?:[.,]\d+)?)\s*$/i);
+    if (m) return { min: m[1].replace(/,/g, '.'), max: m[2].replace(/,/g, '.') };
+    var m2 = s.match(/^\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:to|s\/d|sd|\.\.|~|–|—|-)\s*([+-]?\d+(?:[.,]\d+)?)\s*[a-zA-Z°%\/]+$/i);
+    if (m2) return { min: m2[1].replace(/,/g, '.'), max: m2[2].replace(/,/g, '.') };
+    return { min: s, max: '' };
+}
+
+function formatCalRangeText(minRaw, maxRaw) {
+    var a = sanitizeInput(minRaw);
+    var b = sanitizeInput(maxRaw);
+    if (a && b) return a + ' to ' + b;
+    return a || b || '';
+}
+
+function getItemCalPoints(item) {
+    if (!item) return [];
+    if (Array.isArray(item.calPoints) && item.calPoints.length > 0) return item.calPoints;
+    var oldT = strVal(item.targetOut).trim();
+    var oldA = strVal(item.actualOut).trim();
+    if (oldT !== '' || oldA !== '') return [{ inp: '-', target: oldT, actual: oldA }];
+    return [];
+}
+
+function computeCalResult(item) {
+    if (!item) return { hasData: false, hasPoints: false, points: [], maxErrText: '-', tolText: '-', badgeText: '-', resultText: '-', cls: '', tooltip: '' };
+    var unit = item.calUnit ? String(item.calUnit).trim() : '';
+    var uSfx = unit ? (' ' + unit) : '';
+    var tolSpec = parseToleranceSpec(item.tolerance);
+    var hasTol = !!(tolSpec && !tolSpec.invalid);
+    var rawPts = getItemCalPoints(item);
+
+    var rParsed = parseCalRangeText(item.calRange);
+    var rMin = parseNumInput(rParsed.min);
+    var rMax = parseNumInput(rParsed.max);
+    var hasSpan = !isNaN(rMin) && !isNaN(rMax) && rMax !== rMin;
+    var span = hasSpan ? Math.abs(rMax - rMin) : NaN;
+
+    var computedPts = [];
+    var maxAbsErr = -1;
+    var passCount = 0;
+    var evalCount = 0;
+
+    rawPts.forEach(function (p) {
+        if (!p) return;
+        var inpStr = strVal(p.inp).trim();
+        var tStr = strVal(p.target).trim();
+        var aStr = strVal(p.actual).trim();
+        if (!inpStr && !tStr && !aStr) return;
+
+        var tNum = parseNumInput(tStr);
+        var aNum = parseNumInput(aStr);
+        if ((!inpStr || inpStr === '-') && hasSpan && !isNaN(tNum)) {
+            var autoPct = ((tNum - rMin) / (rMax - rMin)) * 100;
+            inpStr = fmtNum(parseFloat(autoPct.toFixed(2))) + '%';
+        }
+
+        var errText = '-';
+        var stText = '-';
+        var stCls = '';
+
+        if (!isNaN(tNum) && !isNaN(aNum)) {
+            var diff = parseFloat((aNum - tNum).toFixed(4));
+            var absDiff = Math.abs(aNum - tNum);
+            if (absDiff > maxAbsErr) maxAbsErr = absDiff;
+            var sign = diff > 0 ? '+' : '';
+            errText = sign + fmtNum(diff) + uSfx;
+
+            var ptTol = NaN;
+            if (hasTol) {
+                if (tolSpec.mode === 'fixed') {
+                    ptTol = tolSpec.fixed;
+                } else if (tolSpec.mode === 'span' && hasSpan) {
+                    ptTol = ((tolSpec.pct / 100) * span) + tolSpec.addFixed;
+                } else if (tolSpec.mode === 'rdg') {
+                    ptTol = ((tolSpec.pct / 100) * Math.abs(tNum)) + tolSpec.addFixed;
+                }
+            }
+
+            if (!isNaN(ptTol) && ptTol >= 0) {
+                evalCount++;
+                var isPass = absDiff <= (ptTol + 1e-9);
+                if (isPass) { passCount++; stText = 'PASS'; stCls = 'status-ok'; }
+                else { stText = 'FAIL'; stCls = 'status-exp'; }
+            } else {
+                stCls = 'status-pending';
+            }
+        }
+        computedPts.push({ inp: inpStr, target: tStr, actual: aStr, errText: errText, stText: stText, stCls: stCls });
+    });
+
+    var hasPoints = computedPts.length > 0;
+    var hasRange = !!(item.calRange && String(item.calRange).trim());
+    var hasMeta = hasRange || hasTol || !!unit;
+    var maxErrVal = maxAbsErr >= 0 ? (fmtNum(parseFloat(maxAbsErr.toFixed(4))) + uSfx) : '-';
+
+    var tolText = '-';
+    if (hasTol) {
+        if (tolSpec.mode === 'fixed') {
+            tolText = '±' + fmtNum(tolSpec.fixed) + uSfx;
+        } else if (tolSpec.mode === 'span') {
+            if (hasSpan) {
+                var spanTolVal = ((tolSpec.pct / 100) * span) + tolSpec.addFixed;
+                tolText = '±' + tolSpec.raw + ' (±' + fmtNum(spanTolVal) + uSfx + ')';
+            } else {
+                tolText = '±' + tolSpec.raw + ' (need range)';
+            }
         } else {
-            document.querySelectorAll('.tab-btn')[1].classList.add('active');
-            document.getElementById('tab-log').classList.add('active');
-            setTimeout(() => { logDrawChart(); }, 60);
+            tolText = '±' + tolSpec.raw;
         }
-        closeThemeMenu();
-        updateStickyPvHud();
     }
 
-    function openSpecModal() {
-        vibrate(15);
-        document.getElementById('specModal').classList.add('active');
+    var allPass = evalCount > 0 && passCount === evalCount;
+    var resultText = '-';
+    var badgeText = '-';
+    var cls = '';
+    if (evalCount > 0) {
+        resultText = passCount + '/' + evalCount + (allPass ? ' PASS' : ' FAIL');
+        badgeText = resultText + (maxErrVal !== '-' ? (' (' + maxErrVal + ')') : '');
+        cls = allPass ? 'status-ok' : 'status-exp';
+    } else if (hasPoints) {
+        resultText = computedPts.length + ' PTS';
+        badgeText = maxErrVal !== '-' ? (computedPts.length + ' PTS (' + maxErrVal + ')') : (computedPts.length + ' PTS');
+        cls = 'status-pending';
     }
 
-    function closeSpecModal(event) {
-        if (event && event.target !== event.currentTarget) return;
-        vibrate(15);
-        document.getElementById('specModal').classList.remove('active');
+    return {
+        hasData: hasPoints || hasMeta,
+        hasPoints: hasPoints,
+        points: computedPts,
+        maxErrText: maxErrVal,
+        tolText: tolText,
+        resultText: resultText,
+        badgeText: badgeText,
+        cls: cls,
+        tooltip: hasPoints ? ('Max Err: ' + maxErrVal + ' — Click to view ' + computedPts.length + ' points') : ''
+    };
+}
+
+function fmtRangeTol(item) {
+    var r = item && item.calRange ? String(item.calRange).trim() : '';
+    var u = item && item.calUnit ? String(item.calUnit).trim() : '';
+    var tolSpec = parseToleranceSpec(item && item.tolerance);
+    var tolStr = '';
+    if (tolSpec && !tolSpec.invalid) {
+        tolStr = tolSpec.mode === 'fixed'
+            ? ('±' + fmtNum(tolSpec.fixed) + (u ? (' ' + u) : ''))
+            : ('±' + tolSpec.raw);
     }
 
-    function bindGlobalEvents() {
-        document.addEventListener('keydown', e => {
-            if (e.key !== 'Escape') return;
-            document.getElementById('specModal')?.classList.remove('active');
-            closeThemeMenu();
-        });
-        document.addEventListener('click', e => {
-            const popup = document.getElementById('themePopup');
-            const themeBtn = document.querySelector('.theme-divider-btn');
-            if (popup && popup.classList.contains('show') &&
-                !popup.contains(e.target) &&
-                themeBtn && !themeBtn.contains(e.target)) {
-                closeThemeMenu();
+    var rangeWithUnit = r;
+    if (r && u) {
+        var rLow = r.toLowerCase();
+        var uLow = u.toLowerCase();
+        var endsWithUnit = rLow === uLow || (!/^\d+$/.test(uLow) && rLow.slice(-uLow.length) === uLow);
+        if (!endsWithUnit) rangeWithUnit = r + ' ' + u;
+    }
+
+    if (r && tolStr) {
+        return (tolSpec && tolSpec.mode === 'fixed')
+            ? (r + ' (' + tolStr + ')')
+            : (rangeWithUnit + ' (' + tolStr + ')');
+    }
+    if (rangeWithUnit) return rangeWithUnit;
+    return tolStr || u || '-';
+}
+
+function isPrinted(i) {
+    var v = i.woPrinted;
+    return (v === true || String(v).toLowerCase() === 'true' || v === 1 || v === '1');
+}
+
+function countWO(item) {
+    var c = 0;
+    if (item && item.wo && String(item.wo).trim()) {
+        var wos = String(item.wo).split(/[,+\-]+/).filter(function (w) { return w.trim() !== ''; });
+        c = wos.length;
+    }
+    if (c === 0 && item && isPrinted(item)) c = 1;
+    return c;
+}
+
+function hasCalWO(item) {
+    return !!(item && parseItemLocalDate(item.tglCal) && countWO(item) > 0);
+}
+
+function isRecent(item) {
+    if (!item || !item.tglCal) return false;
+    var recentAgo = new Date();
+    recentAgo.setHours(0, 0, 0, 0);
+    recentAgo.setDate(recentAgo.getDate() - RECENT_DAYS);
+    var calDate = parseItemLocalDate(item.tglCal);
+    return !!(calDate && !isNaN(calDate.getTime()) && calDate.getTime() >= recentAgo.getTime());
+}
+
+/* ==========================================================
+   TOAST & DIALOG MODAL
+   ========================================================== */
+function showToast(m, type) {
+    var t = document.createElement('div');
+    t.className = 'toast' + (type ? ' ' + type : '');
+    t.setAttribute('role', 'status');
+    t.textContent = m;
+    document.body.appendChild(t);
+    setTimeout(function () { if (t.parentNode) t.remove(); }, 2800);
+}
+
+function showDialogModal(opts) {
+    var existing = document.getElementById('customDialogModal');
+    if (existing) {
+        if (existing._close) existing._close();
+        else existing.remove();
+    }
+    var variant = opts.variant || 'info';
+    var titleColor = variant === 'danger' ? 'var(--red)' : variant === 'warn' ? 'var(--orange)' : 'var(--gold)';
+    var btnBg = variant === 'danger' ? 'var(--red)' : variant === 'warn' ? 'var(--orange)' : 'var(--gold)';
+    var btnTextColor = variant === 'danger' ? '#fff' : '#0b0c0e';
+    var overlay = document.createElement('div');
+    overlay.className = 'modal-overlay active';
+    overlay.id = 'customDialogModal';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.style.zIndex = '100001';
+    var inputHtml = '';
+    if (opts.input) {
+        inputHtml = '<div class="modal-row" style="margin-top:8px"><div class="modal-col full">'
+            + '<label for="customDialogInput">' + escHTML(opts.input.label || 'Input') + '</label>'
+            + '<input type="' + (opts.input.type || 'password') + '" id="customDialogInput" '
+            + (opts.input.maxLength ? 'maxlength="' + opts.input.maxLength + '" ' : '')
+            + 'placeholder="' + escHTML(opts.input.placeholder || '') + '" autocomplete="off">'
+            + '</div></div>'
+            + '<div class="dialog-error" id="customDialogErr"></div>';
+    }
+    var cancelHtml = opts.cancelText === null ? '' : '<button type="button" class="btn-submit btn-secondary" id="customDialogCancel">' + escHTML(opts.cancelText || 'CANCEL') + '</button>';
+    overlay.innerHTML = '<div class="modal-box modal-sm" style="border-color:' + titleColor + '">'
+        + '<h3 style="color:' + titleColor + '">' + escHTML(opts.title || 'Confirm') + '</h3>'
+        + '<div class="dialog-msg ' + (variant === 'danger' || variant === 'warn' ? variant : '') + '">'
+        + (opts.html || escHTML(opts.message || '').replace(/\n/g, '<br>')) + '</div>'
+        + inputHtml
+        + '<button type="button" class="btn-submit" id="customDialogConfirm" style="background:' + btnBg + ';color:' + btnTextColor + '">'
+        + escHTML(opts.confirmText || 'OK') + '</button>'
+        + cancelHtml + '</div>';
+    document.body.appendChild(overlay);
+    var inp = overlay.querySelector('#customDialogInput');
+    var errEl = overlay.querySelector('#customDialogErr');
+    var btnOk = overlay.querySelector('#customDialogConfirm');
+    var btnCancel = overlay.querySelector('#customDialogCancel');
+    var closed = false;
+    var busy = false;
+    function closeDialog() {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener('keydown', onKey);
+        if (overlay.parentNode) overlay.remove();
+        setTimeout(function () {
+            if (typeof swPendingReload !== 'undefined' && swPendingReload && !isEditingModalOpen()) {
+                swPendingReload = false;
+                applyPWAUpdateReload();
+            }
+        }, 0);
+    }
+    overlay._close = closeDialog;
+    function handleConfirm() {
+        if (closed || busy) return;
+        if (opts.input && inp) {
+            var val = inp.value;
+            if (opts.input.expectedHash !== undefined) {
+                busy = true;
+                if (btnOk) btnOk.disabled = true;
+                credentialsReady.then(function () { return hashSecret(val.trim()); })
+                    .then(function (hashedVal) {
+                        busy = false;
+                        if (closed) return;
+                        if (btnOk) btnOk.disabled = false;
+                        if (hashedVal !== opts.input.expectedHash) {
+                            if (errEl) errEl.textContent = opts.input.errorMessage || 'Wrong Code / PIN!';
+                            inp.value = ''; inp.focus();
+                            return;
+                        }
+                        closeDialog();
+                        if (opts.onConfirm) opts.onConfirm(val);
+                    });
+                return;
+            }
+            if (opts.input.expectedValue !== undefined && val !== opts.input.expectedValue) {
+                if (errEl) errEl.textContent = opts.input.errorMessage || 'Wrong Code / PIN!';
+                inp.value = ''; inp.focus();
+                return;
+            }
+            closeDialog();
+            if (opts.onConfirm) opts.onConfirm(val);
+        } else {
+            closeDialog();
+            if (opts.onConfirm) opts.onConfirm();
+        }
+    }
+    function handleCancel() {
+        closeDialog();
+        if (opts.onCancel) opts.onCancel();
+    }
+    function onKey(ev) {
+        if (ev.key === 'Escape') { ev.stopImmediatePropagation(); handleCancel(); }
+        else if (ev.key === 'Enter' && document.activeElement === inp) { ev.preventDefault(); handleConfirm(); }
+    }
+    document.addEventListener('keydown', onKey);
+    if (btnOk) btnOk.addEventListener('click', handleConfirm);
+    if (btnCancel) btnCancel.addEventListener('click', handleCancel);
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) handleCancel(); });
+    if (inp) setTimeout(function () { try { inp.focus(); } catch { /* abaikan */ } }, 50);
+}
+
+/* ====== END OF SESI 1/6 — LANJUT SESI 2/6 ====== */
+/* ==========================================================
+   SESI 2/6 : Duplicate Scanner, Cloud Sync, Offline Queue,
+              Realtime Delta Sync, Auth & Session
+   ========================================================== */
+
+/* ==========================================================
+   DUPLICATE SCANNER
+   ========================================================== */
+function findDuplicatesByTag(tag, dept, section, site, excludeId) {
+    if (!tag) return [];
+    var t = String(tag).trim().toLowerCase();
+    var d = String(dept || '').trim().toLowerCase();
+    var sec = String(section || '').trim().toLowerCase();
+    var s = String(site || '').trim().toLowerCase();
+    return allData.filter(function (x) {
+        if (excludeId && x.id === excludeId) return false;
+        var matchTag = String(x.tag || '').trim().toLowerCase() === t;
+        var matchDept = String(x.deptPlant || '').trim().toLowerCase() === d;
+        var matchSite = String(x.site || '').trim().toLowerCase() === s;
+        var secOther = String(x.section || '').trim().toLowerCase();
+        var matchSection = (sec !== '' && secOther !== '') ? (sec === secOther) : true;
+        return matchTag && matchDept && matchSite && matchSection;
+    });
+}
+
+function scanAllDuplicates(silent) {
+    var baseGroups = {};
+    allData.forEach(function (i) {
+        var t = String(i.tag || '').trim().toLowerCase();
+        var d = String(i.deptPlant || '').trim().toLowerCase();
+        var s = String(i.site || '').trim().toLowerCase();
+        if (!t) return;
+        var baseKey = t + '|' + d + '|' + s;
+        if (!baseGroups[baseKey]) baseGroups[baseKey] = [];
+        baseGroups[baseKey].push(i);
+    });
+    var finalGroups = {};
+    Object.keys(baseGroups).forEach(function (bKey) {
+        var items = baseGroups[bKey];
+        if (items.length < 2) return;
+        var hasEmptySec = items.some(function (x) { return String(x.section || '').trim() === ''; });
+        if (hasEmptySec) {
+            finalGroups[bKey] = items;
+        } else {
+            var secMap = {};
+            items.forEach(function (x) {
+                var sec = String(x.section || '').trim().toLowerCase();
+                if (!secMap[sec]) secMap[sec] = [];
+                secMap[sec].push(x);
+            });
+            Object.keys(secMap).forEach(function (sec) {
+                if (secMap[sec].length > 1) finalGroups[bKey + '|' + sec] = secMap[sec];
+            });
+        }
+    });
+    var dupKeys = Object.keys(finalGroups);
+    _duplicateGroups = finalGroups;
+    _duplicateTags = dupKeys;
+    if (dupKeys.length === 0) {
+        markDuplicatesInTable({});
+        if (!silent) showToast('No duplicate entries found.', 'success');
+        return 0;
+    }
+    var totalDup = dupKeys.reduce(function (sum, k) { return sum + (finalGroups[k].length - 1); }, 0);
+    if (!silent) showToast(dupKeys.length + ' duplicate groups (' + totalDup + ' extra rows)', 'warn');
+    markDuplicatesInTable(finalGroups);
+    return dupKeys.length;
+}
+
+function markDuplicatesInTable(groups) {
+    document.querySelectorAll('.dup-row').forEach(function (el) { el.classList.remove('dup-row'); });
+    document.querySelectorAll('.dup-badge').forEach(function (el) { el.remove(); });
+    if (!groups) return;
+    Object.keys(groups).forEach(function (key) {
+        if (groups[key].length < 2) return;
+        groups[key].forEach(function (item) {
+            var row = document.querySelector('tr[data-row-id="' + item.id + '"]');
+            if (!row) {
+                var editBtn = document.querySelector('#tabelBody button[data-edit="' + item.id + '"]');
+                row = editBtn ? editBtn.closest('tr') : null;
+            }
+            if (row) {
+                row.classList.add('dup-row');
+                var tagCell = row.children[3];
+                if (tagCell && !tagCell.querySelector('.dup-badge')) {
+                    var b = document.createElement('span');
+                    b.className = 'dup-badge';
+                    b.textContent = 'DUP';
+                    b.title = groups[key].length + ' entries';
+                    tagCell.appendChild(b);
+                }
+            }
+            var card = document.querySelector('.cal-card[data-card-id="' + item.id + '"]');
+            if (card) {
+                card.classList.add('dup-row');
+                var ccTag = card.querySelector('.cc-tag');
+                if (ccTag && !ccTag.querySelector('.dup-badge')) {
+                    var b2 = document.createElement('span');
+                    b2.className = 'dup-badge';
+                    b2.textContent = 'DUP';
+                    ccTag.appendChild(b2);
+                }
             }
         });
+    });
+}
+
+function showDuplicateWarning(tag, duplicates, onProceed, onCancel) {
+    var existing = document.getElementById('modalDupWarn');
+    if (existing) existing.remove();
+    var list = duplicates.map(function (d) {
+        return '<div class="dup-item-row"><div>'
+            + '<b style="color:var(--gold)">' + escHTML(d.tag) + '</b>'
+            + ' &middot; WO: ' + escHTML(d.wo || '-')
+            + ' &middot; Dept: ' + escHTML(d.deptPlant || '-')
+            + ' &middot; Sec: ' + escHTML(d.section || '-')
+            + ' &middot; Site: ' + escHTML(d.site || '-')
+            + ' &middot; Exp: ' + fmtTgl(d.tglExp)
+            + '</div></div>';
+    }).join('');
+    var overlay = document.createElement('div');
+    overlay.className = 'modal-overlay active';
+    overlay.id = 'modalDupWarn';
+    overlay.style.zIndex = '100000';
+    overlay.innerHTML =
+        '<div class="modal-box modal-sm" style="border-color:var(--orange)">'
+        + '<h3 style="color:var(--orange)">DUPLICATE DETECTED</h3>'
+        + '<div class="dialog-msg warn">Tag <b>"' + escHTML(tag) + '"</b> already exists <b>'
+        + duplicates.length + 'x</b> in this location:</div>'
+        + '<div class="dup-list-wrap" style="max-height:180px;margin-bottom:12px">' + list + '</div>'
+        + '<button type="button" class="btn-submit" id="btnDupProceed" style="background:var(--orange);color:#0b0c0e">SAVE ANYWAY</button>'
+        + '<button type="button" class="btn-submit btn-secondary" id="btnDupCancel">CANCEL</button>'
+        + '</div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('#btnDupProceed').onclick = function () { overlay.remove(); if (onProceed) onProceed(); };
+    overlay.querySelector('#btnDupCancel').onclick = function () { overlay.remove(); if (onCancel) onCancel(); };
+    overlay.addEventListener('click', function (e) {
+        if (e.target === overlay) { overlay.remove(); if (onCancel) onCancel(); }
+    });
+}
+
+function showDuplicateList() {
+    scanAllDuplicates(false);
+    if (!_duplicateTags || _duplicateTags.length === 0) return;
+    var groups = _duplicateGroups;
+    var html = '<div class="dup-list-wrap">';
+    _duplicateTags.forEach(function (key) {
+        var items = groups[key];
+        var parts = key.split('|');
+        var displayKey = parts[0].toUpperCase()
+            + ' (Dept: ' + (parts[1] || '-')
+            + ' | Site: ' + (parts[2] || '-')
+            + ' | Sec: ' + (parts[3] || '-') + ')';
+        html += '<div class="dup-group-card">';
+        html += '<div class="dup-group-title">' + escHTML(displayKey) + ' (' + items.length + 'x)</div>';
+        items.forEach(function (i) {
+            html += '<div class="dup-item-row">'
+                + '<div>WO: ' + escHTML(i.wo || '-') + ' &middot; Exp: ' + fmtTgl(i.tglExp) + '</div>'
+                + '<button type="button" class="btn-action" data-edit="' + escHTML(i.id) + '">Edit</button>'
+                + '</div>';
+        });
+        html += '</div>';
+    });
+    html += '</div>';
+    var existing = document.getElementById('modalDupList');
+    if (existing) existing.remove();
+    var overlay = document.createElement('div');
+    overlay.className = 'modal-overlay active';
+    overlay.id = 'modalDupList';
+    overlay.style.zIndex = '100000';
+    overlay.innerHTML =
+        '<div class="modal-box">'
+        + '<h3 style="color:var(--orange)">DUPLICATE LIST</h3>'
+        + '<div style="font-size:11.5px;color:var(--text-muted);text-align:center;margin-bottom:10px">'
+        + _duplicateTags.length + ' groups &middot; '
+        + _duplicateTags.reduce(function (s, k) { return s + _duplicateGroups[k].length; }, 0) + ' rows'
+        + '</div>'
+        + html
+        + '<button type="button" class="btn-submit btn-secondary" id="btnCloseDupList" style="margin-top:12px">CLOSE</button>'
+        + '</div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('#btnCloseDupList').onclick = function () { overlay.remove(); };
+    overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay || ev.target.hasAttribute('data-edit')) overlay.remove();
+    });
+}
+
+/* ==========================================================
+   CLOUD SYNC, OFFLINE QUEUE & REALTIME DELTA SYNC
+   ========================================================== */
+function stopRealtimeSync() {
+    if (_resubTimer) { clearTimeout(_resubTimer); _resubTimer = null; }
+    if (_realtimeUnsub) {
+        try { _realtimeUnsub(); } catch { /* abaikan */ }
+        _realtimeUnsub = null;
+    }
+}
+
+function updateSyncUI(status, message) {
+    var dot = document.getElementById('syncDot');
+    var line = document.getElementById('syncLine');
+    var text = document.getElementById('syncStatusText');
+    var time = document.getElementById('syncTime');
+    if (!dot || !text) return;
+    dot.className = 'sync-dot ' + status;
+    if (line) line.className = 'sync-line ' + status;
+    text.className = 'sync-status-text ' + status;
+    text.textContent = message;
+    if (time) {
+        if (status === 'synced') {
+            var ls = localStorage.getItem('lastSyncTime');
+            time.textContent = ls
+                ? 'Last: ' + new Date(parseInt(ls, 10)).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                : 'Just now';
+        } else if (status === 'syncing') {
+            time.textContent = 'In progress...';
+        } else {
+            time.textContent = '';
+        }
+    }
+}
+
+function getPending() {
+    try { return JSON.parse(localStorage.getItem('calTrack_pending')) || []; } catch (e) { return []; }
+}
+
+function savePending(p) {
+    localStorage.setItem('calTrack_pending', JSON.stringify(p));
+}
+
+function addPending(type, data, id) {
+    var p = getPending();
+    p.push({ type: type, data: data, id: id, timestamp: Date.now() });
+    savePending(p);
+    updateBadges();
+    showToast('Saved offline. Waiting for connection.', 'warn');
+}
+
+function processPending() {
+    if (isSyncingPending || !navigator.onLine || !db) return;
+    var pending = getPending();
+    if (pending.length === 0) return;
+    isSyncingPending = true;
+    showToast('Syncing ' + pending.length + ' pending changes...', 'info');
+    var chunks = [];
+    for (var i = 0; i < pending.length; i += 400) chunks.push(pending.slice(i, i + 400));
+    var chain = Promise.resolve();
+    chunks.forEach(function (chunk) {
+        chain = chain.then(function () {
+            var batch = db.batch();
+            chunk.forEach(function (item) {
+                var ref = db.collection('instruments').doc(item.id || generateOfflineId());
+                if (item.type === 'add') {
+                    var addPayload = cleanPayloadForFirestore(item.data);
+                    addPayload.updatedAt = safeTimestamp();
+                    batch.set(ref, addPayload);
+                } else if (item.type === 'update') {
+                    var updPayload = cleanPayloadForFirestore(item.data);
+                    updPayload.updatedAt = safeTimestamp();
+                    batch.set(ref, updPayload, { merge: true });
+                } else if (item.type === 'delete') {
+                    batch.set(ref, { deleted: true, updatedAt: safeTimestamp() }, { merge: true });
+                }
+            });
+            return batch.commit().then(function () {
+                var sent = chunk.map(function (x) { return JSON.stringify(x); });
+                savePending(getPending().filter(function (x) {
+                    var at = sent.indexOf(JSON.stringify(x));
+                    if (at === -1) return true;
+                    sent.splice(at, 1);
+                    return false;
+                }));
+                updateBadges();
+            });
+        });
+    });
+    chain.then(function () {
+        isSyncingPending = false;
+        updateBadges();
+        showToast('Offline changes synced!', 'success');
+        // Update lokal tanpa full read
+        localStorage.setItem(LAST_DELTA_SYNC_KEY, String(Date.now()));
+        if (!_realtimeUnsub) startRealtimeSync();
+        processPending();
+    }).catch(function (err) {
+        isSyncingPending = false;
+        showToast('Sync failed: ' + (err.message || err), 'error');
+    });
+}
+
+function updateBadges() {
+    var offlineBadge = document.getElementById('offlineBadge');
+    var pendingBadge = document.getElementById('pendingBadge');
+    if (!offlineBadge || !pendingBadge) return;
+    var pending = getPending();
+    if (!navigator.onLine) offlineBadge.classList.add('show');
+    else offlineBadge.classList.remove('show');
+    if (pending.length > 0) {
+        pendingBadge.classList.add('show');
+        pendingBadge.textContent = 'PENDING SYNC: ' + pending.length + ' changes waiting for connection';
+    } else {
+        pendingBadge.classList.remove('show');
+    }
+}
+
+function saveToCache(data) {
+    allData = data;
+    try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(allData));
+        localStorage.setItem(CACHE_TIME_KEY, Date.now());
+        if (navigator.onLine) localStorage.setItem('lastSyncTime', Date.now());
+    } catch (e) {
+        console.warn('Cache save failed:', e);
+    }
+}
+
+function parseCachedData(raw) {
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(function (d) { return d && d.deleted !== true; }) : [];
+}
+
+function isSameCalPoints(pa, pb) {
+    var a = Array.isArray(pa) ? pa : [];
+    var b = Array.isArray(pb) ? pb : [];
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+        if (strVal(a[i] && a[i].inp) !== strVal(b[i] && b[i].inp)
+            || strVal(a[i] && a[i].target) !== strVal(b[i] && b[i].target)
+            || strVal(a[i] && a[i].actual) !== strVal(b[i] && b[i].actual)) return false;
+    }
+    return true;
+}
+
+function isSameInstrumentData(a, b) {
+    return (a.wo || '') === (b.wo || '')
+        && isPrinted(a) === isPrinted(b)
+        && (a.tag || '') === (b.tag || '')
+        && (a.deptPlant || '') === (b.deptPlant || '')
+        && (a.section || '') === (b.section || '')
+        && (a.site || '') === (b.site || '')
+        && Number(a.period || 12) === Number(b.period || 12)
+        && (a.tglCal || '') === (b.tglCal || '')
+        && (a.tglExp || '') === (b.tglExp || '')
+        && (a.ket || '') === (b.ket || '')
+        && (a.repairCal || '') === (b.repairCal || '')
+        && strVal(a.calRange) === strVal(b.calRange)
+        && strVal(a.calUnit) === strVal(b.calUnit)
+        && strVal(a.tolerance) === strVal(b.tolerance)
+        && isSameCalPoints(a.calPoints, b.calPoints);
+}
+
+function mergeDeltaDocs(snap) {
+    var indexById = {};
+    for (var i = 0; i < allData.length; i++) indexById[allData[i].id] = i;
+    var maxMs = parseInt(localStorage.getItem(LAST_DELTA_SYNC_KEY), 10) || 0;
+    var changedCount = 0;
+    var visualCount = 0;
+
+    function removeDoc(id) {
+        if (Object.prototype.hasOwnProperty.call(indexById, id)) {
+            allData[indexById[id]] = null;
+            delete indexById[id];
+            changedCount++;
+            visualCount++;
+        }
     }
 
+    function applyDoc(doc) {
+        var d = doc.data();
+        d.id = doc.id;
+        var ms = Math.ceil(tsToMillis(d.updatedAt));
+        if (ms > maxMs) maxMs = ms;
+        if (d.deleted === true) { removeDoc(d.id); return; }
+        if (Object.prototype.hasOwnProperty.call(indexById, d.id)) {
+            var idx = indexById[d.id];
+            if (!isSameInstrumentData(allData[idx], d)) visualCount++;
+            allData[idx] = d;
+        } else {
+            indexById[d.id] = allData.length;
+            allData.push(d);
+            visualCount++;
+        }
+        changedCount++;
+    }
 
-    /* ====================================================================
-       5. KONVERTER TEKANAN
-       ==================================================================== */
-    function convertUnit() {
-        const i = document.getElementById('convInput'),
-              f = document.getElementById('convFrom'),
-              t = document.getElementById('convTo'),
-              r = document.getElementById('convResult'),
-              u = document.getElementById('convToUnit'),
-              box = document.getElementById('convResultBox');
-        if (!i || !f || !t) return;
-        const v = parseFloat(i.value.replace(/,/g, '.'));
-        if (isNaN(v)) {
-            r.innerText = '0.00';
-            u.innerText = t.value;
-            box.classList.remove('active');
+    var changes = typeof snap.docChanges === 'function' ? snap.docChanges() : null;
+    if (changes) {
+        for (var c = 0; c < changes.length; c++) {
+            var ch = changes[c];
+            if (ch.type !== 'removed' && ch.doc.metadata && ch.doc.metadata.hasPendingWrites) continue;
+            if (ch.type === 'added' || ch.type === 'modified') applyDoc(ch.doc);
+            else if (ch.type === 'removed') removeDoc(ch.doc.id);
+        }
+    } else {
+        snap.forEach(applyDoc);
+    }
+
+    allData = allData.filter(function (x) { return x !== null; });
+    if (maxMs > 0) localStorage.setItem(LAST_DELTA_SYNC_KEY, String(maxMs));
+    return { changedCount: changedCount, visualCount: visualCount };
+}
+
+function startRealtimeSync() {
+    stopRealtimeSync();
+    if (!navigator.onLine || !db || !localStorage.getItem(ROLE_KEY)) return;
+    var lastDeltaMs = parseInt(localStorage.getItem(LAST_DELTA_SYNC_KEY), 10) || 0;
+    if (!lastDeltaMs) {
+        lastDeltaMs = getMaxUpdatedMillis(allData);
+        if (lastDeltaMs > 0) {
+            localStorage.setItem(LAST_DELTA_SYNC_KEY, String(lastDeltaMs));
+        } else {
+            refreshFromServer(true);
             return;
         }
-        const fu = f.value, tu = t.value;
-        const inBar = v * (pressureToBar[fu] || 1);
-        const result = inBar / (pressureToBar[tu] || 1);
-        const abs = Math.abs(result);
-        if (result !== 0 && (abs < 0.0001 || abs >= 1000000)) r.innerText = result.toExponential(4);
-        else if (abs < 1) r.innerText = String(Number(result.toPrecision(6))); // 0.00015 jangan jadi 0.0002
-        else r.innerText = String(Number(result.toFixed(4)));
-        u.innerText = tu;
-        box.classList.add('active');
-        calcSaveStateDebounced();
     }
+    var cursor = (firebase.firestore.Timestamp && typeof firebase.firestore.Timestamp.fromMillis === 'function')
+        ? firebase.firestore.Timestamp.fromMillis(lastDeltaMs)
+        : new Date(lastDeltaMs);
 
-    function swapConvUnit() {
-        vibrate(15);
-        const f = document.getElementById('convFrom'),
-              t = document.getElementById('convTo');
-        if (!f || !t) return;
-        const tmp = f.value;
-        f.value = t.value;
-        t.value = tmp;
-        convertUnit();
-    }
-
-
-    /* ====================================================================
-       6. MATEMATIKA SENSOR (PT100, Thermocouple K & S) - tanpa akses tampilan
-       ==================================================================== */
-    function calcPoly(coef, x) {
-        return coef.reduce((sum, c, i) => sum + c * Math.pow(x, i), 0);
-    }
-
-    function calcTcK_TtoV(T) {
-        T = calcClamp(T, -270, 1372);
-        if (T <= 0) return calcPoly(CALC_TC_K_LOW, T);
-        const poly = calcPoly(CALC_TC_K_HIGH, T);
-        const [a0, a1, a2] = CALC_TC_K_HIGH_A;
-        return poly + a0 * Math.exp(a1 * (T - a2) * (T - a2));
-    }
-
-    function calcTcK_mVToTemp(mV) {
-        mV = calcClamp(mV, -6.458, 54.886);
-        let T;
-        if (mV < 0) T = calcPoly(CALC_TC_K_INV_LOW, mV);
-        else if (mV <= 20.644) T = calcPoly(CALC_TC_K_INV_MID, mV);
-        else T = calcPoly(CALC_TC_K_INV_HIGH, mV);
-        for (let i = 0; i < 6; i++) {
-            const Vc = calcTcK_TtoV(T), dV = (calcTcK_TtoV(T + 0.01) - Vc) / 0.01;
-            if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-            const delta = (Vc - mV) / dV;
-            T -= delta;
-            if (Math.abs(delta) < 0.0001) break;
-        }
-        return calcClamp(T, -270, 1372);
-    }
-
-    function calcTcS_TtoV(T) {
-        T = calcClamp(T, -50, 1768);
-        const coef = T <= 1064.18 ? CALC_TC_S_LOW : T <= 1664.5 ? CALC_TC_S_MID : CALC_TC_S_HIGH;
-        return calcPoly(coef, T);
-    }
-
-    function calcTcS_VtoT(mV) {
-        mV = calcClamp(mV, -0.236, 18.693);
-        let T = mV <= 0 ? -10 : 600;
-        for (let i = 0; i < 50; i++) {
-            const Vc = calcTcS_TtoV(T), step = T > 1767.5 ? -0.05 : 0.05;
-            const dV = (calcTcS_TtoV(T + step) - Vc) / step;
-            if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-            const delta = (Vc - mV) / dV;
-            T -= calcClamp(delta, -50, 50);
-            if (!isFinite(T)) break;
-            if (Math.abs(delta) < 0.0001 && T >= -50 && T <= 1768) return T;
-        }
-        let lo = -50, hi = 1768;
-        for (let i = 0; i < 60; i++) {
-            T = (lo + hi) / 2;
-            const Vc = calcTcS_TtoV(T);
-            if (Math.abs(Vc - mV) < 1e-6) return T;
-            if (Vc < mV) lo = T; else hi = T;
-        }
-        return calcClamp(T, -50, 1768);
-    }
-
-    function calcPT100_RtoT(measuredR, leadOhm) {
-        const lead = isFinite(leadOhm) ? leadOhm : 0;
-        const R = measuredR - lead;
-        if (!isFinite(R) || R <= 0) return NaN;
-        if (R >= CALC_PT100_R0) {
-            const disc = CALC_PT100_A * CALC_PT100_A - 4 * CALC_PT100_B * (1 - R / CALC_PT100_R0);
-            if (disc < 0) return NaN;
-            return calcClamp((-CALC_PT100_A + Math.sqrt(disc)) / (2 * CALC_PT100_B), 0, 850);
-        }
-        let T = (R - CALC_PT100_R0) / (CALC_PT100_R0 * CALC_PT100_A);
-        for (let i = 0; i < 50; i++) {
-            const T100 = T - 100,
-                  Rt = CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T),
-                  dRt = CALC_PT100_R0 * (CALC_PT100_A + 2 * CALC_PT100_B * T + CALC_PT100_C * T * T * (4 * T - 300));
-            if (!isFinite(dRt) || Math.abs(dRt) < 1e-12) break;
-            const delta = (Rt - R) / dRt;
-            T -= calcClamp(delta, -50, 50);
-            if (!isFinite(T) || Math.abs(delta) < 1e-6) break;
-        }
-        if (!isFinite(T) || T < -250 || T > 900) return NaN;
-        return calcClamp(T, -200, 850);
-    }
-
-    function calcPT100_TtoR(T, leadOhm) {
-        T = calcClamp(T, -200, 850);
-        const T100 = T - 100;
-        const baseR = T >= 0
-            ? CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T)
-            : CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T);
-        return baseR + (isFinite(leadOhm) ? leadOhm : 0);
-    }
-
-    function calcClampSensorTemp(mode, tempC) {
-        const lim = CALC_SENSOR_LIMITS[mode];
-        if (!lim || !isFinite(tempC)) return tempC;
-        return calcClamp(tempC, lim.minT, lim.maxT);
-    }
-
-    // true bila nilai mentah efektif (sudah dikoreksi lead / CJC) di luar rentang sensor
-    function calcIsOutOfSensorRange(mode, raw, cjcC, leadOhm) {
-        const lim = CALC_SENSOR_LIMITS[mode];
-        if (!lim || !isFinite(raw)) return false;
-        const cj = isFinite(cjcC) ? cjcC : 0;
-        const eff = mode === 'pt'
-            ? raw - (isFinite(leadOhm) ? leadOhm : 0)
-            : raw + (mode === 'tk' ? calcTcK_TtoV(cj) : calcTcS_TtoV(cj));
-        const EPS = 0.0005; // toleransi pembulatan 3 desimal
-        return eff < calcSensorTempToRaw(mode, lim.minT, 0, 0) - EPS ||
-               eff > calcSensorTempToRaw(mode, lim.maxT, 0, 0) + EPS;
-    }
-
-    function calcSensorTempToRaw(mode, tempC, cjcC, leadOhm) {
-        if (!isFinite(tempC)) return NaN;
-        const cj = isFinite(cjcC) ? cjcC : 0;
-        if (mode === 'pt') return calcPT100_TtoR(tempC, leadOhm);
-        if (mode === 'tk') return calcTcK_TtoV(tempC) - calcTcK_TtoV(cj);
-        if (mode === 'ts') return calcTcS_TtoV(tempC) - calcTcS_TtoV(cj);
-        return NaN;
-    }
-
-    function calcSensorRawToTemp(mode, raw, cjcC, leadOhm) {
-        if (!isFinite(raw)) return NaN;
-        const cj = isFinite(cjcC) ? cjcC : 0;
-        if (mode === 'pt') return calcPT100_RtoT(raw, leadOhm);
-        if (mode === 'tk') return calcTcK_mVToTemp(raw + calcTcK_TtoV(cj));
-        if (mode === 'ts') return calcTcS_VtoT(raw + calcTcS_TtoV(cj));
-        return NaN;
-    }
-
-
-    /* ====================================================================
-       7. KALKULATOR - SIMPAN & MUAT
-       ==================================================================== */
-    function calcSaveState() {
-        try {
-            const refContent = document.getElementById('refTableContent');
-            const data = {
-                sm: calc$('sm').value,
-                cjcTemp: calc$('cjcTemp').value,
-                leadOhm: calc$('leadOhm') ? calc$('leadOhm').value : '0',
-                lrv: calc$('lrv').value,
-                urv: calc$('urv').value,
-                unit: calc$('unit').value,
-                mi: calc$('mi').value,
-                actualPV: calc$('actualPV').value,
-                actualDP: calc$('actualDP') ? calc$('actualDP').value : '',
-                srcMode: calcSrcMode,
-                damping: calc$('damping').value,
-                dampingMode: calc$('dampingMode').value,
-                fm: calc$('fm').value,
-                ejxFixedMode: calc$('ejxFixedMode') ? calc$('ejxFixedMode').value : 'off',
-                flowCalcFixed: calc$('flowCalcFixed') ? calc$('flowCalcFixed').value : '',
-                ejxBenchMode: calc$('ejxBenchMode') ? calc$('ejxBenchMode').value : 'off',
-                ejxSpOffset: calc$('ejxSpOffset') ? calc$('ejxSpOffset').value : '0',
-                ejxBaseTemp: calc$('ejxBaseTemp') ? calc$('ejxBaseTemp').value : '0',
-                dpDir: calc$('dpDir') ? calc$('dpDir').value : 'uni',
-                flowBasis: calc$('flowBasis') ? calc$('flowBasis').value : 'mass',
-                lfcPct: calc$('lfcPct') ? calc$('lfcPct').value : '',
-                td: calc$('td').value,
-                ta: calc$('ta').value,
-                pd: calc$('pd').value,
-                // saat bench aktif, simpan nilai manual (bukan nilai otomatis dari DP)
-                pa: ejxBenchActive ? ejxPaBackup : calc$('pa').value,
-                zd: calc$('zd') ? calc$('zd').value : '',
-                za: calc$('za') ? calc$('za').value : '',
-                pAtm: calc$('pAtm') ? calc$('pAtm').value : '1.01325',
-                rhoD: calc$('rhoD') ? calc$('rhoD').value : '',
-                rhoA: calc$('rhoA') ? calc$('rhoA').value : '',
-                oilBeta: calc$('oilBeta') ? calc$('oilBeta').value : '0.00085',
-                ffc: calc$('ffc').value,
-                ffm: calc$('ffm').value,
-                pb: calc$('pb').value,
-                dpLrv: calc$('dpLrv').value,
-                dpUrv: calc$('dpUrv').value,
-                dpUnit: calc$('dpUnit').value,
-                dpShowMode: calc$('dpShowMode').value,
-                refMode: calcRefMode,
-                refTableOpen: refContent ? refContent.style.display !== 'none' : true,
-                calibMode: calibMode,
-                calibTarget: calc$('calibTarget') ? calc$('calibTarget').value : '',
-                calibSensorMv: calc$('calibSensorMv') ? calc$('calibSensorMv').value : '',
-                customPointCount: document.getElementById('customPointCount')?.value || '0',
-                convInput: document.getElementById('convInput')?.value || '',
-                convFrom: document.getElementById('convFrom')?.value || 'mbar',
-                convTo: document.getElementById('convTo')?.value || 'kPa'
-            };
-            GLOBAL_DP_FIELD_IDS.forEach(id => {
-                const el = calc$(id);
-                if (el) data[id] = el.value;
-            });
-            for (let i = 1; i <= 5; i++) {
-                const el = document.getElementById('customVal' + i);
-                if (el) data['customVal' + i] = el.value;
+    _realtimeUnsub = db.collection('instruments')
+        .where('updatedAt', '>', cursor)
+        .onSnapshot(function (snap) {
+            var changes = typeof snap.docChanges === 'function' ? snap.docChanges() : [];
+            if (snap.empty && changes.length === 0) {
+                localStorage.setItem(CACHE_TIME_KEY, Date.now());
+                localStorage.setItem('lastSyncTime', Date.now());
+                updateSyncUI('synced', 'Live - ' + allData.length + ' data');
+                return;
             }
-            localStorage.setItem('calc_state', JSON.stringify(data));
-        } catch (e) {}
-    }
-
-    function calcSaveStateDebounced() {
-        clearTimeout(calcSaveTimer);
-        calcSaveTimer = setTimeout(calcSaveState, 300);
-    }
-
-    function calcLoadState() {
-        let saved = null;
-        try { saved = localStorage.getItem('calc_state'); } catch (e) { return false; }
-        if (!saved) return false;
-        try {
-            const data = JSON.parse(saved);
-            const setSelect = (id, fallback) => {
-                const el = calc$(id);
-                if (!el) return;
-                const val = data[id];
-                if (val && Array.from(el.options).some(o => o.value === val)) el.value = val;
-                else if (fallback !== undefined) el.value = fallback;
-            };
-            const setVal = (id, key = id) => {
-                const el = calc$(id);
-                if (el && data[key] !== undefined) el.value = data[key];
-            };
-
-            setSelect('sm', 'ma');
-            setVal('cjcTemp');
-            setVal('leadOhm');
-            setVal('lrv');
-            setVal('urv');
-            setVal('unit');
-            if (data.mi !== undefined) {
-                calc$('mi').value = data.mi;
-                calcDamping.seed(calcToNum(data.mi));
+            var res = mergeDeltaDocs(snap);
+            if (res.changedCount > 0) saveToCache(allData);
+            updateSyncUI('synced', 'Live - ' + allData.length + ' data');
+            if (res.visualCount > 0) {
+                renderAll();
+                if (!document.querySelector('#modalForm.active')) loadDropdownOptions();
+                setTimeout(function () { scanAllDuplicates(true); }, 300);
             }
-            setVal('actualPV');
-            setVal('actualDP');
-            if (['ma', 'dp', 'pv'].includes(data.srcMode)) calcSrcMode = data.srcMode;
-            setVal('damping');
-            if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
-            setSelect('fm');
-            if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = data.ejxFixedMode === 'on' ? 'on' : 'off';
-            setVal('flowCalcFixed');
-            if (calc$('ejxBenchMode')) calc$('ejxBenchMode').value = data.ejxBenchMode === 'on' ? 'on' : 'off';
-            setVal('ejxSpOffset');
-            setVal('ejxBaseTemp');
-            if (data.dpDir && calc$('dpDir')) calc$('dpDir').value = data.dpDir;
-            if (data.flowBasis && calc$('flowBasis')) calc$('flowBasis').value = data.flowBasis;
-            setVal('lfcPct');
-            setVal('td');
-            setVal('ta');
-            setVal('pd');
-            setVal('pa');
-            setVal('zd');
-            setVal('za');
-            setVal('pAtm');
-            setVal('rhoD');
-            setVal('rhoA');
-            setVal('oilBeta');
-            setVal('ffc');
-            if (data.ffm) calc$('ffm').value = data.ffm;
-            if (data.pb) calc$('pb').value = data.pb;
-            setVal('dpLrv');
-            setVal('dpUrv');
-            setVal('dpUnit');
-            if (data.dpShowMode) calc$('dpShowMode').value = data.dpShowMode;
-            if (data.calibMode) calibMode = data.calibMode;
-            setVal('calibTarget');
-            setVal('calibSensorMv');
-
-            GLOBAL_DP_FIELD_IDS.forEach(id => {
-                const el = calc$(id);
-                if (!el || data[id] === undefined) return;
-                if (el.tagName === 'SELECT') {
-                    if (Array.from(el.options).some(o => o.value === data[id])) el.value = data[id];
-                } else {
-                    el.value = data[id];
-                }
-            });
-
-            if (data.refMode) {
-                calcRefMode = data.refMode;
-                document.getElementById('refModeStandard').classList.toggle('active', data.refMode === 'standard');
-                document.getElementById('refModeCustom').classList.toggle('active', data.refMode === 'custom');
-                document.getElementById('customRefPanel').style.display = data.refMode === 'custom' ? 'block' : 'none';
-                document.getElementById('standardRefTable').style.display = data.refMode === 'standard' ? 'block' : 'none';
-            }
-            if (data.refTableOpen === false) {
-                document.getElementById('refTableContent').style.display = 'none';
-                calc$('refTableLabel').textContent = 'OFF';
-                calc$('refTableToggle').classList.add('calc-toggle-off');
-            }
-            if (data.customPointCount !== undefined) {
-                document.getElementById('customPointCount').value = data.customPointCount;
-            }
-            calcBuildCustomInputs();
-            for (let i = 1; i <= 5; i++) {
-                if (data['customVal' + i] !== undefined) {
-                    const el = document.getElementById('customVal' + i);
-                    if (el) el.value = data['customVal' + i];
+            var newCursor = parseInt(localStorage.getItem(LAST_DELTA_SYNC_KEY), 10) || 0;
+            if (newCursor > lastDeltaMs) {
+                lastDeltaMs = newCursor;
+                // Listener tetap hidup — resubscribe berkala tiap 1 jam untuk reset snapshot memory
+                var _nowMs = Date.now();
+                if (!window._lastResubAt) window._lastResubAt = _nowMs;
+                if (_nowMs - window._lastResubAt > 3600000) {
+                    window._lastResubAt = _nowMs;
+                    if (_resubTimer) clearTimeout(_resubTimer);
+                    _resubTimer = setTimeout(function () {
+                        _resubTimer = null;
+                        startRealtimeSync();
+                    }, 2000);
                 }
             }
-            setVal('convInput');
-            if (data.convFrom && calc$('convFrom')) calc$('convFrom').value = data.convFrom;
-            if (data.convTo && calc$('convTo')) calc$('convTo').value = data.convTo;
-            convertUnit();
+        }, function (err) {
+            console.warn('Realtime sync error:', err);
+            stopRealtimeSync();
+            updateSyncUI('synced', 'Cached - ' + allData.length + ' data');
+        });
+}
+
+function showTableSkeleton() {
+    var skCols = localStorage.getItem(ROLE_KEY) === 'admin' ? 16 : 15;
+    var tb = document.getElementById('tabelBody');
+    if (tb) {
+        var skRows = '';
+        for (var r = 0; r < 6; r++) {
+            skRows += '<tr><td colspan="' + skCols + '">'
+                + '<div class="skeleton-bar" style="width:' + (80 + ((r * 7) % 20)) + '%;margin:4px auto"></div>'
+                + '</td></tr>';
+        }
+        tb.innerHTML = skRows;
+    }
+    var cv = document.getElementById('cardView');
+    if (cv) {
+        var skCards = '';
+        for (var c = 0; c < 3; c++) {
+            skCards += '<div class="cal-card" style="padding:16px">'
+                + '<div class="skeleton-bar" style="width:40%;margin-bottom:10px"></div>'
+                + '<div class="skeleton-bar" style="width:90%"></div></div>';
+        }
+        cv.innerHTML = skCards;
+    }
+}
+
+function loadData(forceRefresh) {
+    processPending();
+    updateSyncUI('syncing', 'Loading...');
+    var cached = localStorage.getItem(CACHE_KEY);
+    var cachedTime = localStorage.getItem(CACHE_TIME_KEY);
+    var cacheAge = cachedTime ? (Date.now() - parseInt(cachedTime, 10)) : Infinity;
+
+    var fullSyncAge = Date.now() - (parseInt(localStorage.getItem(LAST_FULL_SYNC_KEY), 10) || 0);
+    var canFetch = navigator.onLine && db;
+
+    if (cached && !forceRefresh && cacheAge < CACHE_DURATION && (!canFetch || fullSyncAge < CACHE_DURATION)) {
+        try {
+            allData = parseCachedData(cached);
+            updateSyncUI(navigator.onLine ? 'synced' : 'offline',
+                (navigator.onLine ? 'Cached - ' : 'Offline - ') + allData.length + ' data');
+            renderAll();
+            loadDropdownOptions();
+            setTimeout(function () {
+                scanAllDuplicates(true);
+                cekReminderExpiredWO();
+                startRealtimeSync();
+            }, 400);
+            return;
+        } catch { /* abaikan */ }
+    }
+
+    if (!navigator.onLine || !db) {
+        if (cached) {
+            try {
+                allData = parseCachedData(cached);
+                updateSyncUI('offline', 'Offline - ' + allData.length + ' cached');
+                renderAll();
+                loadDropdownOptions();
+                setTimeout(function () {
+                    scanAllDuplicates(true);
+                    cekReminderExpiredWO();
+                }, 1000);
+            } catch (e) {
+                allData = [];
+                updateSyncUI('offline', 'No cache');
+                renderAll();
+            }
+        } else {
+            allData = [];
+            updateSyncUI('offline', 'No cache');
+            renderAll();
+        }
+        return;
+    }
+
+    if (cached && !forceRefresh) {
+        try {
+            allData = parseCachedData(cached);
+            renderAll();
+            loadDropdownOptions();
+        } catch { /* abaikan */ }
+    } else {
+        showTableSkeleton();
+    }
+
+    db.collection('instruments').orderBy('tglExp').get({ source: 'default' }).then(function (snap) {
+        var rawDocs = [];
+        snap.forEach(function (doc) {
+            var d = doc.data();
+            d.id = doc.id;
+            rawDocs.push(d);
+        });
+        var newData = rawDocs.filter(function (d) { return d.deleted !== true; });
+        if (snap.metadata && snap.metadata.fromCache) {
+            if (localStorage.getItem(CACHE_KEY)) throw new Error('Server unreachable');
+            allData = newData;
+            updateSyncUI('offline', 'Offline - ' + allData.length + ' cached');
+            renderAll();
+            loadDropdownOptions();
+            return;
+        }
+        var maxMs = getMaxUpdatedMillis(rawDocs);
+        localStorage.setItem(LAST_DELTA_SYNC_KEY, String(maxMs > 0 ? maxMs : Date.now()));
+        localStorage.setItem(LAST_FULL_SYNC_KEY, String(Date.now()));
+        saveToCache(newData);
+        updateSyncUI('synced', 'Live - ' + allData.length + ' data');
+        renderAll();
+        loadDropdownOptions();
+        startRealtimeSync();
+        setTimeout(function () {
+            scanAllDuplicates(true);
+            cekReminderExpiredWO();
+        }, 1200);
+    }).catch(function (err) {
+        console.warn('Load failed:', err);
+        var list = null;
+        try {
+            var latest = localStorage.getItem(CACHE_KEY);
+            if (latest) list = parseCachedData(latest);
+        } catch { /* abaikan */ }
+        allData = list || [];
+        updateSyncUI('offline', list ? 'Server error - ' + list.length + ' cached' : 'Server error - no data');
+        renderAll();
+        loadDropdownOptions();
+        if (list) startRealtimeSync();
+        else showToast('Could not load data. Press Refresh to retry.', 'error');
+    });
+}
+
+function refreshFromServer(silent) {
+    if (!navigator.onLine || !db) {
+        if (!silent) showToast('Offline mode: using cached data.', 'warn');
+        return;
+    }
+    updateSyncUI('syncing', 'Syncing...');
+    db.collection('instruments').orderBy('tglExp').get({ source: 'server' }).then(function (snap) {
+        var rawDocs = [];
+        snap.forEach(function (doc) {
+            var d = doc.data();
+            d.id = doc.id;
+            rawDocs.push(d);
+        });
+        var maxMs = getMaxUpdatedMillis(rawDocs);
+        var newData = rawDocs.filter(function (d) { return d.deleted !== true; });
+        localStorage.setItem(LAST_DELTA_SYNC_KEY, String(maxMs > 0 ? maxMs : Date.now()));
+        localStorage.setItem(LAST_FULL_SYNC_KEY, String(Date.now()));
+        saveToCache(newData);
+        updateSyncUI('synced', 'Live - ' + allData.length + ' data');
+        renderAll();
+        loadDropdownOptions();
+        startRealtimeSync();
+        setTimeout(function () {
+            scanAllDuplicates(true);
+            cekReminderExpiredWO();
+        }, 1200);
+        if (!silent) showToast('Synced successfully (' + allData.length + ' data)', 'success');
+    }).catch(function (err) {
+        updateSyncUI('synced', 'Cached - ' + allData.length + ' data');
+        if (!silent) showToast('Sync failed: ' + (err.message || err), 'error');
+    });
+}
+
+/* ==========================================================
+   AUTH & SESSION (SHA-256)
+   ========================================================== */
+var _loginBusy = false;
+
+function doLogin() {
+    var inputEl = document.getElementById('codeInput');
+    var errorEl = document.getElementById('loginError');
+    if (!inputEl || !errorEl || _loginBusy) return;
+    var input = inputEl.value.trim();
+    function showError(text) {
+        errorEl.style.display = 'block';
+        errorEl.textContent = text;
+    }
+    if (!input) {
+        showError('Please enter your code or PIN');
+        return;
+    }
+    var btn = document.getElementById('btnLogin');
+    _loginBusy = true;
+    if (btn) btn.disabled = true;
+    if (db && navigator.onLine && !_authSynced) showError('Verifying...');
+    function unlock() {
+        _loginBusy = false;
+        if (btn) btn.disabled = false;
+    }
+    credentialsReady.then(function () {
+        return waitForAuthSync(AUTH_LOGIN_WAIT);
+    }).then(function () {
+        return Promise.all([hashSecret(input), hashSecret(DEFAULT_ENGINEER_CODE), hashSecret(DEFAULT_VIEWER_PIN)]);
+    }).then(function (hashes) {
+        unlock();
+        var inputHash = hashes[0];
+        var role = '';
+        if (inputHash === localStorage.getItem(ENGINEER_HASH_KEY)) role = 'admin';
+        else if (/^\d{4}$/.test(input) && inputHash === localStorage.getItem(VIEWER_HASH_KEY)) role = 'viewer';
+        if (!role) {
+            showError('Wrong Code or PIN! Try again.');
+            inputEl.value = '';
+            inputEl.focus();
+            return;
+        }
+        var isDefault = inputHash === hashes[1] || inputHash === hashes[2];
+        if (isDefault && !_authDenied && !localStorage.getItem(AUTH_SYNCED_KEY)) {
+            showError('First login on this device needs an internet connection.');
+            return;
+        }
+        errorEl.style.display = 'none';
+        inputEl.value = '';
+        setSession(role);
+        if (_authDenied) showToast('Code/PIN sync blocked by Firestore Rules. Using this device copy.', 'error');
+    }).catch(function (e) {
+        unlock();
+        console.warn('Login error:', e);
+        showError('Login failed. Please try again.');
+    });
+}
+
+function setSession(r) {
+    var now = Date.now();
+    _lastActivityWrite = now;
+    localStorage.setItem(ROLE_KEY, r);
+    localStorage.setItem(LOGIN_TIME_KEY, now);
+    seedRemoteAuth();
+    var ls = document.getElementById('loginScreen');
+    var ma = document.getElementById('mainApp');
+    if (!ls || !ma) return;
+    ls.style.display = 'none';
+    ma.style.display = 'block';
+    var b = document.getElementById('userBadge');
+    if (b) {
+        b.textContent = r === 'admin' ? 'ENGINEER' : 'VIEWER';
+        b.classList.remove('admin', 'viewer');
+        b.classList.add('user-badge-mini', r);
+    }
+    var isAdmin = (r === 'admin');
+    ['btnTambah', 'btnCekDup'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.style.display = isAdmin ? '' : 'none';
+    });
+    /* Tombol Settings tampil untuk semua role (viewer hanya mendapat pengaturan Theme) */
+    var bs = document.getElementById('btnSettings');
+    if (bs) {
+        bs.style.display = '';
+        /* Engineer: ikon gear (Settings). Viewer: ikon tema "contrast" monokrom,
+           pakai currentColor supaya otomatis ikut warna semua tema. */
+        if (!bs._gearHTML) bs._gearHTML = bs.innerHTML;
+        if (isAdmin) {
+            bs.innerHTML = bs._gearHTML;
+            bs.title = 'Settings';
+            bs.setAttribute('aria-label', 'Settings');
+        } else {
+            bs.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
+            bs.title = 'Theme';
+            bs.setAttribute('aria-label', 'Theme');
+        }
+    }
+    ['btnImport', 'btnBackupCSV'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    var br = document.getElementById('btnResetSettings');
+    if (br) br.style.display = isAdmin ? '' : 'none';
+    var th = document.getElementById('thAksi');
+    if (th) th.style.display = isAdmin ? '' : 'none';
+    var al = document.getElementById('autoLogoutSelect');
+    if (al) al.value = (AUTO_LOGOUT / 60000);
+    var rd = document.getElementById('recentDaysSelect');
+    if (rd) rd.value = RECENT_DAYS;
+    loadViewMode();
+    startLogoutTimer();
+    startClock();
+    updateCloudStatus();
+    loadData();
+}
+
+function doLogout() {
+    stopRealtimeSync();
+    localStorage.removeItem(ROLE_KEY);
+    var ls = document.getElementById('loginScreen');
+    var ma = document.getElementById('mainApp');
+    if (ls) ls.style.display = 'flex';
+    if (ma) ma.style.display = 'none';
+    var ci = document.getElementById('codeInput');
+    if (ci) ci.value = '';
+    var dlg = document.getElementById('customDialogModal');
+    if (dlg && dlg._close) dlg._close();
+    document.querySelectorAll('#modalDupWarn, #modalDupList, .custom-reminder-toast')
+        .forEach(function (el) { el.remove(); });
+    document.querySelectorAll('.modal-overlay.active')
+        .forEach(function (el) { el.classList.remove('active'); });
+    stopClock();
+    if (logoutInterval) { clearInterval(logoutInterval); logoutInterval = null; }
+    var sjb = document.getElementById('searchJumpBubble');
+    if (sjb) sjb.classList.remove('show', 'is-empty');
+    var fst = document.getElementById('fSearchTag');
+    if (fst) fst.value = '';
+}
+
+function checkSession() {
+    var r = localStorage.getItem(ROLE_KEY);
+    var t = localStorage.getItem(LOGIN_TIME_KEY);
+    if (!r || !t) { doLogout(); return; }
+    if (AUTO_LOGOUT > 0 && Date.now() - parseInt(t, 10) > AUTO_LOGOUT) {
+        doLogout();
+        showToast('Session expired due to inactivity.', 'warn');
+        return;
+    }
+    setSession(r);
+}
+
+function isSessionExpired() {
+    var t = parseInt(localStorage.getItem(LOGIN_TIME_KEY), 10);
+    return AUTO_LOGOUT > 0 && !!t && Date.now() - t > AUTO_LOGOUT;
+}
+
+function resetLogoutTimer() {
+    if (!localStorage.getItem(ROLE_KEY)) return;
+    if (isSessionExpired()) {
+        doLogout();
+        showToast('Session expired due to inactivity.', 'warn');
+        return;
+    }
+    var now = Date.now();
+    if (now - _lastActivityWrite < 5000) return;
+    _lastActivityWrite = now;
+    localStorage.setItem(LOGIN_TIME_KEY, now);
+}
+
+['click', 'keypress', 'scroll', 'touchstart', 'input', 'change'].forEach(function (evt) {
+    document.addEventListener(evt, resetLogoutTimer, { capture: true, passive: true });
+});
+
+window.addEventListener('storage', function (e) {
+    if (e.key !== ROLE_KEY) return;
+    if (!e.newValue) doLogout();
+    else if (e.oldValue && e.oldValue !== e.newValue) setSession(e.newValue);
+});
+
+function startLogoutTimer() {
+    if (logoutInterval) clearInterval(logoutInterval);
+    logoutInterval = setInterval(function () {
+        var t = localStorage.getItem(LOGIN_TIME_KEY);
+        if (!t || AUTO_LOGOUT <= 0) return;
+        if (Date.now() - parseInt(t, 10) > AUTO_LOGOUT) {
+            doLogout();
+            showToast('Session expired.', 'warn');
+        }
+    }, 30000);
+}
+
+function startClock() {
+    if (clockInterval) clearInterval(clockInterval);
+    tickClock();
+    clockInterval = setInterval(tickClock, 1000);
+}
+
+function stopClock() {
+    if (clockInterval) { clearInterval(clockInterval); clockInterval = null; }
+}
+
+function tickClock() {
+    var el = document.getElementById('hdrTime');
+    if (el) el.textContent = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function ubahAutoLogout(val) {
+    var parsed = parseInt(val, 10);
+    AUTO_LOGOUT = isNaN(parsed) ? (15 * 60 * 1000) : (parsed * 60 * 1000);
+    localStorage.setItem('calTrack_autoLogout', AUTO_LOGOUT);
+    showToast(AUTO_LOGOUT === 0 ? 'Auto logout disabled' : ('Auto logout set to ' + parsed + ' minutes'), 'success');
+    startLogoutTimer();
+}
+
+function ubahRecentDays(val) {
+    RECENT_DAYS = parseInt(val, 10) || 30;
+    localStorage.setItem('calTrack_recentDays', RECENT_DAYS);
+    showToast('Recent period set to ' + RECENT_DAYS + ' days', 'success');
+    renderAll();
+}
+
+function updateCloudStatus() { updateBadges(); }
+
+window.addEventListener('online', function () {
+    showToast('Back online - syncing...', 'info');
+    processPending();
+    startRealtimeSync();
+});
+
+window.addEventListener('offline', function () {
+    stopRealtimeSync();
+    updateSyncUI('offline', 'Offline - ' + allData.length + ' cached');
+    showToast('Offline - local mode active', 'warn');
+});
+
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !localStorage.getItem(ROLE_KEY)) return;
+    if (isSessionExpired()) { resetLogoutTimer(); return; }
+    processPending();
+    if (!_realtimeUnsub) startRealtimeSync();
+});
+
+setInterval(updateCloudStatus, 5000);
+
+/* ====== END OF SESI 2/6 — LANJUT SESI 3/6 ====== */
+/* ==========================================================
+   SESI 3/6 : Filter/Sort Engine, Active Chips,
+              Table/Card Render & Dashboard Update
+   ========================================================== */
+
+/* ---------- Small DOM helpers (null-safe) ---------- */
+function fVal(id) {
+    var el = document.getElementById(id);
+    return el ? String(el.value || '') : '';
+}
+function setFVal(id, v) {
+    var el = document.getElementById(id);
+    if (el) el.value = v;
+}
+
+/* ==========================================================
+   FILTER, SORT & CHIPS ENGINE
+   ========================================================== */
+function clearSortHeaders() {
+    document.querySelectorAll('th.sortable').forEach(function (th) {
+        th.classList.remove('sorted');
+        th.removeAttribute('data-sort-dir');
+    });
+}
+
+function updateClearSearchBtn() {
+    var inp = document.getElementById('fSearchTag');
+    var btn = document.getElementById('btnClearSearch');
+    if (inp && btn) btn.classList.toggle('show', inp.value.trim().length > 0);
+}
+
+function updateClearDateBtn() {
+    var d1 = document.getElementById('printDari');
+    var d2 = document.getElementById('printSampai');
+    var btn = document.getElementById('btnClearDate');
+    if (btn) {
+        var hasDate = (d1 && d1.value.trim() !== '') || (d2 && d2.value.trim() !== '');
+        btn.style.display = hasDate ? 'inline-flex' : 'none';
+    }
+}
+
+function updateActiveDashboardCards() {
+    var st = fVal('fStatus');
+    var pr = fVal('fPrinted');
+    var rec = !!window._filterRecentlyUpdated;
+    var map = {
+        cardValid: st === 'ok' && !rec,
+        cardWarn: st === 'warn' && !rec,
+        cardExp: st === 'exp' && !rec,
+        cardPending: st === 'pending' && !rec,
+        cardPrinted: pr === 'yes' && !rec,
+        cardUnprinted: pr === 'no' && !rec,
+        cardUpdated: rec
+    };
+    Object.keys(map).forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.classList.toggle('active-filter', map[id]);
+    });
+}
+
+function filterByStatus(s) {
+    var fStatus = document.getElementById('fStatus');
+    if (!fStatus) return;
+    if (fStatus.value === s && !window._filterRecentlyUpdated) {
+        fStatus.value = '';
+    } else {
+        fStatus.value = s;
+        setFVal('fPrinted', '');
+        window._filterRecentlyUpdated = false;
+    }
+    setFVal('fSearchTag', '');
+    updateClearSearchBtn();
+    sortColumn = null;
+    clearSortHeaders();
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function filterByPrinted(v) {
+    var fPrinted = document.getElementById('fPrinted');
+    if (!fPrinted) return;
+    if (fPrinted.value === v && !window._filterRecentlyUpdated) {
+        fPrinted.value = '';
+    } else {
+        fPrinted.value = v;
+        setFVal('fStatus', '');
+        window._filterRecentlyUpdated = false;
+    }
+    setFVal('fSearchTag', '');
+    updateClearSearchBtn();
+    sortColumn = null;
+    clearSortHeaders();
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function filterRecentlyUpdated() {
+    if (window._filterRecentlyUpdated) {
+        window._filterRecentlyUpdated = false;
+    } else {
+        setFVal('fStatus', '');
+        setFVal('fPrinted', '');
+        setFVal('fSearchTag', '');
+        updateClearSearchBtn();
+        window._filterRecentlyUpdated = true;
+        window._filterDate = null;
+        setFVal('printDari', '');
+        setFVal('printSampai', '');
+        setFVal('pickDari', '');
+        setFVal('pickSampai', '');
+        updateClearDateBtn();
+    }
+    sortColumn = null;
+    clearSortHeaders();
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function getActiveExpMonthIndex() {
+    var sel = document.getElementById('fBulanExp');
+    if (!sel || !sel.value) return null;
+    var val = sel.value;
+    if (val.indexOf('m:') === 0) {
+        var mNum = parseInt(val.slice(2), 10);
+        return (mNum >= 1 && mNum <= 12) ? (mNum - 1) : null;
+    }
+    var p = val.split('-');
+    if (p.length === 2) {
+        var mNum2 = parseInt(p[1], 10);
+        return (mNum2 >= 1 && mNum2 <= 12) ? (mNum2 - 1) : null;
+    }
+    return null;
+}
+
+function filterByExpMonthIndex(monthIdx) {
+    var sel = document.getElementById('fBulanExp');
+    if (!sel || monthIdx < 0 || monthIdx > 11) return;
+    var currentIdx = getActiveExpMonthIndex();
+    if (currentIdx === monthIdx) {
+        sel.value = '';
+        var oldDyn = sel.querySelector('option[value^="m:"]');
+        if (oldDyn) oldDyn.remove();
+        resetPageAndRender();
+        return;
+    }
+    var mmStr = String(monthIdx + 1).padStart(2, '0');
+    var bulanNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var matchingYM = new Set();
+    allData.forEach(function (i) {
+        if (!i.tglExp) return;
+        var d = parseItemLocalDate(i.tglExp);
+        if (d && d.getMonth() === monthIdx) matchingYM.add(d.getFullYear() + '-' + mmStr);
+    });
+    var oldDyn2 = sel.querySelector('option[value^="m:"]');
+    if (oldDyn2) oldDyn2.remove();
+    var ymArr = Array.from(matchingYM);
+    if (ymArr.length === 1 && sel.querySelector('option[value="' + ymArr[0] + '"]')) {
+        sel.value = ymArr[0];
+    } else {
+        var opt = document.createElement('option');
+        opt.value = 'm:' + mmStr;
+        opt.textContent = bulanNames[monthIdx] + ' (All Years)';
+        sel.appendChild(opt);
+        sel.value = opt.value;
+    }
+    resetPageAndRender();
+}
+
+function resetPageAndRender() {
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function filterByDate() {
+    var d = parseDate(fVal('printDari'));
+    var s = parseDate(fVal('printSampai'));
+    var next = (d || s) ? { from: d, to: s } : null;
+    var prev = window._filterDate || null;
+    updateClearDateBtn();
+    if (next ? (prev && prev.from === next.from && prev.to === next.to) : !prev) return;
+    window._filterDate = next;
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function sortTable(col) {
+    if (sortColumn === col) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+    else { sortColumn = col; sortDirection = 'asc'; }
+    clearSortHeaders();
+    var thMap = { tag: 'thTag', dept: 'thDept', section: 'thSec', site: 'thSite', period: 'thPeriod', tglCal: 'thTglCal', tglExp: 'thTglExp' };
+    var th = document.getElementById(thMap[col] || ('th' + col.charAt(0).toUpperCase() + col.slice(1)));
+    if (th) {
+        th.classList.add('sorted');
+        th.setAttribute('data-sort-dir', sortDirection);
+    }
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function toggleFilterDropdown(id) {
+    var dd = document.getElementById(id + 'Dropdown');
+    if (!dd) return;
+    document.querySelectorAll('.filter-dropdown').forEach(function (d) { if (d !== dd) d.classList.remove('show'); });
+    dd.classList.toggle('show');
+    if (dd.classList.contains('show')) buildFilterDropdown(id);
+}
+
+function getAvailableSections() {
+    var selectedDepts = Object.keys(filterCheckboxes.fDeptPlant || {}).filter(function (k) {
+        return filterCheckboxes.fDeptPlant[k];
+    });
+    var secSet = new Set();
+    allData.forEach(function (i) {
+        var isDeptMatch = selectedDepts.length === 0 || selectedDepts.indexOf(String(i.deptPlant || '')) !== -1;
+        if (isDeptMatch && i.section && String(i.section).trim() !== '') secSet.add(String(i.section));
+    });
+    return Array.from(secSet).sort();
+}
+
+function buildFilterDropdown(id) {
+    var dd = document.getElementById(id + 'Dropdown');
+    if (!dd) return;
+    var values = new Set();
+    if (id === 'fWOSt') { values.add('1'); values.add('0'); }
+    else if (id === 'fStatus') {
+        ['Valid', 'Approaching', 'Expired', 'Pending'].forEach(function (v) { values.add(v); });
+    }
+    else if (id === 'fSection') {
+        getAvailableSections().forEach(function (v) { values.add(v); });
+    } else {
+        var key = id === 'fDeptPlant' ? 'deptPlant' : id === 'fSite' ? 'site' : id === 'fPeriod' ? 'period' : null;
+        if (key) {
+            allData.forEach(function (i) {
+                if (key === 'period') { values.add(String(getPeriod(i))); return; }
+                if (i[key] !== undefined && i[key] !== null && String(i[key]).trim() !== '') values.add(String(i[key]));
+            });
+        }
+    }
+    var html = '';
+    var sorted = Array.from(values).sort(id === 'fPeriod' ? function (a, b) { return a - b; } : undefined);
+    sorted.forEach(function (v) {
+        var checked = filterCheckboxes[id] && filterCheckboxes[id][v] ? 'checked' : '';
+        var label = v;
+        if (id === 'fWOSt') label = (v === '1' ? 'With WO' : 'Without WO');
+        else if (id === 'fPeriod') label = v + ' Months';
+        html += '<label><input type="checkbox" value="' + escHTML(v) + '" ' + checked
+            + ' data-id="' + id + '" data-val="' + escHTML(v) + '"> ' + escHTML(label) + '</label>';
+    });
+    dd.innerHTML = html || '<div style="font-size:11px;color:var(--text-muted);padding:4px">No options</div>';
+}
+
+function updateFilterCheckbox(id, value, checked) {
+    if (!filterCheckboxes[id]) filterCheckboxes[id] = {};
+    filterCheckboxes[id][value] = checked;
+    if (id === 'fDeptPlant') {
+        var availableSec = getAvailableSections();
+        Object.keys(filterCheckboxes.fSection || {}).forEach(function (sec) {
+            if (filterCheckboxes.fSection[sec] && availableSec.indexOf(sec) === -1) {
+                delete filterCheckboxes.fSection[sec];
+            }
+        });
+        loadMobileSectionOptions();
+        var secDd = document.getElementById('fSectionDropdown');
+        if (secDd && secDd.classList.contains('show')) buildFilterDropdown('fSection');
+    }
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
+
+function getFilteredData() {
+    var f = allData.slice();
+    var s = fVal('fSearchTag').trim().toLowerCase();
+    var tagEl = document.getElementById('tagStatus');
+    if (s) {
+        var m = f.filter(function (i) { return i.tag && String(i.tag).toLowerCase().indexOf(s) !== -1; });
+        if (tagEl) {
+            tagEl.textContent = m.length > 0 ? 'FOUND (' + m.length + ')' : 'NOT FOUND';
+            tagEl.style.color = m.length > 0 ? 'var(--green)' : 'var(--red)';
+        }
+        f = m;
+    } else if (tagEl) {
+        tagEl.textContent = '';
+    }
+
+    var t = fVal('fTahun');
+    if (t) f = f.filter(function (i) {
+        var dCal = parseItemLocalDate(i.tglCal);
+        return dCal ? String(dCal.getFullYear()) === t : false;
+    });
+
+    var bc = fVal('fBulanCal');
+    if (bc) f = f.filter(function (i) {
+        var dCal = parseItemLocalDate(i.tglCal);
+        if (!dCal) return false;
+        var ym = dCal.getFullYear() + '-' + String(dCal.getMonth() + 1).padStart(2, '0');
+        return ym === bc;
+    });
+
+    var be = fVal('fBulanExp');
+    if (be) {
+        if (be.indexOf('m:') === 0) {
+            var targetMonth = parseInt(be.slice(2), 10);
+            f = f.filter(function (i) {
+                var dExp = parseItemLocalDate(i.tglExp);
+                return dExp && (dExp.getMonth() + 1) === targetMonth;
+            });
+        } else {
+            f = f.filter(function (i) {
+                var dExp = parseItemLocalDate(i.tglExp);
+                if (!dExp) return false;
+                var ymExp = dExp.getFullYear() + '-' + String(dExp.getMonth() + 1).padStart(2, '0');
+                return ymExp === be;
+            });
+        }
+    }
+
+    var st = fVal('fStatus');
+    if (st) {
+        f = f.filter(function (i) {
+            var g = getStatus(i.tglExp);
+            if (st === 'ok') return g.cls === 'status-ok';
+            if (st === 'warn') return g.cls === 'status-warn';
+            if (st === 'exp') return g.cls === 'status-exp';
+            if (st === 'pending') return g.cls === 'status-pending';
             return true;
-        } catch (e) {
-            return false;
-        }
-    }
-/* ====================================================================
-       8A. TERMODINAMIKA FLUIDA & PERSAMAAN GLOBAL DP (ISO 5167 / YOKOGAWA / ROSEMOUNT)
-       ==================================================================== */
-    // Tekanan uap jenuh air/steam (bar abs) memakai IAPWS-95 Wagner-Pruss
-    function calcSteamSatPressureBar(tempC) {
-        const T = tempC + 273.15;
-        if (!isFinite(T) || T <= 273.15 || T >= STEAM_WAGNER.tc) return NaN;
-        const theta = 1 - T / STEAM_WAGNER.tc;
-        const a = STEAM_WAGNER.a;
-        const sum =
-            a[0] * theta +
-            a[1] * Math.pow(theta, 1.5) +
-            a[2] * Math.pow(theta, 3) +
-            a[3] * Math.pow(theta, 3.5) +
-            a[4] * Math.pow(theta, 4) +
-            a[5] * Math.pow(theta, 7.5);
-        return STEAM_WAGNER.pc * Math.exp((STEAM_WAGNER.tc / T) * sum);
-    }
-
-    // Temperatur saturasi steam T_sat(P) dalam °C melalui bisection terhadap kurva Wagner-Pruss
-    function calcSteamSatTempC(pBarAbs) {
-        if (!isFinite(pBarAbs) || pBarAbs <= 0.00611657 || pBarAbs >= STEAM_WAGNER.pc) return NaN;
-        let lo = 0.01, hi = 373.94;
-        for (let i = 0; i < 40; i++) {
-            const mid = 0.5 * (lo + hi);
-            const pMid = calcSteamSatPressureBar(mid);
-            if (!isFinite(pMid)) break;
-            if (pMid < pBarAbs) lo = mid; else hi = mid;
-            if (hi - lo < 1e-4) break;
-        }
-        return 0.5 * (lo + hi);
-    }
-
-    // Peng-Robinson (1976) Cubic EOS untuk faktor kompresibilitas Z(P, T)
-    function calcPengRobinsonZ(pBarAbs, tempC, tcK, pcBar, omega, preferVapor) {
-        const T = tempC + 273.15;
-        if (!isFinite(pBarAbs) || pBarAbs <= 0 || !isFinite(T) || T <= 0 ||
-            !isFinite(tcK) || tcK <= 0 || !isFinite(pcBar) || pcBar <= 0 || !isFinite(omega)) {
-            return NaN;
-        }
-        const Tr = T / tcK;
-        const Pr = pBarAbs / pcBar;
-        const kappaPR = 0.37464 + 1.54226 * omega - 0.26992 * omega * omega;
-        const sqrtTr = Math.sqrt(Math.max(1e-6, Tr));
-        const alpha = Math.pow(1 + kappaPR * (1 - sqrtTr), 2);
-        const A = 0.457235529 * alpha * Pr / (Tr * Tr);
-        const B = 0.077796074 * Pr / Tr;
-
-        // Z^3 + c2*Z^2 + c1*Z + c0 = 0
-        const c2 = B - 1;
-        const c1 = A - 3 * B * B - 2 * B;
-        const c0 = -(A * B - B * B - B * B * B);
-
-        const p = c1 - (c2 * c2) / 3;
-        const q = (2 * c2 * c2 * c2) / 27 - (c1 * c2) / 3 + c0;
-        const disc = (q * q) / 4 + (p * p * p) / 27;
-
-        const roots = [];
-        if (disc > 0) {
-            const sd = Math.sqrt(disc);
-            roots.push(Math.cbrt(-q / 2 + sd) + Math.cbrt(-q / 2 - sd) - c2 / 3);
-        } else {
-            const m = 2 * Math.sqrt(Math.max(0, -p / 3));
-            const den = Math.sqrt(Math.max(1e-30, Math.pow(-p / 3, 3)));
-            const phi = Math.acos(calcClamp(-q / (2 * den), -1, 1)) / 3;
-            for (let k = 0; k < 3; k++) {
-                roots.push(m * Math.cos(phi - (2 * Math.PI * k) / 3) - c2 / 3);
-            }
-        }
-
-        const validRoots = roots.filter(z => isFinite(z) && z > B + 1e-9).sort((a, b) => a - b);
-        if (validRoots.length === 0) return Math.max(0.05, roots[roots.length - 1] || 1);
-        if (validRoots.length === 1) return validRoots[0];
-        if (preferVapor) return validRoots[validRoots.length - 1];
-
-        // Pilih akar dengan fugasitas ln(f/P) terendah
-        const sqrt2 = Math.SQRT2;
-        let bestZ = validRoots[validRoots.length - 1];
-        let minPhi = Infinity;
-        validRoots.forEach(z => {
-            const num = z + (1 + sqrt2) * B;
-            const den = z + (1 - sqrt2) * B;
-            if (den <= 0 || num <= 0 || z - B <= 0) return;
-            const lnPhi = (z - 1) - Math.log(z - B) - (A / (2 * sqrt2 * B)) * Math.log(num / den);
-            if (lnPhi < minPhi) {
-                minPhi = lnPhi;
-                bestZ = z;
-            }
         });
-        return bestZ;
     }
 
-    // IAPWS-IF97 (R7-97) Region 2: koefisien [I, J, n] bagian residual (Tabel 11)
-    const IF97_R = 461.526; // J/(kg·K)
-    const IF97_R2 = [
-        [1, 0, -0.17731742473213e-2], [1, 1, -0.17834862292358e-1], [1, 2, -0.45996013696365e-1],
-        [1, 3, -0.57581259083432e-1], [1, 6, -0.50325278727930e-1], [2, 1, -0.33032641670203e-4],
-        [2, 2, -0.18948987516315e-3], [2, 4, -0.39392777243355e-2], [2, 7, -0.43797295650573e-1],
-        [2, 36, -0.26674547914087e-4], [3, 0, 0.20481737692309e-7], [3, 1, 0.43870667284435e-6],
-        [3, 3, -0.32277677238570e-4], [3, 6, -0.15033924542148e-2], [3, 35, -0.40668253562649e-1],
-        [4, 1, -0.78847309559367e-9], [4, 2, 0.12790717852285e-7], [4, 3, 0.48225372718507e-6],
-        [5, 7, 0.22922076337661e-5], [6, 3, -0.16714766451061e-10], [6, 16, -0.21171472321355e-2],
-        [6, 35, -0.23895741934104e2], [7, 0, -0.59059564324270e-17], [7, 11, -0.12621808899101e-5],
-        [7, 25, -0.38946842435739e-1], [8, 8, 0.11256211360459e-10], [8, 36, -0.82311340897998e1],
-        [9, 13, 0.19809712802088e-7], [10, 4, 0.10406965210174e-18], [10, 10, -0.10234747095929e-12],
-        [10, 14, -0.10018179379511e-8], [16, 29, -0.80882908646985e-10], [16, 50, 0.10693031879409],
-        [18, 57, -0.33662250574171], [20, 20, 0.89185845355421e-24], [20, 35, 0.30629316876232e-12],
-        [20, 48, -0.42002467698208e-5], [21, 21, -0.59056029685639e-25], [22, 53, 0.37826947613457e-5],
-        [23, 39, -0.12768608934681e-14], [24, 26, 0.73087610595061e-28], [24, 40, 0.55414715350778e-16],
-        [24, 58, -0.94369707241210e-6]
-    ];
-
-    // Volume spesifik uap (m³/kg) Region 2, tanpa pengecekan batas
-    function calcIf97Region2V(pBarAbs, tempC) {
-        const T = tempC + 273.15;
-        const p = pBarAbs / 10; // MPa
-        const x = 540 / T - 0.5;
-        let dg = 0;
-        for (const [I, J, n] of IF97_R2) dg += n * I * Math.pow(p, I - 1) * Math.pow(x, J);
-        return (IF97_R * T / (p * 1e6)) * (1 + p * dg);
-    }
-
-    // Densitas steam IF97. Di bawah titik jenuh memakai uap jenuh kering pada tekanan tsb.
-    // z = Z efektif terhadap suhu input, sehingga P/(z·R·T) = rho. null bila di luar Region 2.
-    function calcIf97Steam(pBarAbs, tempC) {
-        if (!isFinite(pBarAbs) || pBarAbs <= 0 || pBarAbs > 1000 || !isFinite(tempC) || tempC < 0) return null;
-        const tSat = calcSteamSatTempC(pBarAbs);
-        const tUse = isFinite(tSat) ? Math.max(tempC, tSat) : tempC;
-        const T = tUse + 273.15;
-        if (T > 1073.15) return null;
-        if (T <= 623.15) {
-            if (!isFinite(tSat) && pBarAbs > 1) return null; // cair / superkritis
-        } else if (T <= 863.15) {
-            // Batas B23: di atasnya adalah Region 3
-            const pB23 = 348.05185628969 - 1.1671859879975 * T + 0.0010192970039326 * T * T;
-            if (pBarAbs / 10 > pB23) return null;
-        }
-        const v = calcIf97Region2V(pBarAbs, tUse);
-        if (!(v > 0)) return null;
-        return { rho: 1 / v, z: (pBarAbs * 1e5 * v) / (IF97_R * (tempC + 273.15)), tUse };
-    }
-
-    // Z untuk perhitungan rasio (jalur dasar & EJX): IF97 bila dipilih, selain itu Peng-Robinson
-    function calcAutoZ(eosMode, pBarAbs, tempC, tcK, pcBar, omega) {
-        if (eosMode === 'if97') {
-            const st = calcIf97Steam(pBarAbs, tempC);
-            if (st) return st.z;
-        }
-        return calcPengRobinsonZ(pBarAbs, tempC, tcK, pcBar, omega, true);
-    }
-
-    // Densitas gas nyata (kg/m³) dari hukum gas nyata: ρ = (P·Mw)/(Z·R·T)
-    function calcRealGasDensityKgM3(pBarAbs, tempC, mwGmol, zFactor) {
-        const T = tempC + 273.15;
-        if (!isFinite(pBarAbs) || pBarAbs <= 0 || !isFinite(T) || T <= 0 ||
-            !isFinite(mwGmol) || mwGmol <= 0 || !isFinite(zFactor) || zFactor <= 0) {
-            return NaN;
-        }
-        return (100 * pBarAbs * mwGmol) / (zFactor * GAS_CONST_R * T);
-    }
-
-    // Densitas cairan dengan pilihan Linear atau API MPMS Ch. 11.1 VCF
-    function calcLiquidDensityKgM3(rhoRef, tempC, tRefC, betaPerC, vcfMode) {
-        if (!isFinite(rhoRef) || rhoRef <= 0 || !isFinite(tempC) || !isFinite(tRefC) || !isFinite(betaPerC)) {
-            return NaN;
-        }
-        const dT = tempC - tRefC;
-        if (vcfMode === 'api') {
-            return rhoRef * Math.exp(-betaPerC * dT * (1 + 0.8 * betaPerC * dT));
-        }
-        const denom = 1 + betaPerC * dT;
-        return denom > 0 ? (rhoRef / denom) : NaN;
-    }
-
-    // Ekspansi termal elemen primer & pipa per ISO 5167 / ASME MFC-3M
-    function calcIsoGeometry(elemKey, d0_mm, D0_mm, alphaPlate, alphaPipe, tempC, refTempC, faEnabled) {
-        const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        if (!(D0_mm > 0)) return { valid: false, reason: 'Pipe ID D must be > 0' };
-
-        const dT = faEnabled ? ((isFinite(tempC) ? tempC : 20) - (isFinite(refTempC) ? refTempC : 20)) : 0;
-        const expPlate = faEnabled ? (1 + (isFinite(alphaPlate) ? alphaPlate : 0) * dT) : 1;
-        const expPipe = faEnabled ? (1 + (isFinite(alphaPipe) ? alphaPipe : 0) * dT) : 1;
-        if (!(expPlate > 0) || !(expPipe > 0)) {
-            return { valid: false, reason: 'Invalid thermal expansion factor' };
-        }
-
-        const Df_mm = D0_mm * expPipe;
-
-        if (elem.type === 'pitot') {
-            return {
-                valid: true, elemKey, elem,
-                D0_mm, d0_mm: D0_mm, Df_mm, df_mm: Df_mm,
-                dEff_m: Df_mm / 1000, beta0: 1, beta: 1, E: 1,
-                Fa: expPipe * expPipe
-            };
-        }
-
-        if (!(d0_mm > 0) || d0_mm >= D0_mm) {
-            return { valid: false, reason: 'Bore/Cone d must be > 0 and < Pipe D' };
-        }
-
-        const df_mm = d0_mm * expPlate;
-        if (df_mm >= Df_mm) {
-            return { valid: false, reason: 'Expanded bore d >= pipe D' };
-        }
-
-        let beta0, beta, dEff_mm, dEff0_mm;
-        if (elem.type === 'vcone') {
-            beta0 = Math.sqrt(Math.max(1e-6, 1 - Math.pow(d0_mm / D0_mm, 2)));
-            beta = Math.sqrt(Math.max(1e-6, 1 - Math.pow(df_mm / Df_mm, 2)));
-            dEff0_mm = beta0 * D0_mm;
-            dEff_mm = beta * Df_mm;
-        } else {
-            beta0 = d0_mm / D0_mm;
-            beta = df_mm / Df_mm;
-            dEff0_mm = d0_mm;
-            dEff_mm = df_mm;
-        }
-
-        const b4 = Math.pow(beta, 4);
-        if (b4 >= 0.9999) return { valid: false, reason: 'Beta too close to 1.0' };
-
-        return {
-            valid: true, elemKey, elem,
-            D0_mm, d0_mm, Df_mm, df_mm,
-            dEff_m: dEff_mm / 1000,
-            beta0, beta,
-            E: 1 / Math.sqrt(1 - b4),
-            Fa: Math.pow(dEff_mm / dEff0_mm, 2)
-        };
-    }
-
-    // Koefisien debit Cd(Re_D) sesuai ISO 5167-2/3/4/5
-    function calcIsoDischargeCoeff(elemKey, beta, Df_mm, reD, cdOverride) {
-        if (isFinite(cdOverride) && cdOverride > 0) return cdOverride;
-        const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        if (elem.cdFixed !== undefined) return elem.cdFixed;
-
-        const re = Math.max(500, isFinite(reD) ? reD : 1e6);
-        const b = calcClamp(beta, 0.01, 0.95);
-
-        if (elem.type === 'nozzle') {
-            if (elem.tap === 'isa') {
-                return 0.9900 - 0.2262 * Math.pow(b, 4.1) -
-                    (0.00175 * b * b - 0.0033 * Math.pow(b, 4.15)) * Math.pow(1e6 / re, 1.15);
-            }
-            return 0.9965 - 0.00653 * Math.sqrt(b) * Math.sqrt(1e6 / re);
-        }
-
-        // ISO 5167-2:2003 Reader-Harris/Gallagher Orifice Equation
-        let L1 = 0, L2p = 0;
-        if (elem.tap === 'flange') {
-            L1 = 25.4 / Df_mm;
-            L2p = 25.4 / Df_mm;
-        } else if (elem.tap === 'dd2') {
-            L1 = 1.0;
-            L2p = 0.47;
-        }
-        const A = Math.pow((19000 * b) / re, 0.8);
-        const M2p = (2 * L2p) / (1 - b);
-        const b4 = Math.pow(b, 4);
-        const b8 = b4 * b4;
-
-        let cd = 0.5961 +
-            0.0261 * b * b -
-            0.216 * b8 +
-            0.000521 * Math.pow((1e6 * b) / re, 0.7) +
-            (0.0188 + 0.0063 * A) * Math.pow(b, 3.5) * Math.pow(1e6 / re, 0.3) +
-            (0.043 + 0.080 * Math.exp(-10 * L1) - 0.123 * Math.exp(-7 * L1)) * (1 - 0.11 * A) * (b4 / (1 - b4)) -
-            0.031 * (M2p - 0.8 * Math.pow(M2p, 1.1)) * Math.pow(b, 1.3);
-
-        if (Df_mm < 71.12) {
-            cd += 0.011 * (0.75 - b) * (2.8 - Df_mm / 25.4);
-        }
-        return calcClamp(cd, 0.45, 0.90);
-    }
-
-    // Faktor ekspansi gas Y (ε) per ISO 5167-2/3/4/5
-    function calcIsoExpansionFactor(elemKey, beta, kappa, dpBar, p1BarAbs, enabled) {
-        if (!enabled || !isFinite(dpBar) || dpBar <= 0 || !isFinite(p1BarAbs) || p1BarAbs <= 0 ||
-            !isFinite(kappa) || kappa <= 1) {
-            return { Y: 1, dpOverP1: 0, warn: false };
-        }
-        const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        const dpRatioRaw = dpBar / p1BarAbs;
-        const dpRatio = calcClamp(dpRatioRaw, 0, 0.99);
-        const tau = 1 - dpRatio;
-        const b = calcClamp(beta, 0.01, 0.95);
-        const warn = dpRatioRaw > 0.25;
-
-        if (dpRatio < 1e-8) return { Y: 1, dpOverP1: dpRatioRaw, warn: false };
-
-        let Y = 1;
-        if (elem.type === 'orifice') {
-            const b4 = Math.pow(b, 4);
-            Y = 1 - (0.351 + 0.256 * b4 + 0.93 * b4 * b4) * (1 - Math.pow(tau, 1 / kappa));
-        } else if (elem.type === 'nozzle' || elem.type === 'venturi') {
-            const b4 = Math.pow(b, 4);
-            const tau2k = Math.pow(tau, 2 / kappa);
-            const t1 = (kappa * tau2k) / (kappa - 1);
-            const t2 = (1 - b4) / Math.max(1e-9, 1 - b4 * tau2k);
-            const t3 = (1 - Math.pow(tau, (kappa - 1) / kappa)) / Math.max(1e-9, 1 - tau);
-            Y = Math.sqrt(Math.max(0, t1 * t2 * t3));
-        } else if (elem.type === 'vcone') {
-            Y = 1 - (0.649 + 0.696 * Math.pow(b, 4)) * (dpRatio / kappa);
-        } else {
-            Y = 1 - 0.314 * (dpRatio / kappa);
-        }
-        return { Y: calcClamp(Y, 0.5, 1.05), dpOverP1: dpRatioRaw, warn };
-    }
-
-    // Rugi tekanan permanen Δϖ (ISO 5167) dalam bar
-    function calcIsoPermanentLossBar(elemKey, beta, cd, dpBar) {
-        if (!isFinite(dpBar) || dpBar <= 0) return 0;
-        const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        if (elem.type === 'venturi') return 0.12 * dpBar;
-        if (elem.type === 'pitot') return 0.05 * dpBar;
-        const b = calcClamp(beta, 0.01, 0.95);
-        const b2 = b * b;
-        const rad = Math.sqrt(Math.max(0, 1 - b2 * b2 * (1 - cd * cd)));
-        const den = rad + cd * b2;
-        return den > 0 ? dpBar * ((rad - cd * b2) / den) : dpBar;
-    }
-
-    // Solver penuh satu titik aliran berbasis ISO 5167 / ASME MFC-3M (iterasi Re_D <-> Cd)
-    function calcSolveIso5167Point(cfg) {
-        const {
-            dpBar, p1BarAbs, tempC, pBaseBar, tBaseC, zBaseIn,
-            elemKey, d0_mm, D0_mm, cdOverride, alphaPlate, alphaPipe, refTempC,
-            fluidPhase, mw, tcK, pcBar, omega, kappa, muCp,
-            rhoRef, tRefC, betaOil, vcfMode, eosMode, zManual, rhoManual,
-            expEnabled, faEnabled
-        } = cfg;
-
-        const geom = calcIsoGeometry(elemKey, d0_mm, D0_mm, alphaPlate, alphaPipe, tempC, refTempC, faEnabled);
-        if (!geom.valid) return { valid: false, reason: geom.reason };
-
-        const isLiquid = fluidPhase === 'liquid';
-        let rhoF = rhoManual;
-        let rhoB = rhoManual;
-        let zF = isFinite(zManual) && zManual > 0 ? zManual : 1;
-        let zB = isFinite(zBaseIn) && zBaseIn > 0 ? zBaseIn : 1;
-        let wetSteam = false;
-        let if97Fallback = false;
-        let tSatC = NaN;
-
-        if (isLiquid) {
-            if (!(isFinite(rhoF) && rhoF > 0)) {
-                rhoF = calcLiquidDensityKgM3(rhoRef, tempC, tRefC, betaOil, vcfMode);
-            }
-            if (!(isFinite(rhoF) && rhoF > 0)) return { valid: false, reason: 'Invalid liquid density' };
-            rhoB = isFinite(rhoRef) && rhoRef > 0 ? rhoRef : rhoF;
-            zF = 1;
-            zB = 1;
-        } else {
-            if (!(isFinite(p1BarAbs) && p1BarAbs > 0)) return { valid: false, reason: 'Abs pressure must be > 0' };
-            if (!(isFinite(tempC) && tempC + 273.15 > 0)) return { valid: false, reason: 'Temp must be > -273.15°C' };
-
-            if (fluidPhase === 'steam') {
-                tSatC = calcSteamSatTempC(p1BarAbs);
-                const pSat = calcSteamSatPressureBar(tempC);
-                if ((isFinite(tSatC) && tempC < tSatC - 0.05) || (isFinite(pSat) && p1BarAbs > pSat * 1.002)) {
-                    wetSteam = true;
-                }
-            }
-
-            const if97 = (eosMode === 'if97' && fluidPhase === 'steam') ? calcIf97Steam(p1BarAbs, tempC) : null;
-            if (if97) {
-                zF = if97.z;
-                if (!(isFinite(rhoF) && rhoF > 0)) rhoF = if97.rho;
-            } else if (eosMode === 'pr_eos' || eosMode === 'if97') {
-                if97Fallback = eosMode === 'if97';
-                // Steam basah/jenuh: evaluasi di Tsat (akar uap), bukan densitas air cair
-                const tPr = (wetSteam && isFinite(tSatC)) ? Math.max(tempC, tSatC) : tempC;
-                const zCalcF = calcPengRobinsonZ(p1BarAbs, tPr, tcK, pcBar, omega, true);
-                if (isFinite(zCalcF) && zCalcF > 0) zF = zCalcF * (tPr + 273.15) / (tempC + 273.15);
-                if (!(isFinite(zBaseIn) && zBaseIn > 0 && zBaseIn !== 1)) {
-                    const zCalcB = calcPengRobinsonZ(pBaseBar, tBaseC, tcK, pcBar, omega, true);
-                    if (isFinite(zCalcB) && zCalcB > 0) zB = zCalcB;
-                }
-            }
-
-            if (!(isFinite(rhoF) && rhoF > 0)) {
-                rhoF = calcRealGasDensityKgM3(p1BarAbs, tempC, mw, zF);
-            }
-            rhoB = calcRealGasDensityKgM3(pBaseBar, tBaseC, mw, zB);
-            if (!(isFinite(rhoF) && rhoF > 0)) return { valid: false, reason: 'Invalid gas/steam density (check Mw & P,T)' };
-            if (!(isFinite(rhoB) && rhoB > 0)) rhoB = rhoF;
-        }
-
-        const dpAbsBar = Math.max(0, isFinite(dpBar) ? dpBar : 0);
-        const dpPa = dpAbsBar * 1e5;
-        const expRes = isLiquid
-            ? { Y: 1, dpOverP1: 0, warn: false }
-            : calcIsoExpansionFactor(elemKey, geom.beta, kappa, dpAbsBar, p1BarAbs, expEnabled);
-
-        const area_m2 = (Math.PI / 4) * geom.dEff_m * geom.dEff_m;
-        const mu_Pas = (isFinite(muCp) && muCp > 0 ? muCp : (isLiquid ? 1.0 : 0.015)) * 0.001;
-        const D_m = geom.Df_mm / 1000;
-
-        let cd = calcIsoDischargeCoeff(elemKey, geom.beta, geom.Df_mm, 1e6, cdOverride);
-        let qm_kgs = 0;
-        let reD = 0;
-        if (dpPa > 0) {
-            for (let iter = 0; iter < 15; iter++) {
-                qm_kgs = cd * geom.E * expRes.Y * area_m2 * Math.sqrt(2 * rhoF * dpPa);
-                reD = (4 * qm_kgs) / (Math.PI * D_m * mu_Pas);
-                const cdNew = calcIsoDischargeCoeff(elemKey, geom.beta, geom.Df_mm, reD, cdOverride);
-                const diff = Math.abs(cdNew - cd);
-                cd = 0.7 * cdNew + 0.3 * cd;
-                if (diff < 1e-8) {
-                    cd = cdNew;
-                    qm_kgs = cd * geom.E * expRes.Y * area_m2 * Math.sqrt(2 * rhoF * dpPa);
-                    reD = (4 * qm_kgs) / (Math.PI * D_m * mu_Pas);
-                    break;
-                }
-            }
-        }
-
-        const qm_kgh = qm_kgs * 3600;
-        const qa_m3h = rhoF > 0 ? qm_kgh / rhoF : 0;
-        const qb_m3h = rhoB > 0 ? qm_kgh / rhoB : qa_m3h;
-
-        const warnings = [];
-        if (wetSteam) warnings.push(`Wet/Saturated Steam (T < Tsat ${tSatC.toFixed(1)}°C): densitas uap jenuh kering`);
-        if (if97Fallback) warnings.push('Di luar Region 2 IF97: memakai Peng-Robinson');
-        if (expRes.warn) warnings.push(`ΔP/P1 ${(expRes.dpOverP1 * 100).toFixed(1)}% > 25% ISO limit`);
-        // Batas validitas persamaan Cd sesuai standar (ISO 5167-2/3/4/5)
-        const lim = ISO_LIMITS[elemKey];
-        if (lim) {
-            const Dm = geom.D0_mm;
-            if (Dm < lim.D[0] || Dm > lim.D[1]) {
-                warnings.push(`D=${Dm.toFixed(1)} mm outside ${lim.std} (${lim.D[0]}–${lim.D[1]} mm)`);
-            }
-            if (geom.beta < lim.beta[0] || geom.beta > lim.beta[1]) {
-                warnings.push(`β=${geom.beta.toFixed(3)} outside ${lim.std} (${lim.beta[0].toFixed(2)}–${lim.beta[1].toFixed(2)})`);
-            }
-            if (geom.elem.type === 'orifice' && geom.d0_mm < 12.5) {
-                warnings.push(`d=${geom.d0_mm.toFixed(2)} mm < 12.5 mm (${lim.std})`);
-            }
-            if (dpPa > 0 && !(isFinite(cdOverride) && cdOverride > 0)) {
-                const reMin = typeof lim.reMin === 'function' ? lim.reMin(geom.beta) : lim.reMin;
-                if (reD < reMin) {
-                    warnings.push(`Low ReD (${Math.round(reD).toLocaleString()}) < ${Math.round(reMin).toLocaleString()} (${lim.std})`);
-                } else if (reD > lim.reMax) {
-                    warnings.push(`High ReD (${reD.toExponential(2)}) > ${lim.reMax.toExponential(1)} (${lim.std})`);
-                }
-            }
-        }
-
-        return {
-            valid: true,
-            reason: '',
-            geom,
-            beta: geom.beta,
-            E: geom.E,
-            Fa: geom.Fa,
-            Cd: cd,
-            Y: expRes.Y,
-            dpOverP1: expRes.dpOverP1,
-            ReD: reD,
-            rhoF,
-            rhoB,
-            zF,
-            zB,
-            wetSteam,
-            tSatC,
-            dpLossBar: calcIsoPermanentLossBar(elemKey, geom.beta, cd, dpAbsBar),
-            qm_kgs,
-            qm_kgh,
-            qm_th: qm_kgs * 3.6,
-            qm_lbh: qm_kgh / 0.45359237,
-            qa_m3h,
-            qa_gpm: qa_m3h * 4.402867539,
-            qb_m3h,
-            qb_scfm: qb_m3h * 0.58857777,
-            warnings
-        };
-    }
-
-
-    /* ====================================================================
-       8B. FLOW ENGINE — SKALA SINYAL, EJX910A-MV, ISO 5167 & KOMPENSASI
-       ==================================================================== */
-    function calcReadNum(id, fallback) {
-        const el = calc$(id);
-        if (!el) return fallback;
-        const v = calcToNum(el.value);
-        return isNaN(v) ? fallback : v;
-    }
-
-    function calcReadSensorComp() {
-        return { cjc: calcReadNum('cjcTemp', 0), lead: calcReadNum('leadOhm', 0) };
-    }
-
-    function isEjxMvActive() {
-        return calc$('fm')?.value === 'gs' && calc$('ejxFixedMode')?.value === 'on';
-    }
-
-    function isEjxBenchActive() {
-        return isEjxMvActive() && calc$('ejxBenchMode')?.value === 'on';
-    }
-
-    function isGlobalDpActive() {
-        return isFlowMode(calc$('fm')?.value) && calc$('gDpStdMode')?.value === 'on';
-    }
-
-    function calcDpUnitToBarFactor(unitStr) {
-        const raw = String(unitStr || '').trim();
-        if (!raw) return pressureToBar.mbar;
-        if (Object.prototype.hasOwnProperty.call(pressureToBar, raw)) return pressureToBar[raw];
-        const norm = raw.replace(/[₂²]/g, '2').replace(/[\/\s·\-]/g, '').toLowerCase();
-        return DP_UNIT_ALIASES[norm] || NaN;
-    }
-
-    function calcGetDpRange(isBiDir) {
-        const dpLrvRaw = calc$('dpLrv') ? calcToNum(calc$('dpLrv').value) : NaN;
-        const dpUrvRaw = calc$('dpUrv') ? calcToNum(calc$('dpUrv').value) : NaN;
-        const defLrv = isBiDir ? -100 : 0;
-        const lrv = !isNaN(dpLrvRaw)
-            ? dpLrvRaw
-            : (isBiDir && !isNaN(dpUrvRaw) && dpUrvRaw > 0 ? -dpUrvRaw : defLrv);
-        const urv = !isNaN(dpUrvRaw) ? dpUrvRaw : 100;
-        const hasValid = (!isNaN(dpLrvRaw) || !isNaN(dpUrvRaw)) && urv > lrv;
-        const dpUnitVal = calc$('dpUnit') ? calc$('dpUnit').value.trim() : '';
-        return {
-            hasValid,
-            lrv: hasValid ? lrv : defLrv,
-            urv: hasValid ? urv : 100,
-            unit: dpUnitVal !== '' ? dpUnitVal : 'mbar'
-        };
-    }
-
-    function calcReadFFFactor() {
-        if (calc$('ffm')?.value !== 'on') return 1;
-        const ffcVal = calcToNum(calc$('ffc')?.value);
-        return (!isNaN(ffcVal) && ffcVal > 0) ? (ffcVal / 100) : 1;
-    }
-
-    function calcReadLfcConfig() {
-        const raw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        return {
-            raw,
-            active: !isNaN(raw) && raw > 0 && raw < 100,
-            mode: calc$('gDpLfcMode')?.value || 'zero'
-        };
-    }
-
-    // Normalisasi %ΔP (0..1 span transmitter) -> { dpActual, dpNorm, flowPctRaw }
-    function calcNormalizeDp(dpPct, dpRng, isBiDir) {
-        const dpActual = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-        let dpNorm;
-        if (!isBiDir) {
-            dpNorm = (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0)
-                ? (Math.max(0, dpActual) / dpRng.urv)
-                : dpPct;
-        } else if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-            dpNorm = dpActual >= 0
-                ? (dpActual / dpRng.urv)
-                : -(Math.abs(dpActual) / Math.abs(dpRng.lrv));
-        } else {
-            dpNorm = 2 * dpPct - 1;
-        }
-        const flowPctRaw = isBiDir
-            ? (dpNorm >= 0 ? 1 : -1) * Math.sqrt(Math.abs(dpNorm))
-            : Math.sqrt(Math.max(0, dpNorm));
-        return { dpActual, dpNorm, flowPctRaw };
-    }
-
-    // Konversi balik dpNorm (-1..1 / 0..1) -> fraksi span transmitter ΔP (0..1)
-    function calcDpNormToDpPct(dpNorm, dpRng, isBiDir) {
-        if (!isBiDir) {
-            if (dpRng.hasValid && dpRng.urv > 0 && dpRng.lrv !== 0) {
-                return (dpNorm * dpRng.urv - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-            }
-            return dpNorm;
-        }
-        if (dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0) {
-            const dpVal = dpNorm >= 0 ? dpNorm * dpRng.urv : dpNorm * Math.abs(dpRng.lrv);
-            return (dpVal - dpRng.lrv) / (dpRng.urv - dpRng.lrv);
-        }
-        return (dpNorm + 1) / 2;
-    }
-
-    function calcScaleFlowToRange(flowPct, lrv, urv, isBiDir) {
-        const span = urv - lrv;
-        if (!isBiDir) return lrv + flowPct * span;
-        if (lrv < 0 && urv > 0) return flowPct >= 0 ? flowPct * urv : flowPct * Math.abs(lrv);
-        return (lrv + urv) / 2 + flowPct * (span / 2);
-    }
-
-    function calcUnscaleFlowFromRange(baseFlow, lrv, urv, isBiDir) {
-        const span = urv - lrv;
-        if (!isBiDir) return (baseFlow - lrv) / span;
-        if (lrv < 0 && urv > 0) return baseFlow >= 0 ? (baseFlow / urv) : (baseFlow / Math.abs(lrv));
-        return (baseFlow - (lrv + urv) / 2) / (span / 2);
-    }
-
-    // Low-Flow Cutoff (LFC): Zero Drop (Rosemount/Yokogawa default) atau Linear Ramp (EJX)
-    function calcApplyLfc(flowPct, lfc) {
-        if (!lfc || !lfc.active) {
-            return { flowPct, lfcActive: false, lfcMode: lfc?.mode || 'zero' };
-        }
-        if (Math.abs(flowPct) * 100 >= lfc.raw) {
-            return { flowPct, lfcActive: false, lfcMode: lfc.mode };
-        }
-        if (lfc.mode === 'linear') {
-            // flow·|flow| = DP ternormalisasi (sudah termasuk kompensasi); tersambung di titik cutoff
-            return { flowPct: (flowPct * Math.abs(flowPct)) / (lfc.raw / 100), lfcActive: true, lfcMode: lfc.mode };
-        }
-        return { flowPct: 0, lfcActive: true, lfcMode: lfc.mode };
-    }
-
-    function calcReadGlobalDpConfig(fmMode) {
-        const fluidKey = calc$('gDpFluid')?.value || (fmMode === 'ol' ? 'diesel' : fmMode === 'gs' ? 'air' : 'custom');
-        const lib = FLUID_LIBRARY[fluidKey] || FLUID_LIBRARY.custom;
-        let fluidPhase = lib.phase;
-        if (fluidPhase === 'auto') fluidPhase = fmMode === 'ol' ? 'liquid' : 'gas';
-
-        const pipeMat = PIPE_MATERIALS[calc$('gDpPipeMat')?.value || 'cs'] || PIPE_MATERIALS.cs;
-        const plateMat = PIPE_MATERIALS[calc$('gDpPlateMat')?.value || 'ss316'] || PIPE_MATERIALS.ss316;
-        const cdRaw = calc$('gDpCdOverride') ? calcToNum(calc$('gDpCdOverride').value) : NaN;
-        const pBaseBar = calcReadNum('gDpPBase', STD_PATM_BAR);
-        const zBaseIn = calcReadNum('gDpZBase', 1.0);
-        const betaOilRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
-
-        return {
-            fluidKey,
-            fluidPhase,
-            elemKey: calc$('gDpElement')?.value || 'orifice_flange',
-            D0_mm: calcReadNum('gDpPipeD', 102.26),
-            d0_mm: calcReadNum('gDpBoreD', 50.0),
-            cdOverride: (!isNaN(cdRaw) && cdRaw > 0) ? cdRaw : NaN,
-            alphaPipe: pipeMat.alpha,
-            alphaPlate: plateMat.alpha,
-            refTempC: calcReadNum('gDpRefTemp', 20),
-            eosMode: calc$('gDpEosMode')?.value || 'manual',
-            pressType: calc$('gDpPressType')?.value || 'gauge',
-            outType: calc$('gDpOutType')?.value || 'ratio',
-            expEnabled: (calc$('gDpExpOn')?.value || 'on') === 'on',
-            faEnabled: (calc$('gDpFaOn')?.value || 'on') === 'on',
-            vcfMode: calc$('gDpVcfMode')?.value || 'api',
-            mw: calcReadNum('gDpMw', lib.mw || 28.9647),
-            tcK: calcReadNum('gDpTc', lib.tc || 132.53),
-            pcBar: calcReadNum('gDpPc', lib.pc || 37.86),
-            omega: calcReadNum('gDpOmega', lib.omega ?? 0.0335),
-            kappa: calcReadNum('gDpKappa', lib.kappa || 1.40),
-            muCp: calcReadNum('gDpMu', lib.muCp || (fluidPhase === 'liquid' ? 1.0 : 0.015)),
-            patmBar: Math.max(0.01, calcReadNum('pAtm', STD_PATM_BAR)),
-            pBaseBar: pBaseBar > 0 ? pBaseBar : STD_PATM_BAR,
-            tBaseC: calcReadNum('gDpTBase', 0),
-            zBaseIn: zBaseIn > 0 ? zBaseIn : 1.0,
-            rhoRef: lib.rhoRef || 840,
-            tRefC: lib.tRef ?? 15,
-            betaOil: (!isNaN(betaOilRaw) && betaOilRaw > 0) ? betaOilRaw : (lib.betaOil || 0.00085)
-        };
-    }
-
-    function calcPickIsoFlowOutput(solved, outType) {
-        const valMap = {
-            kgh: solved.qm_kgh,
-            th: solved.qm_th,
-            lbh: solved.qm_lbh,
-            nm3h: solved.qb_m3h,
-            sm3h: solved.qb_m3h,
-            scfm: solved.qb_scfm,
-            m3h: solved.qa_m3h,
-            gpm: solved.qa_gpm
-        };
-        const key = FLOW_OUT_UNITS[outType] ? outType : 'kgh';
-        return { val: valMap[key], lbl: FLOW_OUT_UNITS[key] };
-    }
-
-    function calcMakeIsoPointCfg(gCfg, dpBar, p1BarAbs, tempC, zManual, rhoManual) {
-        return {
-            dpBar,
-            p1BarAbs,
-            tempC,
-            pBaseBar: gCfg.pBaseBar,
-            tBaseC: gCfg.tBaseC,
-            zBaseIn: gCfg.zBaseIn,
-            elemKey: gCfg.elemKey,
-            d0_mm: gCfg.d0_mm,
-            D0_mm: gCfg.D0_mm,
-            cdOverride: gCfg.cdOverride,
-            alphaPlate: gCfg.alphaPlate,
-            alphaPipe: gCfg.alphaPipe,
-            refTempC: gCfg.refTempC,
-            fluidPhase: gCfg.fluidPhase,
-            mw: gCfg.mw,
-            tcK: gCfg.tcK,
-            pcBar: gCfg.pcBar,
-            omega: gCfg.omega,
-            kappa: gCfg.kappa,
-            muCp: gCfg.muCp,
-            rhoRef: gCfg.rhoRef,
-            tRefC: gCfg.tRefC,
-            betaOil: gCfg.betaOil,
-            vcfMode: gCfg.vcfMode,
-            eosMode: gCfg.eosMode,
-            zManual,
-            rhoManual,
-            expEnabled: gCfg.expEnabled,
-            faEnabled: gCfg.faEnabled
-        };
-    }
-
-    function calcEjxSpOffset() {
-        return calcReadNum('ejxSpOffset', 0);
-    }
-
-    // Parameter Yokogawa EJX910A Flow Calculation (IM 01C25T01-01EN)
-    function calcGetEjxGasParams(isBiDir, dpActual) {
-        const cFixed = calc$('flowCalcFixed') ? calcToNum(calc$('flowCalcFixed').value) : NaN;
-        if (isNaN(cFixed) || cFixed <= 0) return { valid: false, reason: 'Enter Flow Calc Fixed > 0' };
-
-        const taR = calcToNum(calc$('ta')?.value);
-        if (isNaN(taR)) return { valid: false, reason: 'Enter Actual T (°C)' };
-        const tActK = taR + 273.15;
-        if (tActK <= 0) return { valid: false, reason: 'Temp must be > -273.15°C' };
-
-        const tBaseR = calc$('ejxBaseTemp') ? calcToNum(calc$('ejxBaseTemp').value) : NaN;
-        const tBaseC = isNaN(tBaseR) ? 0 : tBaseR;
-        const tBaseK = tBaseC + 273.15;
-        if (tBaseK <= 0) return { valid: false, reason: 'Base T must be > -273.15°C' };
-
-        const dpRng = calcGetDpRange(isBiDir);
-        const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
-        const bench = isEjxBenchActive();
-        const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
-        const patmBar = (!isNaN(pAtmR) && pAtmR > 0) ? pAtmR : STD_PATM_BAR;
-        const pBaseR = calc$('ejxPBase') ? calcToNum(calc$('ejxPBase').value) : NaN;
-        const pBaseBar = !isNaN(pBaseR) ? pBaseR : STD_PATM_BAR;
-        if (pBaseBar <= 0) return { valid: false, reason: 'Base P must be > 0 bar abs' };
-
-        const ejxPressType = calc$('ejxPressType')?.value || 'gauge';
-        let paGauge, pAbsBar, spOffset = 0, dpInBar = 0;
-
-        if (bench) {
-            if (isNaN(dpBarFactor) || dpBarFactor <= 0) return { valid: false, reason: 'Invalid DP Unit for Bench P' };
-            spOffset = calcEjxSpOffset();
-            dpInBar = (typeof dpActual === 'number' && isFinite(dpActual)) ? Math.max(0, dpActual) * dpBarFactor : 0;
-            paGauge = spOffset + dpInBar;
-            pAbsBar = paGauge + patmBar;
-        } else {
-            const paIn = calcToNum(calc$('pa')?.value);
-            if (isNaN(paIn)) {
-                return { valid: false, reason: ejxPressType === 'abs' ? 'Enter Actual P (bar·a)' : 'Enter Actual P (bar·g)' };
-            }
-            if (ejxPressType === 'abs') {
-                pAbsBar = paIn;
-                paGauge = pAbsBar - patmBar;
+    var pr = fVal('fPrinted');
+    if (pr === 'yes') f = f.filter(function (i) { return hasCalWO(i); });
+    if (pr === 'no') f = f.filter(function (i) { return !hasCalWO(i); });
+
+    Object.keys(filterCheckboxes).forEach(function (key) {
+        var checked = Object.keys(filterCheckboxes[key] || {}).filter(function (k) { return filterCheckboxes[key][k]; });
+        if (checked.length > 0) {
+            if (key === 'fWOSt') {
+                f = f.filter(function (i) {
+                    return checked.indexOf(hasCalWO(i) ? '1' : '0') !== -1;
+                });
+            } else if (key === 'fStatus') {
+                f = f.filter(function (i) {
+                    var g = getStatus(i.tglExp);
+                    var label = g.cls === 'status-ok' ? 'Valid' : g.cls === 'status-warn' ? 'Approaching' : g.cls === 'status-exp' ? 'Expired' : 'Pending';
+                    return checked.indexOf(label) !== -1;
+                });
             } else {
-                paGauge = paIn;
-                pAbsBar = paGauge + patmBar;
+                var field = key === 'fDeptPlant' ? 'deptPlant' : key === 'fSection' ? 'section' : key === 'fSite' ? 'site' : key === 'fPeriod' ? 'period' : null;
+                if (field) f = f.filter(function (i) {
+                    var val = field === 'period' ? getPeriod(i) : (i[field] || '');
+                    return checked.indexOf(String(val)) !== -1;
+                });
             }
         }
-        if (pAbsBar <= 0) return { valid: false, reason: 'Abs pressure must be > 0' };
+    });
 
-        const advComp = calc$('ejxAdvComp')?.value === 'on';
-        const zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN;
-        const zbR = calc$('ejxZBase') ? calcToNum(calc$('ejxZBase').value) : NaN;
-        let zAct = (advComp && !isNaN(zaR)) ? zaR : 1;
-        let zBase = (advComp && !isNaN(zbR)) ? zbR : 1;
-        let yFactor = 1, faFactor = 1, beta = NaN;
-
-        if (advComp) {
-            const gCfg = calcReadGlobalDpConfig('gs');
-            if (gCfg.eosMode === 'pr_eos' || gCfg.eosMode === 'if97') {
-                const zAutoF = calcAutoZ(gCfg.eosMode, pAbsBar, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega);
-                const zAutoB = calcPengRobinsonZ(pBaseBar, tBaseC, gCfg.tcK, gCfg.pcBar, gCfg.omega, true);
-                if (isFinite(zAutoF) && zAutoF > 0 && isNaN(zaR)) zAct = zAutoF;
-                if (gCfg.eosMode === 'pr_eos' && isFinite(zAutoB) && zAutoB > 0 && isNaN(zbR)) zBase = zAutoB;
-            }
-            const geom = calcIsoGeometry(gCfg.elemKey, gCfg.d0_mm, gCfg.D0_mm, gCfg.alphaPlate, gCfg.alphaPipe, taR, gCfg.refTempC, gCfg.faEnabled);
-            if (geom.valid) {
-                beta = geom.beta;
-                faFactor = geom.Fa;
-                if (typeof dpActual === 'number' && isFinite(dpActual) && !isNaN(dpBarFactor)) {
-                    yFactor = calcIsoExpansionFactor(gCfg.elemKey, geom.beta, gCfg.kappa, Math.abs(dpActual) * dpBarFactor, pAbsBar, gCfg.expEnabled).Y;
-                }
-            }
-        }
-        if (zAct <= 0 || zBase <= 0) return { valid: false, reason: 'Z factor must be > 0' };
-
-        return {
-            valid: true, reason: '', cFixed,
-            tBaseC, tBaseK, tActC: taR, tActK,
-            pBaseKpa: pBaseBar * 100, pBaseBar, paGauge, spOffset, dpInBar, patmBar, pAbsBar,
-            pressType: ejxPressType, zAct, zBase, yFactor, faFactor, beta, advComp,
-            dpRng, dpBarFactor, bench, ffFactor: 1 // Flow Fix tersembunyi saat EJX-MV ON → tidak dipakai
-        };
+    if (window._filterRecentlyUpdated) {
+        f = f.filter(function (i) { return isRecent(i) && getStatus(i.tglExp).cls === 'status-ok'; });
     }
 
-    function ejxFormulaText(e, isBiDir) {
-        const sgn = (isBiDir && e.dpActual < 0) ? '−' : '';
-        const dpEff = isBiDir ? Math.abs(e.dpActual) : Math.max(0, e.dpActual);
-        const zPart = Math.abs(e.zBase - 1) > 1e-5 ? `${e.zBase.toFixed(4)} ÷ ${e.zAct.toFixed(4)}` : `1 ÷ ${e.zAct.toFixed(4)}`;
-        const zExpr = (Math.abs(e.zBase - 1) > 1e-5 || Math.abs(e.zAct - 1) > 1e-5) ? ` × (${zPart})` : '';
-        const advTxt = (Math.abs(e.yFactor - 1) > 1e-5 ? ` × Y(${e.yFactor.toFixed(5)})` : '') +
-            (Math.abs(e.faFactor - 1) > 1e-5 ? ` × Fa(${e.faFactor.toFixed(5)})` : '');
-        const ffTxt = Math.abs(e.ffFactor - 1) > 1e-4 ? ` × ${e.ffFactor.toFixed(4)}` : '';
-        return `${sgn}${e.cFixed} × √(${Number(dpEff.toFixed(3))} × (${e.tBaseK.toFixed(2)} ÷ ${e.tActK.toFixed(2)}) × (${e.pAbsBar.toFixed(5)} ÷ ${e.pBaseBar.toFixed(4)})${zExpr})${advTxt}${ffTxt}`;
-    }
-
-    // Kompensasi Ratio Dasar (ketika Global ISO 5167 & EJX Fixed tidak aktif)
-    function calcGetFlowCompensation(fmMode) {
-        let cf = 1, rhoRatio = 1;
-        const basis = calc$('flowBasis')?.value || 'mass';
-        const vcfMode = calc$('gDpVcfMode')?.value || 'api';
-        const pressType = calc$('gDpPressType')?.value || 'gauge';
-        const eosMode = calc$('gDpEosMode')?.value || 'manual';
-
-        if (fmMode === 'ol') {
-            const tdR = calcToNum(calc$('td').value), taR = calcToNum(calc$('ta').value);
-            if (!isNaN(tdR) && !isNaN(taR)) {
-                const betaRaw = calc$('oilBeta') ? calcToNum(calc$('oilBeta').value) : NaN;
-                const beta = (!isNaN(betaRaw) && betaRaw > 0) ? betaRaw : 0.00085;
-                const rhoScaled = calcLiquidDensityKgM3(1, taR, tdR, beta, vcfMode);
-                if (isNaN(rhoScaled)) return { cf: 1, valid: false, reason: 'Invalid Oil β·ΔT' };
-                rhoRatio *= rhoScaled;
-            }
-        } else if (fmMode === 'gs') {
-            const tdR = calcToNum(calc$('td').value), taR = calcToNum(calc$('ta').value);
-            const pdR = calcToNum(calc$('pd').value), paR = calcToNum(calc$('pa').value);
-            const zdR = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
-            const zaR = calc$('za') ? calcToNum(calc$('za').value) : NaN;
-            const pAtmR = calc$('pAtm') ? calcToNum(calc$('pAtm').value) : NaN;
-            const patm = (!isNaN(pAtmR) && pAtmR > 0) ? pAtmR : STD_PATM_BAR;
-            let Td = NaN, Ta = NaN, Pd = NaN, Pa = NaN;
-
-            if (!isNaN(tdR) && !isNaN(taR)) {
-                Td = tdR + 273.15;
-                Ta = taR + 273.15;
-                if (Td <= 0 || Ta <= 0) return { cf: 1, valid: false, reason: 'Temp must be > -273.15°C' };
-                rhoRatio *= (Td / Ta);
-            }
-            if (!isNaN(pdR) && !isNaN(paR)) {
-                Pd = pressType === 'abs' ? pdR : (pdR + patm);
-                Pa = pressType === 'abs' ? paR : (paR + patm);
-                if (Pd <= 0 || Pa <= 0) return { cf: 1, valid: false, reason: 'Abs pressure must be > 0' };
-                rhoRatio *= (Pa / Pd);
-            }
-            if ((eosMode === 'pr_eos' || eosMode === 'if97') && !isNaN(Td) && !isNaN(Ta) && !isNaN(Pd) && !isNaN(Pa)) {
-                const gCfg = calcReadGlobalDpConfig('gs');
-                const zAutoD = isNaN(zdR) ? calcAutoZ(eosMode, Pd, tdR, gCfg.tcK, gCfg.pcBar, gCfg.omega) : zdR;
-                const zAutoA = isNaN(zaR) ? calcAutoZ(eosMode, Pa, taR, gCfg.tcK, gCfg.pcBar, gCfg.omega) : zaR;
-                if (zAutoD > 0 && zAutoA > 0) rhoRatio *= (zAutoD / zAutoA);
-            } else if (!isNaN(zdR) || !isNaN(zaR)) {
-                const Zd = isNaN(zdR) ? 1 : zdR;
-                const Za = isNaN(zaR) ? 1 : zaR;
-                if (Zd <= 0 || Za <= 0) return { cf: 1, valid: false, reason: 'Z factor must be > 0' };
-                rhoRatio *= (Zd / Za);
-            }
-        } else if (fmMode === 'dn') {
-            const rhoDR = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN;
-            const rhoAR = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
-            if (!isNaN(rhoDR) && !isNaN(rhoAR)) {
-                if (rhoDR <= 0 || rhoAR <= 0) return { cf: 1, valid: false, reason: 'Density must be > 0' };
-                rhoRatio *= (rhoAR / rhoDR);
-            }
-        }
-
-        if (fmMode === 'ol' || fmMode === 'gs' || fmMode === 'dn') {
-            cf *= (basis === 'vol') ? Math.sqrt(1 / rhoRatio) : Math.sqrt(rhoRatio);
-        }
-        return { cf: cf * calcReadFFFactor(), valid: true, reason: '' };
-    }
-
-    function calcFlowTargetToMA(flowPctSigned, fmMode) {
-        if (!isFlowMode(fmMode)) return calcDpPctToMa(flowPctSigned / 100);
-        const isBiDir = calc$('dpDir')?.value === 'bi';
-        const r = flowPctSigned / 100;
-        const dpNorm = (r >= 0 ? 1 : -1) * r * r;
-        const dpPct = calcDpNormToDpPct(dpNorm, calcGetDpRange(isBiDir), isBiDir);
-        return calcDpPctToMa(dpPct);
-    }
-
-    // Evaluasi Aliran Global ISO 5167 / Rosemount 3051SMV / Yokogawa EJX910A
-    function calcComputeGlobalIsoFlow(dpPct, lrv, urv, fmMode, isBiDir) {
-        const gCfg = calcReadGlobalDpConfig(fmMode);
-        const dpRng = calcGetDpRange(isBiDir);
-        const dpBarFactor = calcDpUnitToBarFactor(dpRng.unit);
-        if (isNaN(dpBarFactor) || dpBarFactor <= 0) {
-            return { valid: false, reason: 'Invalid DP Unit for ISO 5167' };
-        }
-
-        const { dpActual, dpNorm } = calcNormalizeDp(dpPct, dpRng, isBiDir);
-        // Uni-directional: DP negatif (mis. sinyal < 4 mA) = tidak ada flow
-        const dpBar = (isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual)) * dpBarFactor;
-        const dpSign = (isBiDir && dpActual < 0) ? -1 : 1;
-
-        const taIn = calcToNum(calc$('ta')?.value);
-        const taC = !isNaN(taIn) ? taIn : 20;
-        const paIn = calcToNum(calc$('pa')?.value);
-        const p1Bar = !isNaN(paIn) ? (gCfg.pressType === 'abs' ? paIn : paIn + gCfg.patmBar) : STD_PATM_BAR;
-        const zaIn = calc$('za') ? calcToNum(calc$('za').value) : NaN;
-        const rhoAIn = calc$('rhoA') ? calcToNum(calc$('rhoA').value) : NaN;
-        const zActMan = (fmMode === 'gs' && !isNaN(zaIn)) ? zaIn : NaN;
-        const rhoActMan = (fmMode === 'dn' && !isNaN(rhoAIn)) ? rhoAIn : NaN;
-
-        const actSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(gCfg, dpBar, p1Bar, taC, zActMan, rhoActMan));
-        if (!actSolved.valid) {
-            return { valid: false, reason: actSolved.reason, dpPct, dpNorm, flowPct: 0, isBiDir };
-        }
-
-        const ffFactor = calcReadFFFactor();
-        const lfc = calcReadLfcConfig();
-
-        // DP acuan 100% per sisi: bi-dir asimetris (mis. −50..+100) sisi negatif mengacu |LRV|,
-        // sama seperti jalur dasar (calcNormalizeDp) dan calcScaleFlowToRange
-        const splitBiDir = isBiDir && dpRng.hasValid && dpRng.lrv < 0 && dpRng.urv > 0;
-        const dpSideRef = splitBiDir
-            ? (dpSign < 0 ? Math.abs(dpRng.lrv) : dpRng.urv)
-            : (isBiDir ? Math.max(Math.abs(dpRng.urv), Math.abs(dpRng.lrv)) : Math.max(1e-9, dpRng.urv));
-
-        if (gCfg.outType !== 'ratio') {
-            const sel = calcPickIsoFlowOutput(actSolved, gCfg.outType);
-            const maxDpBar = dpSideRef * dpBarFactor;
-            const maxSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(gCfg, maxDpBar, p1Bar, taC, zActMan, rhoActMan));
-            const maxSelVal = maxSolved.valid ? calcPickIsoFlowOutput(maxSolved, gCfg.outType).val : 0;
-
-            const rawFlowPct = maxSelVal > 0 ? dpSign * (sel.val / maxSelVal) : (dpSign * Math.sqrt(Math.abs(dpNorm)));
-            const lfcRes = calcApplyLfc(rawFlowPct, lfc);
-            let finalQ = dpSign * sel.val * ffFactor;
-            if (lfcRes.lfcActive) {
-                finalQ = (lfc.mode === 'linear' && maxSelVal > 0) ? (lfcRes.flowPct * maxSelVal * ffFactor) : 0;
-            }
-
-            return {
-                result: finalQ, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
-                cf: ffFactor, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
-                valid: true, reason: '',
-                iso: { ...actSolved, dpActual, dpUnit: dpRng.unit, outLabel: sel.lbl, outType: gCfg.outType, mode: 'abs' }
-            };
-        }
-
-        // Mode Ratio ISO 5167 (terkompensasi terhadap kondisi desain pada LRV..URV)
-        const tdIn = calcToNum(calc$('td')?.value);
-        const tdC = !isNaN(tdIn) ? tdIn : taC;
-        const pdIn = calcToNum(calc$('pd')?.value);
-        const pdBar = !isNaN(pdIn) ? (gCfg.pressType === 'abs' ? pdIn : pdIn + gCfg.patmBar) : p1Bar;
-        const zdIn = calc$('zd') ? calcToNum(calc$('zd').value) : NaN;
-        const rhoDIn = calc$('rhoD') ? calcToNum(calc$('rhoD').value) : NaN;
-        const dpRefBar = dpSideRef * dpBarFactor;
-
-        const desSolved = calcSolveIso5167Point(calcMakeIsoPointCfg(
-            gCfg, dpRefBar, pdBar, tdC,
-            (fmMode === 'gs' && !isNaN(zdIn)) ? zdIn : NaN,
-            (fmMode === 'dn' && !isNaN(rhoDIn)) ? rhoDIn : NaN
-        ));
-        if (!desSolved.valid) {
-            return { valid: false, reason: 'Design state: ' + desSolved.reason, dpPct, dpNorm, flowPct: 0, isBiDir };
-        }
-
-        const basis = calc$('flowBasis')?.value || 'mass';
-        const actQ = basis === 'vol' ? actSolved.qa_m3h : actSolved.qm_kgh;
-        const desQ = basis === 'vol' ? desSolved.qa_m3h : desSolved.qm_kgh;
-        const compFlowPct = desQ > 0 ? dpSign * (actQ / desQ) : 0;
-        const lfcRes = calcApplyLfc(compFlowPct, lfc);
-        const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
-
-        const compRatio = (desSolved.Cd * desSolved.Y * desSolved.Fa) > 0
-            ? (actSolved.Cd * actSolved.Y * actSolved.Fa) / (desSolved.Cd * desSolved.Y * desSolved.Fa)
-            : 1;
-        const rhoRatio = desSolved.rhoF > 0 ? (actSolved.rhoF / desSolved.rhoF) : 1;
-        const totalCf = (basis === 'vol' ? Math.sqrt(1 / rhoRatio) : Math.sqrt(rhoRatio)) * compRatio * ffFactor;
-
-        return {
-            result: baseFlow * ffFactor,
-            dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
-            cf: totalCf, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
-            valid: true, reason: '',
-            iso: { ...actSolved, dpActual, dpUnit: dpRng.unit, mode: 'ratio', desCd: desSolved.Cd, desY: desSolved.Y, desRho: desSolved.rhoF }
-        };
-    }
-
-    function calcComputeEjxFlow(dpPct, isBiDir) {
-        const dpRng = calcGetDpRange(isBiDir);
-        const { dpActual, dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
-        const ejx = calcGetEjxGasParams(isBiDir, dpActual);
-        const lfc = calcReadLfcConfig();
-        const lfcRes = calcApplyLfc(flowPctRaw, lfc);
-
-        if (!ejx.valid) {
-            return {
-                result: NaN, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
-                cf: 1, lfcActive: lfcRes.lfcActive, valid: false, reason: ejx.reason, ejx: null
-            };
-        }
-
-        let qResult = 0;
-        if (!lfcRes.lfcActive || lfc.mode === 'linear') {
-            const dpEff = isBiDir ? Math.abs(dpActual) : Math.max(0, dpActual);
-            const qSign = (isBiDir && dpActual < 0) ? -1 : 1;
-            const rawQ = qSign * ejx.cFixed * ejx.yFactor * ejx.faFactor * Math.sqrt(
-                dpEff * (ejx.tBaseK / ejx.tActK) * (ejx.pAbsBar / ejx.pBaseBar) * (ejx.zBase / ejx.zAct)
-            ) * ejx.ffFactor;
-
-            if (lfcRes.lfcActive && lfc.mode === 'linear' && Math.abs(dpNorm) > 1e-12) {
-                qResult = rawQ * (Math.abs(lfcRes.flowPct) / Math.sqrt(Math.abs(dpNorm)));
-            } else if (!lfcRes.lfcActive) {
-                qResult = rawQ;
-            }
-        }
-
-        return {
-            result: qResult, dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
-            cf: ejx.ffFactor * ejx.yFactor * ejx.faFactor,
-            lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
-            valid: true, reason: '',
-            ejx: {
-                cFixed: ejx.cFixed, dpActual, dpUnit: dpRng.unit,
-                tBaseC: ejx.tBaseC, tBaseK: ejx.tBaseK, tActC: ejx.tActC, tActK: ejx.tActK,
-                pBaseKpa: ejx.pBaseKpa, pBaseBar: ejx.pBaseBar, paGauge: ejx.paGauge,
-                spOffset: ejx.spOffset, dpInBar: ejx.dpInBar, patmBar: ejx.patmBar,
-                pAbsBar: ejx.pAbsBar, pressType: ejx.pressType,
-                zAct: ejx.zAct, zBase: ejx.zBase, yFactor: ejx.yFactor, faFactor: ejx.faFactor,
-                ffFactor: ejx.ffFactor, bench: ejx.bench
-            }
-        };
-    }
-
-    function calcComputePV(mA, lrv, urv, fmMode) {
-        const dpPct = calcMaToDpPct(mA);
-        if (fmMode === 'ln') {
-            return {
-                result: lrv + dpPct * (urv - lrv),
-                dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false,
-                cf: 1, lfcActive: false, valid: true, reason: ''
-            };
-        }
-
-        const isBiDir = calc$('dpDir')?.value === 'bi';
-        if (fmMode === 'gs' && isEjxMvActive()) return calcComputeEjxFlow(dpPct, isBiDir);
-        if (isGlobalDpActive()) return calcComputeGlobalIsoFlow(dpPct, lrv, urv, fmMode, isBiDir);
-
-        const comp = calcGetFlowCompensation(fmMode);
-        const dpRng = calcGetDpRange(isBiDir);
-        const { dpNorm, flowPctRaw } = calcNormalizeDp(dpPct, dpRng, isBiDir);
-        const lfc = calcReadLfcConfig();
-        const lfcRes = calcApplyLfc(flowPctRaw, lfc);
-        const baseFlow = calcScaleFlowToRange(lfcRes.flowPct, lrv, urv, isBiDir);
-
-        return {
-            result: comp.valid ? baseFlow * comp.cf : NaN,
-            dpPct, dpNorm, flowPct: lfcRes.flowPct, isBiDir,
-            cf: comp.cf, lfcActive: lfcRes.lfcActive, lfcMode: lfc.mode,
-            valid: comp.valid, reason: comp.reason
-        };
-    }
-
-    // Solver numerik terjaga (prioritaskan bracket [4..20 mA], lalu perluas bila di luar rentang)
-    function calcInvertByRootFind(targetPv, lrv, urv, fmMode) {
-        const evalErr = mA => {
-            const d = calcComputePV(mA, lrv, urv, fmMode);
-            return d && d.valid && isFinite(d.result) ? (d.result - targetPv) : NaN;
-        };
-
-        const f4 = evalErr(4.0);
-        const f20 = evalErr(20.0);
-        if (isNaN(f4) || isNaN(f20)) return NaN;
-
-        const dirSign = f20 >= f4 ? 1 : -1;
-        if (Math.abs(f4) < 1e-9) return 4.0;
-        if (Math.abs(f20) < 1e-9) return 20.0;
-
-        let lo, hi;
-        if (f4 * dirSign < 0 && f20 * dirSign > 0) {
-            lo = 4.0;
-            hi = 20.0;
-        } else if (f4 * dirSign >= 0) {
-            const fLow = evalErr(2.5);
-            if (isNaN(fLow) || fLow * dirSign >= 0) return f4 === fLow ? 4.0 : 2.5;
-            lo = 2.5;
-            hi = 4.0;
-        } else {
-            const fHigh = evalErr(22.5);
-            if (isNaN(fHigh) || fHigh * dirSign <= 0) return f20 === fHigh ? 20.0 : 22.5;
-            lo = 20.0;
-            hi = 22.5;
-        }
-
-        for (let iter = 0; iter < 54; iter++) {
-            const mid = 0.5 * (lo + hi);
-            const fMidRaw = evalErr(mid);
-            if (isNaN(fMidRaw)) return mid;
-            const fMid = fMidRaw * dirSign;
-            if (Math.abs(fMid) < 1e-9 || (hi - lo) < 1e-8) return mid;
-            if (fMid < 0) lo = mid; else hi = mid;
-        }
-        return 0.5 * (lo + hi);
-    }
-
-    function calcInvertPVtoMA(pv, lrv, urv, fmMode) {
-        if (isNaN(pv)) return NaN;
-        const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
-        const lfc = calcReadLfcConfig();
-        const lfcLinear = lfc.active && lfc.mode === 'linear';
-
-        if (fmMode !== 'ln' && (isGlobalDpActive() || (isEjxMvActive() && calc$('ejxAdvComp')?.value === 'on') || lfcLinear)) {
-            return calcInvertByRootFind(pv, lrv, urv, fmMode);
-        }
-
-        if (fmMode === 'gs' && isEjxMvActive()) {
-            const ejx = calcGetEjxGasParams(isBiDir);
-            if (!ejx.valid) return NaN;
-            const dpSpan = ejx.dpRng.urv - ejx.dpRng.lrv;
-            if (!(dpSpan > 0)) return NaN;
-
-            const qBase = pv / (ejx.ffFactor * ejx.yFactor * ejx.faFactor);
-            const sign = qBase >= 0 ? 1 : -1;
-            const q2 = qBase * qBase;
-            const G = ejx.cFixed * ejx.cFixed * (ejx.tBaseK / ejx.tActK) * (ejx.zBase / ejx.zAct) / ejx.pBaseBar;
-            let dpVal;
-            if (!ejx.bench) {
-                dpVal = sign * q2 / (G * ejx.pAbsBar);
-            } else if (sign > 0) {
-                const a = G * ejx.dpBarFactor, b = G * (ejx.patmBar + ejx.spOffset);
-                const den = b + Math.sqrt(b * b + 4 * a * q2);
-                if (!(den > 0)) return NaN;
-                dpVal = 2 * q2 / den;
-            } else {
-                const pBench = ejx.patmBar + ejx.spOffset;
-                if (!(pBench > 0)) return NaN;
-                dpVal = -q2 / (G * pBench);
-            }
-            if (!isFinite(dpVal)) return NaN;
-            return calcClamp(calcDpPctToMa((dpVal - ejx.dpRng.lrv) / dpSpan), 2.5, 22.5);
-        }
-
-        const span = urv - lrv;
-        if (isNaN(span) || span <= 0) return NaN;
-        let dpPct;
-
-        if (fmMode === 'ln') {
-            dpPct = (pv - lrv) / span;
-        } else {
-            const comp = calcGetFlowCompensation(fmMode);
-            if (!comp.valid || comp.cf === 0) return NaN;
-            const flowNorm = calcUnscaleFlowFromRange(pv / comp.cf, lrv, urv, isBiDir);
-            const dpNorm = (flowNorm >= 0 ? 1 : -1) * flowNorm * flowNorm;
-            dpPct = calcDpNormToDpPct(dpNorm, calcGetDpRange(isBiDir), isBiDir);
-        }
-
-        return calcClamp(calcDpPctToMa(dpPct), 2.5, 22.5);
-    }
-/* ====================================================================
-       9. KALKULATOR - DAMPING (satu-satunya tempat, berlaku di semua mode sensor)
-       ==================================================================== */
-    // Filter low-pass orde satu: output += (1 - e^(-dt/tau)) * (input - output)
-    const calcDamping = (() => {
-        const SETTLED_MA = 0.0005;  // selisih sekecil ini dianggap sudah sampai
-        const MAX_STEP_SEC = 0.1;   // batas dt, mis. setelah tab lama tidak aktif
-
-        let value = CALC_MA_MIN;    // keluaran filter (mA)
-        let frame = null;           // requestAnimationFrame yang sedang berjalan
-        let lastTime = 0;
-
-        const readInput = () => calcToNum(calcEl.mi.value);
-        const readTau = () => calcToNum(calc$('damping').value);
-        const isEnabled = () => calc$('dampingMode').value === 'on';
-
-        function stop() {
-            if (frame !== null) cancelAnimationFrame(frame);
-            frame = null;
-        }
-
-        function settle(target) {
-            stop();
-            if (!isNaN(target)) value = target;
-            calcEl.dampedDisplay.textContent = '';
-            calcScheduleUpdate();
-        }
-
-        function isDone(target, tau) {
-            return isNaN(target) || !(tau > 0) || Math.abs(target - value) < SETTLED_MA;
-        }
-
-        function step(now) {
-            const target = readInput();
-            const tau = readTau();
-            if (isNaN(target) || !(tau > 0)) return settle(target);
-
-            const dt = Math.min((now - lastTime) / 1000, MAX_STEP_SEC);
-            lastTime = now;
-            value += (1 - Math.exp(-dt / tau)) * (target - value);
-            if (isDone(target, tau)) return settle(target);
-
-            calcEl.dampedDisplay.textContent = `Damped: ${value.toFixed(3)} → ${target.toFixed(3)} mA`;
-            calcScheduleUpdate();
-            frame = requestAnimationFrame(step);
-        }
-
-        function start() {
-            stop();
-            const target = readInput();
-            if (isDone(target, readTau())) return settle(target);
-            lastTime = performance.now();
-            frame = requestAnimationFrame(step);
-        }
-
-        function refresh() {
-            if (isEnabled()) start();
-            else calcScheduleUpdate();
-        }
-
-        function syncPanel() {
-            setPanelOpen('dampingContent', 'dampingToggle', 'dampingToggleLabel', isEnabled());
-        }
-
-        function applyMode() {
-            syncPanel();
-            if (isEnabled()) start();
-            else settle(readInput());
-        }
-
-        function current() {
-            const input = readInput();
-            if (isNaN(input)) return NaN;
-            if (!isEnabled() || !(readTau() > 0)) value = input;
-            return value;
-        }
-
-        function seed(mA) {
-            if (!isNaN(mA)) value = mA;
-        }
-
-        function reset() {
-            stop();
-            value = CALC_MA_MIN;
-            calc$('damping').value = '0';
-            calc$('dampingMode').value = 'off';
-            calcEl.dampedDisplay.textContent = '';
-            syncPanel();
-        }
-
-        return Object.freeze({ start, stop, refresh, applyMode, current, seed, reset });
-    })();
-
-    // Alias untuk index.html / script eksternal
-    function calcStartDampingLoop() { calcDamping.start(); }
-    function calcStopDampingLoop() { calcDamping.stop(); }
-    function calcResetDamping() { calcDamping.applyMode(); }
-
-    function toggleDampingPanel() {
-        vibrate(15);
-        const mode = calc$('dampingMode');
-        mode.value = mode.value === 'on' ? 'off' : 'on';
-        calcDamping.applyMode();
-        calcSaveStateDebounced();
-    }
-
-
-    /* ====================================================================
-       10. KALKULATOR - TAMPILAN HASIL
-       ==================================================================== */
-    function isAbsPhysicsFlowActive() {
-        const fm = calc$('fm')?.value;
-        if (!isFlowMode(fm)) return false;
-        if (isEjxMvActive()) return true;
-        return isGlobalDpActive() && (calc$('gDpOutType')?.value || 'ratio') !== 'ratio';
-    }
-
-    function calcActiveFlowUnit() {
-        if (isFlowMode(calc$('fm')?.value) && isGlobalDpActive()) {
-            const ot = calc$('gDpOutType')?.value || 'ratio';
-            if (ot !== 'ratio' && FLOW_OUT_UNITS[ot]) return FLOW_OUT_UNITS[ot];
-        }
-        return calc$('unit')?.value || 'Unit';
-    }
-
-    function calcResetDisplayColors() {
-        calcEl.mi.style.borderColor = '';
-        calcEl.mi.style.color = '';
-        calcEl.pvVal.style.color = 'var(--green)';
-    }
-
-    function calcResetNamurState() {
-        calcResetDisplayColors();
-        calcEl.mi.placeholder = '4.000';
-        calcSetLED('normal');
-    }
-
-    function calcScheduleUpdate() {
-        if (calcUpdatePending) return;
-        calcUpdatePending = true;
-        requestAnimationFrame(() => {
-            calcUpdatePending = false;
-            calcUpd();
+    if (window._filterDate) {
+        var fd = window._filterDate;
+        f = f.filter(function (i) {
+            var calDate = parseItemLocalDate(i.tglCal);
+            var cal = calDate ? localDateToYMD(calDate) : '';
+            if (fd.from && (!cal || cal < fd.from)) return false;
+            if (fd.to && (!cal || cal > fd.to)) return false;
+            return true;
         });
     }
 
-    function calcNamurStatus(mA) {
-        if (isNaN(mA)) return { status: 'fault', color: 'var(--red)' };
-        if (mA <= CALC_NAMUR.faultLow) return { status: 'fault', color: 'var(--red)' };
-        if (mA > CALC_NAMUR.faultLow && mA < CALC_NAMUR.low) return { status: 'low', color: 'var(--yellow)' };
-        if (mA >= CALC_NAMUR.low && mA <= CALC_NAMUR.high) return { status: 'normal', color: 'var(--green)' };
-        if (mA > CALC_NAMUR.high && mA < CALC_NAMUR.faultHigh) return { status: 'high', color: 'var(--orange)' };
-        return { status: 'fault', color: 'var(--red)' };
-    }
-
-    function calcSetLED(status) {
-        calcEl.namurLed.className = 'calc-sim-led ' + status;
-    }
-
-    function calcClearPctButtons() {
-        document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.classList.remove('active'));
-    }
-
-    function calcRawUnit(mode) {
-        return mode === 'pt' ? 'Ω' : isTcMode(mode) ? 'mV' : '';
-    }
-
-    function calcSetBarSpan(barEl, signedRatio, isBiDir) {
-        if (!barEl) return;
-        if (!isBiDir) {
-            barEl.style.marginLeft = '0%';
-            barEl.style.width = (calcClamp(signedRatio, 0, 1) * 100) + '%';
-            return;
-        }
-        const r = calcClamp(signedRatio, -1, 1);
-        if (r >= 0) {
-            barEl.style.marginLeft = '50%';
-            barEl.style.width = (r * 50) + '%';
-        } else {
-            barEl.style.marginLeft = (50 + r * 50) + '%';
-            barEl.style.width = (Math.abs(r) * 50) + '%';
-        }
-    }
-
-    function calcResetProgressBars() {
-        ['progressBar', 'dpProgressBar', 'flowProgressBar'].forEach(id => {
-            const bar = calc$(id);
-            if (bar) {
-                bar.style.marginLeft = '0%';
-                bar.style.width = '0%';
+    if (sortColumn) {
+        f.sort(function (a, b) {
+            var va, vb;
+            switch (sortColumn) {
+                case 'tag': va = String(a.tag || '').toLowerCase(); vb = String(b.tag || '').toLowerCase(); break;
+                case 'dept': va = String(a.deptPlant || '').toLowerCase(); vb = String(b.deptPlant || '').toLowerCase(); break;
+                case 'section': va = String(a.section || '').toLowerCase(); vb = String(b.section || '').toLowerCase(); break;
+                case 'site': va = String(a.site || '').toLowerCase(); vb = String(b.site || '').toLowerCase(); break;
+                case 'period': va = getPeriod(a); vb = getPeriod(b); break;
+                case 'tglCal': va = parseDate(a.tglCal); vb = parseDate(b.tglCal); break;
+                case 'tglExp': va = parseDate(a.tglExp); vb = parseDate(b.tglExp); break;
+                default: return 0;
             }
+            if (sortColumn === 'tglCal' || sortColumn === 'tglExp') {
+                if (!va && !vb) return 0;
+                if (!va) return 1;
+                if (!vb) return -1;
+            }
+            if (va < vb) return sortDirection === 'asc' ? -1 : 1;
+            if (va > vb) return sortDirection === 'asc' ? 1 : -1;
+            return 0;
         });
-        ['dpPctDisplay', 'flowPctDisplay'].forEach(id => {
-            const el = calc$(id);
-            if (el) el.textContent = '0%';
+    } else if (!be && (bc || t || window._filterDate || window._filterRecentlyUpdated)) {
+        f.sort(function (a, b) {
+            var ca = parseDate(a.tglCal);
+            var cb = parseDate(b.tglCal);
+            if (!ca && !cb) return 0;
+            if (!ca) return 1;
+            if (!cb) return -1;
+            if (ca !== cb) return ca < cb ? -1 : 1;
+            var ta = String(a.tag || '').toLowerCase();
+            var tb = String(b.tag || '').toLowerCase();
+            return ta < tb ? -1 : (ta > tb ? 1 : 0);
+        });
+    } else {
+        f.sort(function (a, b) {
+            var ea = parseDate(a.tglExp);
+            var eb = parseDate(b.tglExp);
+            if (!ea && !eb) return 0;
+            if (!ea) return 1;
+            if (!eb) return -1;
+            if (ea !== eb) return ea < eb ? -1 : 1;
+            var ta = String(a.tag || '').toLowerCase();
+            var tb = String(b.tag || '').toLowerCase();
+            return ta < tb ? -1 : (ta > tb ? 1 : 0);
         });
     }
+    return f;
+}
 
-    function calcHideAoFlow() {
-        if (calc$('aoFlowLine')) calc$('aoFlowLine').style.display = 'none';
+function resetFilter() {
+    setFVal('fSearchTag', '');
+    setFVal('fStatus', '');
+    setFVal('fPrinted', '');
+    setFVal('fBulanCal', '');
+    var fExp = document.getElementById('fBulanExp');
+    if (fExp) {
+        fExp.value = '';
+        var dynOpt = fExp.querySelector('option[value^="m:"]');
+        if (dynOpt) dynOpt.remove();
     }
+    setFVal('fTahun', '');
+    var tagEl = document.getElementById('tagStatus');
+    if (tagEl) tagEl.textContent = '';
+    filterCheckboxes = { fWOSt: {}, fDeptPlant: {}, fSection: {}, fSite: {}, fPeriod: {}, fStatus: {} };
+    document.querySelectorAll('[data-filter-header]').forEach(function (header) { header.classList.remove('checked'); });
+    document.querySelectorAll('[data-filter-sub]').forEach(function (sub) { sub.classList.remove('show'); });
+    document.querySelectorAll('.sub-option').forEach(function (opt) { opt.classList.remove('selected'); });
+    ['mobileDeptList', 'mobileSectionList', 'mobileSiteList'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.innerHTML = '';
+    });
+    sortColumn = null;
+    window._filterRecentlyUpdated = false;
+    window._filterDate = null;
+    setFVal('printDari', '');
+    setFVal('printSampai', '');
+    setFVal('pickDari', '');
+    setFVal('pickSampai', '');
+    updateClearSearchBtn();
+    updateClearDateBtn();
+    clearSortHeaders();
+    currentPage = 1;
+    cardPage = 1;
+    renderAll();
+}
 
-    function calcHideDpInfo() {
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        calcHideAoFlow();
+function renderActiveFilterChips() {
+    var box = document.getElementById('activeFilterChips');
+    if (!box) return;
+    var chips = [];
+    var s = fVal('fSearchTag').trim();
+    if (s) chips.push({ key: 'search', label: 'Tag: "' + s + '"' });
+    var st = fVal('fStatus');
+    if (st) {
+        var stLbl = st === 'ok' ? 'Valid' : st === 'warn' ? 'Approaching' : st === 'exp' ? 'Expired' : 'Pending';
+        chips.push({ key: 'status', label: 'Status: ' + stLbl });
     }
-
-    // AO Flow (mA): arus output analog linear terhadap PV akhir (untuk dicocokkan dengan multimeter)
-    function calcUpdateAoFlow(finalPV, lrv, urv, fmMode) {
-        const line = calc$('aoFlowLine');
-        if (!line) return;
-        const showAo = fmMode === 'gs' || (isFlowMode(fmMode) && isGlobalDpActive());
-        if (!showAo || !isFinite(finalPV) || isNaN(lrv) || isNaN(urv) || !(urv > lrv)) {
-            line.style.display = 'none';
-            return;
+    var pr = fVal('fPrinted');
+    if (pr) chips.push({ key: 'printed', label: pr === 'yes' ? 'WO: With WO' : 'WO: Without WO' });
+    var bc = fVal('fBulanCal');
+    if (bc) chips.push({ key: 'bulan', label: 'Cal: ' + bc });
+    var fExpEl = document.getElementById('fBulanExp');
+    if (fExpEl && fExpEl.value) {
+        var selText = fExpEl.options[fExpEl.selectedIndex] ? fExpEl.options[fExpEl.selectedIndex].textContent : fExpEl.value;
+        chips.push({ key: 'bulanExp', label: 'Exp: ' + selText });
+    }
+    var th = fVal('fTahun');
+    if (th) chips.push({ key: 'tahun', label: 'Year: ' + th });
+    if (window._filterDate) {
+        var fromTxt = window._filterDate.from ? ymdToDMY(window._filterDate.from) : '...';
+        var toTxt = window._filterDate.to ? ymdToDMY(window._filterDate.to) : '...';
+        chips.push({ key: 'date', label: 'Date: ' + fromTxt + ' - ' + toTxt });
+    }
+    if (window._filterRecentlyUpdated) chips.push({ key: 'recent', label: 'Recent (' + RECENT_DAYS + 'd)' });
+    var cbMap = { fWOSt: 'WO', fDeptPlant: 'Dept', fSection: 'Sec', fSite: 'Site', fPeriod: 'Period', fStatus: 'Status' };
+    Object.keys(cbMap).forEach(function (id) {
+        var vals = Object.keys(filterCheckboxes[id] || {}).filter(function (k) { return filterCheckboxes[id][k]; });
+        if (vals.length > 0) {
+            var names = id !== 'fWOSt' ? vals : vals.map(function (v) { return v === '1' ? 'With WO' : 'Without WO'; });
+            var preview = names.length <= 2 ? names.join(', ') : names.slice(0, 2).join(', ') + ' +' + (names.length - 2);
+            chips.push({ key: 'cb:' + id, label: cbMap[id] + ': ' + preview });
         }
-        const aoFlowMa = CALC_MA_MIN + ((finalPV - lrv) / (urv - lrv)) * CALC_MA_SPAN;
-        if (calc$('aoFlowVal')) calc$('aoFlowVal').textContent = aoFlowMa.toFixed(3);
-        line.style.display = 'block';
+    });
+    if (!chips.length) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
     }
-
-    function calcClearPlcRange() {
-        if (calc$('plcRangeDisplay')) calc$('plcRangeDisplay').innerText = '';
+    var html = '';
+    chips.forEach(function (c) {
+        html += '<button type="button" class="af-chip" data-clear-chip="' + escHTML(c.key) + '">'
+            + '<span>' + escHTML(c.label) + '</span><span class="af-chip-x">&#10005;</span>'
+            + '</button>';
+    });
+    if (chips.length > 1) {
+        html += '<button type="button" class="af-chip-clear" data-clear-chip="all">Reset All</button>';
     }
+    box.innerHTML = html;
+    box.style.display = 'flex';
+}
 
-    function calcUpdateGlobalDiagnostics(pvData) {
-        const box = calc$('gDpDiagBox');
-        if (!box) return;
-        if (!pvData || !pvData.valid || !pvData.iso) {
-            box.style.display = 'none';
-            box.innerHTML = '';
-            return;
+function clearFilterChip(key) {
+    if (!key) return;
+    if (key === 'all') { resetFilter(); return; }
+    if (key === 'search') {
+        setFVal('fSearchTag', '');
+        var inp = document.getElementById('fSearchTag');
+        if (inp) inp.focus();
+        updateClearSearchBtn();
+    } else if (key === 'status') {
+        setFVal('fStatus', '');
+        document.querySelectorAll('[data-sub-options="status"] .sub-option').forEach(function (opt) { opt.classList.remove('selected'); });
+    } else if (key === 'printed') {
+        setFVal('fPrinted', '');
+        document.querySelectorAll('[data-sub-options="wo"] .sub-option').forEach(function (opt) { opt.classList.remove('selected'); });
+    } else if (key === 'bulan') {
+        setFVal('fBulanCal', '');
+    } else if (key === 'bulanExp') {
+        var fExp = document.getElementById('fBulanExp');
+        if (fExp) {
+            fExp.value = '';
+            var dynOpt = fExp.querySelector('option[value^="m:"]');
+            if (dynOpt) dynOpt.remove();
         }
-        const iso = pvData.iso;
-        const dpLossTxt = iso.dpLossBar > 0
-            ? (iso.dpLossBar >= 0.1 ? iso.dpLossBar.toFixed(4) + ' bar' : (iso.dpLossBar * 1000).toFixed(2) + ' mbar')
-            : '0.00 mbar';
-        const warnHtml = iso.warnings && iso.warnings.length
-            ? `<div class="gdp-warn">${iso.warnings.map(w => '⚠ ' + escapeHtml(w)).join('<br>')}</div>`
+    } else if (key === 'tahun') {
+        setFVal('fTahun', '');
+    } else if (key === 'date') {
+        setFVal('printDari', '');
+        setFVal('printSampai', '');
+        setFVal('pickDari', '');
+        setFVal('pickSampai', '');
+        window._filterDate = null;
+        updateClearDateBtn();
+    } else if (key === 'recent') {
+        window._filterRecentlyUpdated = false;
+    } else if (key.indexOf('cb:') === 0) {
+        var cbId = key.slice(3);
+        filterCheckboxes[cbId] = {};
+        document.querySelectorAll('#' + cbId + 'Dropdown input[type="checkbox"]').forEach(function (cb) { cb.checked = false; });
+        document.querySelectorAll('input[data-filter-mob="' + cbId + '"]').forEach(function (cb) { cb.checked = false; });
+        if (cbId === 'fDeptPlant') loadMobileSectionOptions();
+    }
+    resetPageAndRender();
+}
+
+/* ==========================================================
+   RENDERING ENGINE (TABLE, MOBILE CARDS & DASHBOARD)
+   ========================================================== */
+function renderAll() {
+    updateFilterOptions();
+    var filtered = getFilteredData();
+
+    renderTabel(filtered);
+    renderCard(filtered);
+    updateDashboard(filtered);
+    updateCharts(filtered);
+    updateFilterBadge(filtered);
+    renderActiveFilterChips();
+    lastSavedId = null;
+}
+
+function updateFilterBadge(prefiltered) {
+    var f = prefiltered || getFilteredData();
+    var el = document.getElementById('filterCountBadge');
+    if (el) {
+        if (f.length === allData.length) {
+            el.style.display = 'none';
+        } else {
+            el.style.display = 'inline-flex';
+            el.innerHTML = 'Filter: ' + f.length + ' / ' + allData.length
+                + ' <span id="btnResetBadge" class="btn-reset-badge" role="button" tabindex="0">&#10005; Reset</span>';
+        }
+    }
+}
+
+function toggleTable() {
+    tableVisible = !tableVisible;
+    var wrap = document.querySelector('.table-wrap');
+    var pag = document.querySelector('.pagination');
+    var ctrl = document.getElementById('tableControls');
+    var btn = document.getElementById('btnToggleTable');
+    if (wrap) {
+        if (tableVisible) {
+            wrap.style.display = 'block';
+            wrap.classList.remove('anim-open');
+            void wrap.offsetWidth;
+            wrap.classList.add('anim-open');
+        } else {
+            wrap.style.display = 'none';
+            wrap.classList.remove('anim-open');
+        }
+    }
+    if (pag) pag.style.display = tableVisible ? 'flex' : 'none';
+    if (ctrl) ctrl.classList.toggle('table-hidden', !tableVisible);
+    if (btn) {
+        btn.classList.toggle('is-on', tableVisible);
+        btn.setAttribute('aria-checked', tableVisible ? 'true' : 'false');
+        btn.title = tableVisible ? 'Hide Table' : 'Show Table';
+    }
+}
+
+function renderTabel(prefiltered) {
+    var f = prefiltered || getFilteredData();
+    var isAdmin = (localStorage.getItem(ROLE_KEY) === 'admin');
+    var tb = document.getElementById('tabelBody');
+    if (!tb) return;
+    var tbl = tb.closest('table');
+    if (tbl && !tbl.classList.contains('cal-table')) tbl.classList.add('cal-table');
+    var thAksi = document.getElementById('thAksi');
+    if (thAksi && !thAksi.classList.contains('aksi-col')) thAksi.classList.add('aksi-col');
+
+    var total = f.length;
+    var totalPages = Math.ceil(total / rowsPerPage) || 1;
+    if (currentPage > totalPages) currentPage = Math.max(1, totalPages);
+    var start = (currentPage - 1) * rowsPerPage;
+    var pageData = f.slice(start, start + rowsPerPage);
+
+    if (total === 0) {
+        tb.innerHTML = '<tr><td colspan="' + (isAdmin ? 16 : 15) + '" class="empty-state">No matching instruments found</td></tr>';
+    } else {
+        var html = '';
+        for (var i = 0; i < pageData.length; i++) {
+            var item = pageData[i];
+            var st = getStatus(item.tglExp);
+            var calRes = computeCalResult(item);
+            var hasCalDate = !!parseItemLocalDate(item.tglCal);
+            var woCount = hasCalDate ? countWO(item) : 0;
+            var woDisplay = item.wo || (isPrinted(item) && hasCalDate ? 'CHECKED' : '-');
+            var repairBadge = item.repairCal ? '<span class="repair-badge" title="Repair calibration recorded">R</span>' : '';
+            var idAttr = escHTML(item.id || '');
+            var tagAttr = escHTML(item.tag || 'instrument');
+            var aksiCell = isAdmin
+                ? '<td class="aksi-col"><div class="row-actions">'
+                    + '<button type="button" class="btn-action" data-edit="' + idAttr + '" title="Edit ' + tagAttr + '" aria-label="Edit ' + tagAttr + '">Edit</button>'
+                    + '<button type="button" class="btn-action del" data-del="' + idAttr + '" title="Delete ' + tagAttr + '" aria-label="Delete ' + tagAttr + '">Delete</button>'
+                    + '</div></td>'
+                : '';
+            var savedCls = (lastSavedId && item.id === lastSavedId) ? ' class="just-saved"' : '';
+            html += '<tr data-row-id="' + idAttr + '" data-period="' + getPeriod(item) + '"' + savedCls + '>'
+                + '<td>' + (start + i + 1) + '</td>'
+                + '<td>' + escHTML(woDisplay) + '</td>'
+                + '<td class="' + (woCount === 0 ? 'wo-count-zero' : 'wo-count-filled') + '">' + woCount + '</td>'
+                + '<td>' + escHTML(item.tag) + repairBadge + '</td>'
+                + '<td class="txt-left dept-col" title="' + escHTML(item.deptPlant || '') + '">' + escHTML(item.deptPlant || '') + '</td>'
+                + '<td>' + escHTML(item.section || '') + '</td>'
+                + '<td>' + escHTML(item.site || '') + '</td>'
+                + '<td>' + getPeriod(item) + ' Mo</td>'
+                + '<td class="tgl-col">' + fmtTgl(item.tglCal) + '</td>'
+                + '<td class="tgl-col">' + fmtTgl(item.tglExp) + '</td>'
+                + '<td><span class="st-badge ' + st.cls + '">' + escHTML(st.label) + '</span></td>'
+                + '<td class="cal-num-col">' + escHTML(fmtRangeTol(item)) + '</td>'
+                + '<td title="' + escHTML(calRes.tooltip) + '">'
+                    + (calRes.hasPoints
+                        ? '<button type="button" class="st-badge btn-verif-badge ' + calRes.cls + '" data-verif-id="' + idAttr + '">' + escHTML(calRes.badgeText) + '</button>'
+                        : '-')
+                + '</td>'
+                + '<td class="txt-left remarks-col" title="' + escHTML(item.ket || '') + '">' + escHTML(item.ket || '') + '</td>'
+                + '<td class="tgl-col">' + fmtTgl(item.repairCal) + '</td>'
+                + aksiCell
+                + '</tr>';
+        }
+        tb.innerHTML = html;
+    }
+
+    var ti = document.getElementById('tableInfo');
+    if (ti) ti.textContent = total + ' records | Page ' + currentPage + ' of ' + totalPages;
+    var pag = document.getElementById('pagination');
+    if (pag) {
+        pag.innerHTML = '<button type="button" ' + (currentPage === 1 ? 'disabled' : '') + ' data-page="' + (currentPage - 1) + '">Prev</button>'
+            + '<span class="page-num">' + currentPage + '</span>'
+            + '<button type="button" ' + (currentPage === totalPages || totalPages === 0 ? 'disabled' : '') + ' data-page="' + (currentPage + 1) + '">Next</button>';
+    }
+    if (_duplicateTags && _duplicateTags.length > 0) markDuplicatesInTable(_duplicateGroups);
+}
+
+function renderCard(prefiltered) {
+    var f = prefiltered || getFilteredData();
+    var role = localStorage.getItem(ROLE_KEY);
+    var container = document.getElementById('cardView');
+    var cardPag = document.getElementById('cardPagination');
+    if (!container) return;
+    var total = f.length;
+    var totalPages = Math.ceil(total / cardPerPage) || 1;
+    if (cardPage > totalPages) cardPage = Math.max(1, totalPages);
+    var start = (cardPage - 1) * cardPerPage;
+    var pageData = f.slice(start, start + cardPerPage);
+
+    var html = '<div class="card-summary-bar">Showing ' + (total > 0 ? (start + 1) : 0) + '&ndash;' + (start + pageData.length) + ' of ' + total + ' instruments</div>';
+    if (total === 0) html += '<div class="empty-state">No matching instruments found</div>';
+
+    for (var i = 0; i < pageData.length; i++) {
+        var item = pageData[i];
+        var st = getStatus(item.tglExp);
+        var calRes = computeCalResult(item);
+        var rtStr = fmtRangeTol(item);
+        var hasCalDate = !!parseItemLocalDate(item.tglCal);
+        var aksi = role === 'admin'
+            ? '<button type="button" class="btn-action" data-edit="' + escHTML(item.id) + '">Edit</button>'
+            + '<button type="button" class="btn-action del" data-del="' + escHTML(item.id) + '">Delete</button>'
             : '';
+        var tBaseKey = String(item.tag || '').trim().toLowerCase() + '|' + String(item.deptPlant || '').trim().toLowerCase() + '|' + String(item.site || '').trim().toLowerCase();
+        var tFullKey = tBaseKey + '|' + String(item.section || '').trim().toLowerCase();
+        var isDup = _duplicateTags && (_duplicateTags.indexOf(tBaseKey) !== -1 || _duplicateTags.indexOf(tFullKey) !== -1);
+        var dupClass = isDup ? ' dup-row' : '';
+        var savedClass = (lastSavedId && item.id === lastSavedId) ? ' just-saved' : '';
+        var woCardText = item.wo ? escHTML(item.wo) : (isPrinted(item) && hasCalDate ? 'CHECKED' : '-');
+        var hasCardWO = woCardText !== '-';
+        var secVal = item.section ? escHTML(item.section) : '';
+        var updDate = item.updatedAt ? parseItemLocalDate(item.updatedAt) : null;
+        var updStr = updDate ? fmtTgl(localDateToYMD(updDate)) : '-';
 
-        box.style.display = 'block';
-        box.innerHTML =
-            `<div class="gdp-diag-grid">` +
-                `<div><span>β Ratio</span><b>${iso.beta.toFixed(4)}</b></div>` +
-                `<div><span>Vel. App E</span><b>${iso.E.toFixed(4)}</b></div>` +
-                `<div><span>Cd (ISO)</span><b>${iso.Cd.toFixed(5)}</b></div>` +
-                `<div><span>Exp. Y</span><b>${iso.Y.toFixed(5)}</b></div>` +
-                `<div><span>Fa (Therm)</span><b>${iso.Fa.toFixed(5)}</b></div>` +
-                `<div><span>ReD</span><b>${iso.ReD >= 1e5 ? iso.ReD.toExponential(2) : Math.round(iso.ReD).toLocaleString()}</b></div>` +
-                `<div><span>Zf / Zb</span><b>${iso.zF.toFixed(4)} / ${iso.zB.toFixed(4)}</b></div>` +
-                `<div><span>ρf (kg/m³)</span><b>${iso.rhoF.toFixed(3)}</b></div>` +
-                `<div><span>Loss Δϖ</span><b>${dpLossTxt}</b></div>` +
-            `</div>${warnHtml}`;
+        html += '<div class="cal-card' + dupClass + savedClass + '" data-card-id="' + escHTML(item.id) + '" data-period="' + getPeriod(item) + '">';
+        html += '<div class="cc-main" data-toggle-card>';
+        html += '<div class="cc-header"><span class="cc-tag">' + escHTML(item.tag || '-') + '</span><span class="cc-status ' + st.cls + '">' + escHTML(st.label) + '</span></div>';
+        html += '<div class="cc-basic-info">';
+        html += '<div>Dept: <span>' + escHTML(item.deptPlant || '-') + '</span></div>';
+        html += '<div>Site: <span>' + escHTML(item.site || '-') + '</span></div>';
+        html += '<div>Cal: <span>' + fmtTgl(item.tglCal) + '</span></div>';
+        html += '<div>Exp: <span>' + fmtTgl(item.tglExp) + '</span></div>';
+        html += '<div class="cc-wo-row"><div>WO: <span class="' + (hasCardWO ? 'wo-has' : '') + '">' + woCardText + '</span></div>'
+            + (secVal ? '<div>Sec: <span>' + secVal + '</span></div>' : '<div>Period: <span>' + getPeriod(item) + ' Mo</span></div>')
+            + '</div>';
+        html += '</div></div>';
+        html += '<div class="cc-toggle" data-toggle-card role="button" tabindex="0"><span class="arrow">&#9660;</span> <span class="toggle-text">Detail</span></div>';
+        html += '<div class="cc-detail"><div class="cc-detail-inner"><div class="cc-detail-grid">';
+        if (secVal) html += '<div>Period: <span>' + getPeriod(item) + ' Mo</span></div>';
+        html += '<div>WO Count: <span>' + (hasCalDate ? countWO(item) : 0) + '</span></div>';
+        html += '<div>Repair Cal: <span>' + fmtTgl(item.repairCal) + '</span></div>';
+        html += '<div>Updated: <span>' + updStr + '</span></div>';
+        if (rtStr !== '-') html += '<div>Range/Tol: <span>' + escHTML(rtStr) + '</span></div>';
+        if (calRes.hasPoints) {
+            html += '<div>Max Err: <span>' + escHTML(calRes.maxErrText) + '</span></div>';
+            html += '<div>Cal Result: <button type="button" class="st-badge btn-verif-badge ' + calRes.cls + '" data-verif-id="' + escHTML(item.id) + '">' + escHTML(calRes.resultText) + '</button></div>';
+        }
+        if (item.ket) html += '<div class="cc-remarks-full">Remarks: <span>' + escHTML(item.ket) + '</span></div>';
+        html += '</div>';
+        if (aksi) html += '<div class="cc-actions">' + aksi + '</div>';
+        html += '</div></div></div>';
+    }
+    container.innerHTML = html;
+
+    if (cardPag) {
+        if (totalPages > 1) {
+            cardPag.innerHTML = '<button type="button" ' + (cardPage === 1 ? 'disabled' : '') + ' data-card-page="' + (cardPage - 1) + '">Prev</button>'
+                + '<span class="page-num">' + cardPage + ' / ' + totalPages + '</span>'
+                + '<button type="button" ' + (cardPage === totalPages ? 'disabled' : '') + ' data-card-page="' + (cardPage + 1) + '">Next</button>';
+        } else {
+            cardPag.innerHTML = '';
+        }
+    }
+    if (_duplicateTags && _duplicateTags.length > 0) {
+        setTimeout(function () { markDuplicatesInTable(_duplicateGroups); }, 80);
+    }
+}
+
+function goPage(p) {
+    currentPage = Math.max(1, p);
+    var f = getFilteredData();
+    renderTabel(f);
+    renderCard(f);
+    updateFilterBadge(f);
+}
+
+function updateDashboard(prefiltered) {
+    var fData = prefiltered || getFilteredData();
+    var totalFiltered = fData.length;
+    var v = 0, a = 0, e = 0, p = 0, pr = 0, un = 0;
+    fData.forEach(function (i) {
+        var st = getStatus(i.tglExp);
+        if (st.cls === 'status-ok') v++;
+        else if (st.cls === 'status-warn') a++;
+        else if (st.cls === 'status-exp') e++;
+        else if (st.cls === 'status-pending') p++;
+        if (hasCalWO(i)) pr++; else un++;
+    });
+    var totalDivisor = totalFiltered || 1;
+
+    animateValue('dashValid', v);
+    animateValue('dashApproach', a);
+    animateValue('dashExpired', e);
+    animateValue('dashPending', p);
+    animateValue('dashPrinted', pr);
+    animateValue('dashUnprinted', un);
+    animateValue('pctValid', Math.round((v / totalDivisor) * 100), '%');
+    animateValue('pctApproach', Math.round((a / totalDivisor) * 100), '%');
+    animateValue('pctExpired', Math.round((e / totalDivisor) * 100), '%');
+    animateValue('pctPending', Math.round((p / totalDivisor) * 100), '%');
+    animateValue('pctPrinted', Math.round((pr / totalDivisor) * 100), '%');
+    animateValue('pctUnprinted', Math.round((un / totalDivisor) * 100), '%');
+
+    var isFilterActive = Object.keys(filterCheckboxes.fDeptPlant || {}).some(function (k) { return filterCheckboxes.fDeptPlant[k]; })
+        || Object.keys(filterCheckboxes.fSection || {}).some(function (k) { return filterCheckboxes.fSection[k]; })
+        || Object.keys(filterCheckboxes.fSite || {}).some(function (k) { return filterCheckboxes.fSite[k]; });
+    var progressBox = document.getElementById('filterProgressBox');
+    if (progressBox) {
+        if (isFilterActive && totalFiltered > 0) {
+            progressBox.style.display = 'block';
+            var filterNames = [];
+            ['fDeptPlant', 'fSection', 'fSite'].forEach(function (fk) {
+                Object.keys(filterCheckboxes[fk] || {}).forEach(function (k) {
+                    if (filterCheckboxes[fk][k]) filterNames.push(k);
+                });
+            });
+            var lblTitle = document.getElementById('lblFilterTitle');
+            if (lblTitle) lblTitle.textContent = filterNames.length > 0 ? filterNames.join(' - ') : 'ALL DATA';
+            var totalOn = v + a;
+            var totalOff = e + p;
+            animateValue('lblSelesai', Math.round((totalOn / totalFiltered) * 100), '%');
+            animateValue('lblBelum', Math.round((totalOff / totalFiltered) * 100), '%');
+            var lsNum = document.getElementById('lblSelesaiNum');
+            var lbNum = document.getElementById('lblBelumNum');
+            if (lsNum) lsNum.textContent = totalOn + ' Inst';
+            if (lbNum) lbNum.textContent = totalOff + ' Inst';
+        } else {
+            progressBox.style.display = 'none';
+        }
     }
 
-    function calcUpdateNamurUI(mA, namurResult) {
-        calcResetDisplayColors();
-        calcSetLED(namurResult.status);
-        if (namurResult.status === 'fault') {
-            calcEl.mi.style.borderColor = 'var(--red)';
-            calcEl.mi.style.color = 'var(--red)';
-            calcEl.pvVal.innerText = mA <= CALC_NAMUR.faultLow ? 'UNDER RANGE' : 'OVER RANGE';
-            calcEl.pvVal.style.color = 'var(--red)';
-            calcEl.pvUnit.innerText = '';
-            calcEl.pr.innerText = '---';
-            calcEl.tb.innerHTML = '';
-            calcEl.pctDisplay.innerText = 'Signal outside NAMUR NE43';
-            calcClearPlcRange();
-            calcHideDpInfo();
-            calcUpdateGlobalDiagnostics(null);
-            calcResetProgressBars();
-            updateStickyPvHud();
-            return true;
+    var now = new Date();
+    var currentMonth = now.getMonth();
+    var currentYear = now.getFullYear();
+    var actualCount = 0;
+    var woBulanIni = 0;
+    var startOfMonthStr = currentYear + '-' + String(currentMonth + 1).padStart(2, '0') + '-01';
+    var todayStr = localDateToYMD(now);
+    fData.forEach(function (i) {
+        var calDate = parseItemLocalDate(i.tglCal);
+        if (calDate && !isNaN(calDate.getTime())) {
+            var tglCalStr = localDateToYMD(calDate);
+            if (tglCalStr && tglCalStr >= startOfMonthStr && tglCalStr <= todayStr) actualCount++;
+            if (hasCalWO(i) && calDate.getMonth() === currentMonth && calDate.getFullYear() === currentYear) woBulanIni++;
         }
-        const statusColors = {
-            low: 'var(--yellow)',
-            high: 'var(--orange)'
-        };
-        const col = statusColors[namurResult.status];
-        if (col) {
-            calcEl.mi.style.borderColor = col;
-            calcEl.mi.style.color = col;
-            calcEl.pvVal.style.color = col;
+    });
+    animateValue('targetAktual', actualCount);
+
+    var recentCount = fData.filter(function (i) {
+        return isRecent(i) && getStatus(i.tglExp).cls === 'status-ok';
+    }).length;
+    animateValue('dashUpdated', recentCount);
+    animateValue('pctUpdated', Math.round((recentCount / totalDivisor) * 100), '%');
+
+    var wp = totalFiltered > 0 ? Math.round((pr / totalFiltered) * 100) : 0;
+    var woBar = document.getElementById('woBar');
+    if (woBar) {
+        woBar.classList.toggle('is-zero', wp <= 0);
+        if (!woBar.dataset.hasAnimated && wp > 0 && !prefersReducedMotion()) {
+            woBar.dataset.hasAnimated = '1';
+            woBar.style.width = '0%';
+            requestAnimationFrame(function () {
+                requestAnimationFrame(function () {
+                    woBar.style.width = wp + '%';
+                });
+            });
         } else {
-            calcEl.pvVal.style.color = 'var(--green)';
+            woBar.style.width = wp + '%';
+            if (wp > 0) woBar.dataset.hasAnimated = '1';
         }
+    }
+    animateValue('woPercent', wp, '%');
+    animateValue('woDone', pr);
+    animateValue('woPending', un);
+    animateValue('woTotal', totalFiltered);
+    var infoJumlah = document.getElementById('infoJumlah');
+    if (infoJumlah) infoJumlah.textContent = allData.length;
+    animateValue('targetTotal', totalFiltered);
+    animateValue('targetBulanan', Math.round(totalFiltered / 12));
+    animateValue('targetMingguan', woBulanIni);
+    updateActiveDashboardCards();
+}
+
+/* ====== END OF SESI 3/6 — LANJUT SESI 4/6 ====== */
+/* ==========================================================
+   SESI 4/6 : Charts, Dropdown Option Builders,
+              Form Calculation (Expiry & Multi-Point Result) & CRUD
+   ========================================================== */
+
+/* ==========================================================
+   CHARTS (THEME-AWARE, INTERACTIVE & FILTER-SYNCED)
+   ========================================================== */
+var _chartThemeKey = null;
+var _chartIsMobile = null;
+var _chartOutsideTapBound = false;
+
+function bindChartOutsideTap() {
+    if (_chartOutsideTapBound) return;
+    _chartOutsideTapBound = true;
+    document.addEventListener('click', function (e) {
+        var c1 = document.getElementById('chartBulan');
+        var c2 = document.getElementById('chartWO');
+        if (e.target === c1 || e.target === c2) return;
+        [chartBulanInstance, chartWOInstance].forEach(function (ch) {
+            if (!ch) return;
+            var hasActive = ch.getActiveElements && ch.getActiveElements().length > 0;
+            var hasTip = ch.tooltip && ch.tooltip.getActiveElements && ch.tooltip.getActiveElements().length > 0;
+            if (hasActive || hasTip) {
+                try {
+                    if (ch.tooltip && ch.tooltip.setActiveElements) ch.tooltip.setActiveElements([], { x: 0, y: 0 });
+                    if (ch.setActiveElements) ch.setActiveElements([]);
+                    ch.update('none');
+                } catch { /* abaikan */ }
+            }
+        });
+    });
+}
+
+/* ---------- Helper warna & font untuk chart ---------- */
+var CHART_FONT_UI   = '"Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
+var CHART_FONT_MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+var _chartFontApplied = false;
+
+function chartParseColor(color) {
+    var c = String(color || '').trim();
+    if (c.charAt(0) === '#') {
+        var h = c.slice(1);
+        if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+        if (/^[0-9a-fA-F]{6}/.test(h)) {
+            return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+        }
+    }
+    var m = c.match(/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/i);
+    if (m) return [Math.round(+m[1]), Math.round(+m[2]), Math.round(+m[3])];
+    return [229, 184, 75];
+}
+
+function chartMix(color, target, t) {
+    var a = chartParseColor(color);
+    var k = Math.max(0, Math.min(1, t));
+    return 'rgb(' + Math.round(a[0] + (target[0] - a[0]) * k) + ', ' +
+        Math.round(a[1] + (target[1] - a[1]) * k) + ', ' +
+        Math.round(a[2] + (target[2] - a[2]) * k) + ')';
+}
+function chartLighten(color, t) { return chartMix(color, [255, 255, 255], t); }
+function chartDarken(color, t) { return chartMix(color, [0, 0, 0], t); }
+
+/* Font chart disamakan dengan font aplikasi; digambar ulang sekali setelah font selesai dimuat */
+function applyChartFont() {
+    if (_chartFontApplied || typeof Chart === 'undefined') return;
+    _chartFontApplied = true;
+    try { Chart.defaults.font.family = CHART_FONT_UI; } catch { /* abaikan */ }
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () {
+            [chartBulanInstance, chartWOInstance].forEach(function (ch) {
+                if (ch) { try { ch.update('none'); } catch { /* abaikan */ } }
+            });
+        });
+    }
+}
+
+function getChartColors() {
+    var cs = getComputedStyle(document.body);
+    return {
+        surface1: cs.getPropertyValue('--surface-1').trim() || '#181a1f',
+        surface3: cs.getPropertyValue('--surface-3').trim() || '#282c34',
+        text: cs.getPropertyValue('--text').trim() || '#eef0f4',
+        muted: cs.getPropertyValue('--text-muted').trim() || '#8b92a1',
+        gold: cs.getPropertyValue('--gold').trim() || '#e5b84b',
+        green: cs.getPropertyValue('--green').trim() || '#22c55e',
+        border: cs.getPropertyValue('--border').trim() || 'rgba(255,255,255,0.08)'
+    };
+}
+
+function buildLineAreaGradient(chart, baseColor, topAlpha, midAlpha, lowAlpha) {
+    var area = chart.chartArea;
+    var top = area ? area.top : 0;
+    var bottom = area ? area.bottom : (chart.height || 220);
+    var g = chart.ctx.createLinearGradient(0, top, 0, bottom);
+    g.addColorStop(0, colorWithAlpha(baseColor, topAlpha));
+    g.addColorStop(0.45, colorWithAlpha(baseColor, midAlpha));
+    g.addColorStop(0.85, colorWithAlpha(baseColor, lowAlpha));
+    g.addColorStop(1, colorWithAlpha(baseColor, 0));
+    return g;
+}
+
+/* Garis logam: emas tua di kiri, kilau champagne di tengah, emas penuh di kanan */
+function chartMetalStroke(chart, color) {
+    var area = chart.chartArea;
+    if (!area || !(area.right > area.left)) return color;
+    var g = chart.ctx.createLinearGradient(area.left, 0, area.right, 0);
+    g.addColorStop(0, chartDarken(color, 0.10));
+    g.addColorStop(0.5, chartLighten(color, 0.32));
+    g.addColorStop(1, color);
+    return g;
+}
+
+function updateCharts(prefiltered) {
+    if (typeof Chart === 'undefined') return;
+    bindChartOutsideTap();
+    applyChartFont();
+
+    var sourceData = prefiltered || getFilteredData();
+    var themeNow = localStorage.getItem(THEME_KEY) || 'charcoal';
+    var isMobile = window.innerWidth <= 900;
+    var isTouchUI = isMobile || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var chartEvents = isTouchUI ? ['click'] : ['mousemove', 'mouseout', 'click'];
+    var colors = getChartColors();
+    var gridColor = colorWithAlpha(colors.muted, 0.11);
+    var animDur = prefersReducedMotion() ? 0 : 850;
+    var activeExpMonthIdx = getActiveExpMonthIndex();
+    var nowMonthIdx = new Date().getMonth();
+    /* Kunci rebuild ikut palet warna: Obsidian & Charcoal berbagi nilai tema yang sama
+       tetapi warnanya berbeda, jadi nama tema saja tidak cukup. */
+    var chartKey = [themeNow, colors.gold, colors.green, colors.surface1, colors.muted].join('|');
+    var needsRebuild = (_chartThemeKey !== chartKey) || (_chartIsMobile !== isMobile);
+    if (needsRebuild) {
+        try { if (chartBulanInstance) { chartBulanInstance.destroy(); chartBulanInstance = null; } } catch { /* abaikan */ }
+        try { if (chartWOInstance) { chartWOInstance.destroy(); chartWOInstance = null; } } catch { /* abaikan */ }
+        _chartThemeKey = chartKey;
+        _chartIsMobile = isMobile;
+    }
+
+    var bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var bulanFull = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var perBulanExp = Array(12).fill(0);
+    var perBulanCal = Array(12).fill(0);
+    sourceData.forEach(function (i) {
+        if (i.tglExp) {
+            var dExp = parseItemLocalDate(i.tglExp);
+            if (dExp) perBulanExp[dExp.getMonth()]++;
+        }
+        if (i.tglCal) {
+            var dCal = parseItemLocalDate(i.tglCal);
+            if (dCal) perBulanCal[dCal.getMonth()]++;
+        }
+    });
+
+    var hasAnyLineData = perBulanExp.some(function (v) { return v > 0; })
+        || perBulanCal.some(function (v) { return v > 0; });
+
+    var ctx1 = document.getElementById('chartBulan');
+    if (ctx1) {
+        try {
+            if (chartBulanInstance) {
+                chartBulanInstance.data.datasets[0].data = perBulanExp;
+                if (chartBulanInstance.data.datasets[1]) {
+                    chartBulanInstance.data.datasets[1].data = perBulanCal;
+                }
+                chartBulanInstance._calData = perBulanCal;
+                chartBulanInstance._uiColors = colors;
+                chartBulanInstance._activeExpMonthIdx = activeExpMonthIdx;
+                chartBulanInstance._nowIdx = nowMonthIdx;
+                if (!chartBulanInstance._hadData && hasAnyLineData && animDur > 0) {
+                    chartBulanInstance._hadData = true;
+                    chartBulanInstance._revealActive = true;
+                    chartBulanInstance._reveal = 0;
+                }
+                chartBulanInstance.update(animDur ? undefined : 'none');
+            } else {
+                var lineEffectsPlugin = {
+                    id: 'lineEffectsPlugin',
+                    beforeInit: function (chart) {
+                        chart._hadData = hasAnyLineData;
+                        chart._revealActive = hasAnyLineData && animDur > 0;
+                        chart._reveal = chart._revealActive ? 0 : 1;
+                        /* Status awal untuk opsi scriptable (titik, label sumbu) agar benar sejak render pertama */
+                        chart._uiColors = colors;
+                        chart._activeExpMonthIdx = activeExpMonthIdx;
+                        chart._nowIdx = nowMonthIdx;
+                    },
+                    beforeDatasetsDraw: function (chart) {
+                        /* Pita tipis penanda bulan berjalan */
+                        var bArea = chart.chartArea;
+                        var bScale = chart.scales && chart.scales.x;
+                        if (bArea && bScale && typeof chart._nowIdx === 'number') {
+                            var bUi = chart._uiColors || colors;
+                            var bx = bScale.getPixelForValue(chart._nowIdx);
+                            var bHalf = bArea.width / 22;
+                            var bl = Math.max(bArea.left, bx - bHalf);
+                            var br = Math.min(bArea.right, bx + bHalf);
+                            if (isFinite(bl) && isFinite(br) && br > bl) {
+                                var bc = chart.ctx;
+                                bc.save();
+                                var bg = bc.createLinearGradient(0, bArea.top, 0, bArea.bottom);
+                                bg.addColorStop(0, colorWithAlpha(bUi.gold, 0));
+                                bg.addColorStop(0.4, colorWithAlpha(bUi.gold, 0.07));
+                                bg.addColorStop(1, colorWithAlpha(bUi.gold, 0.015));
+                                bc.fillStyle = bg;
+                                bc.fillRect(bl, bArea.top, br - bl, bArea.height);
+                                bc.restore();
+                            }
+                        }
+                        if (chart._revealActive && chart._reveal < 1 && chart.chartArea) {
+                            var rArea = chart.chartArea;
+                            var rc = chart.ctx;
+                            rc.save();
+                            rc.beginPath();
+                            rc.rect(rArea.left - 8, 0, (rArea.width + 16) * chart._reveal, chart.height);
+                            rc.clip();
+                            chart._didRevealClip = true;
+                        }
+                        var active = (chart.tooltip && chart.tooltip.getActiveElements)
+                            ? chart.tooltip.getActiveElements()
+                            : [];
+                        if ((!active || !active.length) && chart.getActiveElements) {
+                            active = chart.getActiveElements();
+                        }
+                        if (!active || !active.length) return;
+                        var ptEl = active[0].element;
+                        var area = chart.chartArea;
+                        if (!ptEl || !area) return;
+                        var ui = chart._uiColors || colors;
+                        var c = chart.ctx;
+                        c.save();
+                        var vGrad = c.createLinearGradient(0, area.top, 0, area.bottom);
+                        vGrad.addColorStop(0, colorWithAlpha(ui.gold, 0.05));
+                        vGrad.addColorStop(0.5, colorWithAlpha(ui.gold, 0.42));
+                        vGrad.addColorStop(1, colorWithAlpha(ui.gold, 0.05));
+                        c.beginPath();
+                        c.setLineDash([3, 3]);
+                        c.lineWidth = 1;
+                        c.strokeStyle = vGrad;
+                        c.moveTo(ptEl.x, area.top);
+                        c.lineTo(ptEl.x, area.bottom);
+                        c.stroke();
+                        c.restore();
+                    },
+                    beforeDatasetDraw: function (chart, args) {
+                        if (args.index === 0) {
+                            var ui = chart._uiColors || colors;
+                            var c = chart.ctx;
+                            c.save();
+                            c.shadowColor = colorWithAlpha(ui.gold, 0.5);
+                            c.shadowBlur = 12;
+                            c.shadowOffsetY = 2;
+                            chart._goldShadowActive = true;
+                        }
+                    },
+                    afterDatasetDraw: function (chart, args) {
+                        if (args.index === 0 && chart._goldShadowActive) {
+                            chart.ctx.restore();
+                            chart._goldShadowActive = false;
+                        }
+                    },
+                    afterDatasetsDraw: function (chart) {
+                        var ui = chart._uiColors || colors;
+                        var activeArr = (chart.tooltip && chart.tooltip.getActiveElements)
+                            ? chart.tooltip.getActiveElements()
+                            : (chart.getActiveElements ? chart.getActiveElements() : []);
+                        var activeMap = {};
+                        if (activeArr) {
+                            activeArr.forEach(function (item) {
+                                activeMap[item.datasetIndex + ':' + item.index] = true;
+                            });
+                        }
+                        var c = chart.ctx;
+                        c.save();
+                        [0, 1].forEach(function (dsIdx) {
+                            if (typeof chart.isDatasetVisible === 'function' && !chart.isDatasetVisible(dsIdx)) return;
+                            var meta = chart.getDatasetMeta(dsIdx);
+                            var ds = chart.data.datasets[dsIdx];
+                            if (!meta || !meta.data || !ds) return;
+                            var baseCol = dsIdx === 0 ? ui.gold : ui.green;
+                            meta.data.forEach(function (pt, idx) {
+                                if (!pt || pt.skip) return;
+                                var val = Number(ds.data[idx]) || 0;
+                                var isHovered = !!activeMap[dsIdx + ':' + idx];
+                                var isFilteredPt = dsIdx === 0 && chart._activeExpMonthIdx === idx;
+                                /* Titik diam: cincin tipis hanya untuk seri Due; seri lain baru bersinar saat disorot */
+                                var isRestingDue = dsIdx === 0 && val > 0;
+                                if (!isHovered && !isFilteredPt && !isRestingDue) return;
+
+                                var strong = isHovered || isFilteredPt;
+                                var ptCol = isFilteredPt ? ui.green : baseCol;
+                                var baseR = (pt.options && pt.options.radius) ? pt.options.radius : 3.4;
+                                var haloR = baseR + (strong ? 6.5 : 3.6);
+                                var haloAlpha = strong ? 0.28 : 0.09;
+
+                                c.beginPath();
+                                c.arc(pt.x, pt.y, haloR, 0, Math.PI * 2);
+                                c.fillStyle = colorWithAlpha(ptCol, haloAlpha);
+                                c.fill();
+
+                                if (strong) {
+                                    c.beginPath();
+                                    c.arc(pt.x, pt.y, baseR + 2.5, 0, Math.PI * 2);
+                                    c.strokeStyle = colorWithAlpha(ptCol, 0.55);
+                                    c.lineWidth = 1.5;
+                                    c.stroke();
+                                }
+                            });
+                        });
+                        c.restore();
+                        if (chart._didRevealClip) {
+                            chart.ctx.restore();
+                            chart._didRevealClip = false;
+                        }
+                    }
+                };
+
+                chartBulanInstance = new Chart(ctx1, {
+                    type: 'line',
+                    data: {
+                        labels: bulan,
+                        datasets: [{
+                            label: 'Due (Exp)',
+                            order: 1,
+                            data: perBulanExp,
+                            borderColor: function (context) {
+                                return chartMetalStroke(context.chart, colors.gold);
+                            },
+                            backgroundColor: function (context) {
+                                return buildLineAreaGradient(context.chart, colors.gold, 0.26, 0.12, 0.04);
+                            },
+                            borderWidth: isMobile ? 2.6 : 3,
+                            borderCapStyle: 'round',
+                            borderJoinStyle: 'round',
+                            /* Titik hollow: isi mengikuti permukaan kartu, tepi emas. Bulan nol tidak diberi titik. */
+                            pointRadius: function (context) {
+                                if (context.chart._activeExpMonthIdx === context.dataIndex) return isMobile ? 5 : 6;
+                                return (Number(context.raw) || 0) > 0 ? (isMobile ? 2.6 : 3.2) : 0;
+                            },
+                            pointBackgroundColor: function (context) {
+                                var ui = context.chart._uiColors || colors;
+                                return context.chart._activeExpMonthIdx === context.dataIndex ? ui.green : ui.surface1;
+                            },
+                            pointBorderColor: function (context) {
+                                var ui = context.chart._uiColors || colors;
+                                return context.chart._activeExpMonthIdx === context.dataIndex ? ui.text : ui.gold;
+                            },
+                            pointBorderWidth: function (context) {
+                                return context.chart._activeExpMonthIdx === context.dataIndex ? 2 : 1.7;
+                            },
+                            pointHoverRadius: isTouchUI ? 6 : 7,
+                            pointHoverBackgroundColor: colors.gold,
+                            pointHoverBorderColor: colors.text,
+                            pointHoverBorderWidth: 2,
+                            fill: 'origin',
+                            tension: 0.4
+                        }, {
+                            label: 'Calibrated',
+                            order: 2,
+                            data: perBulanCal,
+                            borderColor: colorWithAlpha(colors.green, 0.7),
+                            backgroundColor: function (context) {
+                                return buildLineAreaGradient(context.chart, colors.green, 0.13, 0.065, 0.025);
+                            },
+                            borderWidth: isMobile ? 1.3 : 1.6,
+                            borderCapStyle: 'round',
+                            borderJoinStyle: 'round',
+                            pointBackgroundColor: colors.surface1,
+                            pointBorderColor: colors.green,
+                            pointBorderWidth: 1.4,
+                            pointRadius: function (context) {
+                                return (Number(context.raw) || 0) > 0 ? (isMobile ? 1.8 : 2.4) : 0;
+                            },
+                            pointHoverRadius: isTouchUI ? 5.5 : 6.2,
+                            pointHoverBackgroundColor: colors.green,
+                            pointHoverBorderColor: colors.text,
+                            pointHoverBorderWidth: 2,
+                            fill: 'origin',
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        layout: {
+                            padding: { top: 8, right: 10, left: 4, bottom: 0 }
+                        },
+                        events: chartEvents,
+                        animation: {
+                            duration: animDur,
+                            easing: 'easeOutQuart',
+                            onProgress: function (anim) {
+                                var ch = anim.chart;
+                                if (ch && ch._revealActive) {
+                                    ch._reveal = anim.numSteps > 1 ? Math.min(1, anim.currentStep / anim.numSteps) : 1;
+                                }
+                            },
+                            onComplete: function (anim) {
+                                var ch = anim.chart;
+                                if (ch) {
+                                    ch._revealActive = false;
+                                    ch._reveal = 1;
+                                }
+                            }
+                        },
+                        interaction: { mode: 'index', intersect: false },
+                        onClick: function (evt) {
+                            if (!chartBulanInstance) return;
+                            var pts = chartBulanInstance.getElementsAtEventForMode(evt, 'index', { intersect: false }, true);
+                            if (pts && pts.length > 0) filterByExpMonthIndex(pts[0].index);
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grace: '10%',
+                                border: { display: false },
+                                ticks: {
+                                    color: colors.muted,
+                                    font: { family: CHART_FONT_MONO, size: isMobile ? 9 : 10 },
+                                    precision: 0,
+                                    maxTicksLimit: 5,
+                                    padding: 8
+                                },
+                                grid: {
+                                    color: gridColor,
+                                    drawBorder: false,
+                                    drawTicks: false,
+                                    tickLength: 0,
+                                    tickBorderDash: [2, 5]
+                                }
+                            },
+                            x: {
+                                border: { display: false },
+                                ticks: {
+                                    /* Bulan berjalan = emas tebal; bulan yang sedang difilter = hijau tebal */
+                                    color: function (context) {
+                                        var ch = context.chart;
+                                        var ui = ch._uiColors || colors;
+                                        var v = (context.tick && typeof context.tick.value === 'number') ? context.tick.value : context.index;
+                                        if (v === ch._activeExpMonthIdx) return ui.green;
+                                        return v === ch._nowIdx ? ui.gold : ui.muted;
+                                    },
+                                    font: function (context) {
+                                        var ch = context.chart;
+                                        var v = (context.tick && typeof context.tick.value === 'number') ? context.tick.value : context.index;
+                                        var on = v === ch._nowIdx || v === ch._activeExpMonthIdx;
+                                        return { family: CHART_FONT_UI, size: isMobile ? 9 : 10.5, weight: on ? '700' : '500' };
+                                    },
+                                    maxRotation: 0,
+                                    autoSkip: true,
+                                    maxTicksLimit: isMobile ? 6 : 12,
+                                    padding: 6
+                                },
+                                grid: { display: false, drawBorder: false }
+                            }
+                        },
+                        plugins: {
+                            legend: {
+                                display: true,
+                                position: 'top',
+                                align: 'end',
+                                labels: {
+                                    color: colors.muted,
+                                    font: { size: isMobile ? 9.5 : 10.5, weight: '500' },
+                                    padding: isMobile ? 8 : 12,
+                                    usePointStyle: true,
+                                    boxWidth: 7,
+                                    boxHeight: 7,
+                                    generateLabels: function (chart) {
+                                        return (chart.data.datasets || []).map(function (ds, idx) {
+                                            var sum = (ds.data || []).reduce(function (a, b) { return a + (Number(b) || 0); }, 0);
+                                            var isHidden = typeof chart.isDatasetVisible === 'function' ? !chart.isDatasetVisible(idx) : false;
+                                            return {
+                                                text: ds.label + ' (' + sum + ')',
+                                                color: colors.muted,
+                                                fontColor: colors.muted,
+                                                fillStyle: idx === 0 ? colors.gold : colors.green,
+                                                strokeStyle: idx === 0 ? colors.gold : colors.green,
+                                                lineWidth: 1.5,
+                                                hidden: isHidden,
+                                                datasetIndex: idx,
+                                                pointStyle: 'circle'
+                                            };
+                                        });
+                                    }
+                                }
+                            },
+                            tooltip: {
+                                events: chartEvents,
+                                backgroundColor: colorWithAlpha(colors.surface1, 0.97),
+                                titleColor: colors.gold,
+                                titleFont: { size: 11.5, weight: '700' },
+                                bodyColor: colors.text,
+                                bodyFont: { size: 11.5, weight: '600' },
+                                footerColor: colors.muted,
+                                footerFont: { size: 10, weight: '500' },
+                                borderColor: colorWithAlpha(colors.gold, 0.38),
+                                borderWidth: 1,
+                                cornerRadius: 10,
+                                padding: { top: 9, right: 12, bottom: 9, left: 12 },
+                                titleMarginBottom: 6,
+                                bodySpacing: 5,
+                                footerMarginTop: 8,
+                                caretSize: 5,
+                                caretPadding: 8,
+                                boxPadding: 5,
+                                usePointStyle: true,
+                                displayColors: true,
+                                callbacks: {
+                                    title: function (items) {
+                                        if (!items || !items.length) return '';
+                                        var idx = items[0].dataIndex;
+                                        return bulanFull[idx] || items[0].label;
+                                    },
+                                    label: function (context) {
+                                        return ' ' + context.dataset.label + ': ' + context.parsed.y + ' Inst';
+                                    },
+                                    labelColor: function (context) {
+                                        var col = context.datasetIndex === 0 ? colors.gold : colors.green;
+                                        return { borderColor: col, backgroundColor: col, borderWidth: 0 };
+                                    },
+                                    footer: function () {
+                                        return 'Tap/click point to filter Due (Exp) month';
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    plugins: [lineEffectsPlugin]
+                });
+                chartBulanInstance._calData = perBulanCal;
+                chartBulanInstance._uiColors = colors;
+                chartBulanInstance._activeExpMonthIdx = activeExpMonthIdx;
+                chartBulanInstance._nowIdx = nowMonthIdx;
+            }
+        } catch (e) { console.error('Line chart error:', e); }
+    }
+
+    var pr = 0, un = 0;
+    sourceData.forEach(function (i) { if (hasCalWO(i)) pr++; else un++; });
+    var totalWO = pr + un;
+    var pctWO = totalWO > 0 ? Math.round((pr / totalWO) * 100) : 0;
+    /* Ujung cincin dibulatkan hanya bila busur emas cukup panjang untuk dua ujung bulat (>= 5%)
+       dan bukan lingkaran penuh; di luar itu ujung dibiarkan lurus agar bentuknya selalu bersih. */
+    var ringFrac = totalWO > 0 ? pr / totalWO : 0;
+    var ringRadius = (ringFrac >= 0.05 && ringFrac < 0.995) ? 7 : 0;
+
+    var ctx2 = document.getElementById('chartWO');
+    if (ctx2) {
+        try {
+            if (chartWOInstance) {
+                chartWOInstance.data.datasets[0].data = [pr, un];
+                chartWOInstance.data.datasets[0].borderRadius = ringRadius;
+                chartWOInstance._pctWO = pctWO;
+                chartWOInstance._uiColors = colors;
+                if (chartWOInstance.config && chartWOInstance.config.options && chartWOInstance.config.options.plugins && chartWOInstance.config.options.plugins.centerText) {
+                    chartWOInstance.config.options.plugins.centerText.pct = pctWO;
+                }
+                if (chartWOInstance.options && chartWOInstance.options.plugins && chartWOInstance.options.plugins.centerText) {
+                    chartWOInstance.options.plugins.centerText.pct = pctWO;
+                }
+                chartWOInstance.update(animDur ? undefined : 'none');
+            } else {
+                /* Segmen "With WO": gradien kerucut (conic) logam sepanjang busur; sisanya transparan
+                   karena jalur (track) digambar terpisah di bawahnya. */
+                var arcFill = function (context) {
+                    var chart = context.chart;
+                    var ui = chart._uiColors || colors;
+                    if (context.dataIndex !== 0) return 'rgba(0, 0, 0, 0)';
+                    var area = chart.chartArea;
+                    if (!area) return ui.gold;
+                    var vals = chart.data.datasets[0].data;
+                    var v0 = Number(vals[0]) || 0;
+                    var tot = v0 + (Number(vals[1]) || 0);
+                    var frac = tot > 0 ? Math.min(1, Math.max(0.02, v0 / tot)) : 1;
+                    var cx = (area.left + area.right) / 2;
+                    var cy = (area.top + area.bottom) / 2;
+                    var cc = chart.ctx;
+                    try {
+                        if (typeof cc.createConicGradient === 'function' && isFinite(cx) && isFinite(cy)) {
+                            var cg = cc.createConicGradient(-Math.PI / 2, cx, cy);
+                            if (frac >= 0.985) {
+                                /* Lingkaran hampir/tepat penuh: warna awal = warna akhir agar tidak ada sambungan di jam 12 */
+                                cg.addColorStop(0, ui.gold);
+                                cg.addColorStop(0.5, chartLighten(ui.gold, 0.30));
+                                cg.addColorStop(1, ui.gold);
+                            } else {
+                                cg.addColorStop(0, chartDarken(ui.gold, 0.12));
+                                cg.addColorStop(frac * 0.55, chartLighten(ui.gold, 0.30));
+                                cg.addColorStop(frac, ui.gold);
+                                cg.addColorStop(1, ui.gold);
+                            }
+                            return cg;
+                        }
+                    } catch { /* gunakan cadangan di bawah */ }
+                    var lg = cc.createLinearGradient(area.left, area.top, area.right, area.bottom);
+                    lg.addColorStop(0, chartLighten(ui.gold, 0.28));
+                    lg.addColorStop(1, chartDarken(ui.gold, 0.12));
+                    return lg;
+                };
+
+                var ringPlugin = {
+                    id: 'ringPlugin',
+                    beforeInit: function (chart) { chart._uiColors = colors; },
+                    /* Jalur cincin penuh di bawah segmen emas */
+                    beforeDatasetsDraw: function (chart) {
+                        var ui = chart._uiColors || colors;
+                        var meta = chart.getDatasetMeta(0);
+                        var arc = meta && meta.data && meta.data[0];
+                        if (!arc) return;
+                        var g = arc.getProps(['x', 'y', 'innerRadius', 'outerRadius']);
+                        if (!isFinite(g.x) || !isFinite(g.y) || !(g.outerRadius > 0) || !(g.innerRadius >= 0)) return;
+                        var c = chart.ctx;
+                        c.save();
+                        c.beginPath();
+                        c.arc(g.x, g.y, g.outerRadius, 0, Math.PI * 2, false);
+                        c.arc(g.x, g.y, g.innerRadius, 0, Math.PI * 2, true);
+                        c.closePath();
+                        c.fillStyle = colorWithAlpha(ui.muted, 0.15);
+                        c.fill();
+                        c.restore();
+                    },
+                    /* Cahaya halus di sekeliling busur emas (segmen kedua transparan sehingga tidak ikut bersinar) */
+                    beforeDatasetDraw: function (chart, args) {
+                        if (args.index !== 0) return;
+                        var ui = chart._uiColors || colors;
+                        var c = chart.ctx;
+                        c.save();
+                        c.shadowColor = colorWithAlpha(ui.gold, 0.42);
+                        c.shadowBlur = 14 * (chart.currentDevicePixelRatio || 1);
+                        chart._ringGlowActive = true;
+                    },
+                    afterDatasetDraw: function (chart, args) {
+                        if (args.index === 0 && chart._ringGlowActive) {
+                            chart.ctx.restore();
+                            chart._ringGlowActive = false;
+                        }
+                    }
+                };
+
+                var centerTextPlugin = {
+                    id: 'centerTextPlugin',
+                    afterDraw: function (chart) {
+                        var ui = chart._uiColors || colors;
+                        var c = chart.ctx;
+                        var area = chart.chartArea;
+                        var cx = area ? (area.left + area.right) / 2 : chart.width / 2;
+                        var cy = area ? (area.top + area.bottom) / 2 : chart.height / 2;
+                        var d = chart.data.datasets[0].data;
+                        var a0 = Number(d[0]) || 0;
+                        var a1 = Number(d[1]) || 0;
+                        var tot = a0 + a1;
+                        var pctCfg = chart.options && chart.options.plugins && chart.options.plugins.centerText;
+                        var pctVal = typeof chart._pctWO === 'number'
+                            ? chart._pctWO
+                            : (pctCfg && typeof pctCfg.pct === 'number' ? pctCfg.pct : 0);
+                        var act = chart.getActiveElements ? chart.getActiveElements() : [];
+                        var hi = (act && act.length) ? act[0].index : -1;
+
+                        /* Teks tengah: ringkasan persen; saat segmen disorot, tampilkan jumlah segmen itu */
+                        var big, unit = '', label, sub, labelCol = ui.gold;
+                        if (hi === 0 || hi === 1) {
+                            var hv = hi === 0 ? a0 : a1;
+                            big = String(hv);
+                            label = hi === 0 ? 'WITH WO' : 'NO WO';
+                            labelCol = hi === 0 ? ui.gold : ui.muted;
+                            sub = (tot > 0 ? Math.round((hv / tot) * 100) : 0) + '% of ' + tot;
+                        } else {
+                            big = String(Math.round(pctVal));
+                            unit = '%';
+                            label = 'WITH WO';
+                            sub = a0 + ' of ' + tot + ' Inst';
+                        }
+
+                        var bigPx = isMobile ? 24 : 28;
+                        var unitPx = isMobile ? 12 : 14;
+                        var holeR = area ? Math.min(area.right - area.left, area.bottom - area.top) / 2 * 0.8 : 60;
+                        c.save();
+                        c.textBaseline = 'middle';
+                        c.textAlign = 'left';
+                        c.font = '800 ' + bigPx + 'px ' + CHART_FONT_UI;
+                        var wBig = c.measureText(big).width;
+                        c.font = '700 ' + unitPx + 'px ' + CHART_FONT_UI;
+                        var wUnit = unit ? c.measureText(unit).width + 1 : 0;
+                        var x0 = cx - (wBig + wUnit) / 2;
+                        var yBig = cy - (holeR < 46 ? 4 : 9);
+
+                        c.font = '800 ' + bigPx + 'px ' + CHART_FONT_UI;
+                        c.fillStyle = ui.text;
+                        c.fillText(big, x0, yBig);
+                        if (unit) {
+                            c.font = '700 ' + unitPx + 'px ' + CHART_FONT_UI;
+                            c.fillStyle = ui.muted;
+                            c.fillText(unit, x0 + wBig + 1, yBig - bigPx * 0.17);
+                        }
+
+                        c.textAlign = 'center';
+                        if ('letterSpacing' in c) c.letterSpacing = '1.4px';
+                        c.font = '700 9.5px ' + CHART_FONT_UI;
+                        c.fillStyle = labelCol;
+                        c.fillText(label, cx, yBig + bigPx * 0.62 + 4);
+                        if (holeR >= 46) {
+                            if ('letterSpacing' in c) c.letterSpacing = '0.3px';
+                            c.font = '600 10px ' + CHART_FONT_UI;
+                            c.fillStyle = ui.muted;
+                            c.fillText(sub, cx, yBig + bigPx * 0.62 + 19);
+                        }
+                        c.restore();
+                    }
+                };
+                chartWOInstance = new Chart(ctx2, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['With WO', 'Without WO'],
+                        datasets: [{
+                            data: [pr, un],
+                            backgroundColor: arcFill,
+                            hoverBackgroundColor: arcFill,
+                            borderWidth: 0,
+                            hoverBorderWidth: 0,
+                            borderRadius: ringRadius,
+                            hoverOffset: isTouchUI ? 0 : 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        events: chartEvents,
+                        cutout: '80%',
+                        animation: {
+                            animateScale: !prefersReducedMotion(),
+                            animateRotate: !prefersReducedMotion(),
+                            duration: animDur
+                        },
+                        plugins: {
+                            centerText: { pct: pctWO },
+                            tooltip: { enabled: false },
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    color: colors.muted,
+                                    font: { size: isMobile ? 10 : 11, weight: '500' },
+                                    padding: 12,
+                                    usePointStyle: true,
+                                    boxWidth: 7,
+                                    boxHeight: 7,
+                                    generateLabels: function (chart) {
+                                        var data = chart.data;
+                                        if (data.labels.length && data.datasets.length) {
+                                            return data.labels.map(function (label, idx) {
+                                                var meta = chart.getDatasetMeta(0);
+                                                var ds = data.datasets[0];
+                                                var arc = meta.data[idx];
+                                                var isHidden = typeof chart.getDataVisibility === 'function'
+                                                    ? !chart.getDataVisibility(idx)
+                                                    : !!(arc && arc.hidden);
+                                                var swatch = idx === 0 ? colors.gold : colorWithAlpha(colors.muted, 0.4);
+                                                return {
+                                                    text: label + ' (' + ds.data[idx] + ')',
+                                                    color: colors.muted,
+                                                    fontColor: colors.muted,
+                                                    fillStyle: swatch,
+                                                    strokeStyle: swatch,
+                                                    lineWidth: 1,
+                                                    hidden: isNaN(ds.data[idx]) || isHidden,
+                                                    index: idx,
+                                                    pointStyle: 'circle'
+                                                };
+                                            });
+                                        }
+                                        return [];
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    plugins: [ringPlugin, centerTextPlugin]
+                });
+                chartWOInstance._pctWO = pctWO;
+                chartWOInstance._uiColors = colors;
+            }
+        } catch (e) { console.error('Donut chart error:', e); }
+    }
+}
+
+/* ==========================================================
+   FILTER & DROPDOWN OPTION BUILDERS
+   ========================================================== */
+function updateFilterOptions() {
+    var blSet = new Set(), expSet = new Set(), thSet = new Set();
+    allData.forEach(function (i) {
+        if (i.tglCal) {
+            var d = parseItemLocalDate(i.tglCal);
+            if (d) {
+                thSet.add(d.getFullYear().toString());
+                blSet.add(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
+            }
+        }
+        if (i.tglExp) {
+            var de = parseItemLocalDate(i.tglExp);
+            if (de) expSet.add(de.getFullYear() + '-' + String(de.getMonth() + 1).padStart(2, '0'));
+        }
+    });
+    var bl = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    var s = document.getElementById('fBulanCal');
+    if (s) {
+        var currentBulan = s.value;
+        s.innerHTML = '<option value="">Cal Month</option>';
+        Array.from(blSet).sort().reverse().forEach(function (v) {
+            var p = v.split('-');
+            s.innerHTML += '<option value="' + v + '">' + bl[parseInt(p[1], 10) - 1] + ' ' + p[0] + '</option>';
+        });
+        s.value = currentBulan;
+    }
+
+    var expSel = document.getElementById('fBulanExp');
+    if (expSel) {
+        var currentExp = expSel.value;
+        expSel.innerHTML = '<option value="">Exp Month</option>';
+        Array.from(expSet).sort().forEach(function (v) {
+            var p = v.split('-');
+            expSel.innerHTML += '<option value="' + v + '">' + bl[parseInt(p[1], 10) - 1] + ' ' + p[0] + '</option>';
+        });
+        if (currentExp && currentExp.indexOf('m:') === 0) {
+            var mIdx = parseInt(currentExp.slice(2), 10) - 1;
+            if (mIdx >= 0 && mIdx <= 11) {
+                var dyn = document.createElement('option');
+                dyn.value = currentExp;
+                dyn.textContent = bl[mIdx] + ' (All Years)';
+                expSel.appendChild(dyn);
+            }
+        }
+        expSel.value = currentExp;
+    }
+
+    var sTh = document.getElementById('fTahun');
+    if (sTh) {
+        var currentTahun = sTh.value;
+        sTh.innerHTML = '<option value="">All Years</option>';
+        Array.from(thSet).sort().reverse().forEach(function (v) {
+            sTh.innerHTML += '<option value="' + v + '">' + v + '</option>';
+        });
+        sTh.value = currentTahun;
+    }
+}
+
+function loadDropdownOptions() {
+    var deptSet = new Set(), secSet = new Set();
+    allData.forEach(function (i) {
+        if (i.deptPlant) deptSet.add(i.deptPlant);
+        if (i.section) secSet.add(i.section);
+    });
+    var deptSel = document.getElementById('mDeptPlantSelect');
+    if (deptSel) {
+        deptSel.innerHTML = '<option value="">-- Select or type below --</option>';
+        Array.from(deptSet).sort().forEach(function (v) {
+            deptSel.innerHTML += '<option value="' + escHTML(v) + '">' + escHTML(v) + '</option>';
+        });
+    }
+    var secSel = document.getElementById('mSectionSelect');
+    if (secSel) {
+        secSel.innerHTML = '<option value="">-- Select or type below --</option>';
+        Array.from(secSet).sort().forEach(function (v) {
+            secSel.innerHTML += '<option value="' + escHTML(v) + '">' + escHTML(v) + '</option>';
+        });
+    }
+}
+
+function renderMobileList(listId, filterKey, dataArray, emptyMsg) {
+    var list = document.getElementById(listId);
+    if (!list) return;
+    if (!dataArray || dataArray.length === 0) {
+        list.innerHTML = '<div style="color:var(--text-muted);font-size:11.5px;padding:10px;text-align:center;font-style:italic">' + escHTML(emptyMsg) + '</div>';
+        return;
+    }
+    var html = '';
+    dataArray.forEach(function (v) {
+        var isChecked = (filterCheckboxes[filterKey] && filterCheckboxes[filterKey][v]) ? 'checked' : '';
+        html += '<label class="multi-cb">'
+            + '<input type="checkbox" data-filter-mob="' + filterKey + '" data-val="' + escHTML(v) + '" ' + isChecked + '>'
+            + '<span>' + escHTML(v) + '</span>'
+            + '</label>';
+    });
+    list.innerHTML = html;
+}
+
+function loadMobileDeptOptions() {
+    var deptSet = new Set();
+    allData.forEach(function (i) { if (i.deptPlant) deptSet.add(i.deptPlant); });
+    renderMobileList('mobileDeptList', 'fDeptPlant', Array.from(deptSet).sort(), 'No Dept/Plant data');
+}
+
+function loadMobileSectionOptions() {
+    renderMobileList('mobileSectionList', 'fSection', getAvailableSections(), 'No sections for selected Dept');
+}
+
+function loadMobileSiteOptions() {
+    var siteSet = new Set();
+    allData.forEach(function (i) { if (i.site) siteSet.add(i.site); });
+    renderMobileList('mobileSiteList', 'fSite', Array.from(siteSet).sort(), 'No Site data');
+}
+
+/* ==========================================================
+   FORM & CRUD
+   ========================================================== */
+function isiDeptPlant() {
+    var v = fVal('mDeptPlantSelect');
+    if (v) setFVal('mDeptPlant', v);
+}
+
+function isiSection() {
+    var v = fVal('mSectionSelect');
+    if (v) setFVal('mSection', v);
+}
+
+function isiRemarks() {
+    var quick = fVal('mKetQuick');
+    var input = document.getElementById('mKet');
+    if (!input) return;
+    if (quick === 'Custom...') { input.value = ''; input.focus(); }
+    else if (quick !== '') { input.value = quick; }
+}
+
+function validateCalDateField(showError) {
+    var inp = document.getElementById('mTglCal');
+    var err = document.getElementById('mTglCalErr');
+    if (!inp) return true;
+    var raw = inp.value.trim();
+    if (!raw) { if (err) err.textContent = ''; return true; }
+    var parsed = parseDate(raw);
+    if (!parsed) {
+        if (showError && err) err.textContent = 'Invalid date format. Use DD/MM/YYYY.';
         return false;
     }
+    if (err) err.textContent = '';
+    return true;
+}
 
-    function calcUpdateFinalPV(mA, lrv, urv, unit, fmMode) {
-        const pvData = calcComputePV(mA, lrv, urv, fmMode);
-        if (!pvData.valid) {
-            calcEl.pvVal.innerText = 'COMP ERR';
-            calcEl.pvVal.style.color = 'var(--red)';
-            calcEl.pvUnit.innerText = '';
-            calcEl.pctDisplay.textContent = pvData.reason;
-            calcHideDpInfo();
-            calcUpdateGlobalDiagnostics(null);
-            calcResetProgressBars();
-            return pvData.dpPct;
+function computeExpiry(oldItem, tglCal, period) {
+    if (oldItem && parseDate(oldItem.tglCal) === tglCal && (!tglCal || getPeriod(oldItem) === period)) {
+        var stored = parseDate(oldItem.tglExp);
+        if (stored) return stored;
+    }
+    var d = ymdToLocalDate(tglCal);
+    return d ? localDateToYMD(addMonthsClamped(d, period)) : '';
+}
+
+function hitungExpired() {
+    var raw = fVal('mTglCal').trim();
+    var c = parseDate(raw);
+    var p = parseInt(fVal('mPeriod'), 10);
+    if ((raw && !c) || !p) { setFVal('mTglExp', ''); return; }
+    var eid = fVal('editId');
+    var oldItem = eid ? allData.find(function (x) { return x.id === eid; }) : null;
+    setFVal('mTglExp', ymdToDMY(computeExpiry(oldItem, c, p)));
+}
+
+function readRangeFromForm() {
+    var minEl = document.getElementById('mCalRangeMin');
+    var maxEl = document.getElementById('mCalRangeMax');
+    if (minEl || maxEl) {
+        return formatCalRangeText(minEl ? minEl.value : '', maxEl ? maxEl.value : '');
+    }
+    return sanitizeInput(fVal('mCalRange'));
+}
+
+function getFormRangeBounds() {
+    var minEl = document.getElementById('mCalRangeMin');
+    var maxEl = document.getElementById('mCalRangeMax');
+    var minRaw, maxRaw;
+    if (minEl || maxEl) {
+        minRaw = minEl ? minEl.value : '';
+        maxRaw = maxEl ? maxEl.value : '';
+    } else {
+        var parsed = parseCalRangeText(fVal('mCalRange'));
+        minRaw = parsed.min;
+        maxRaw = parsed.max;
+    }
+    var min = parseNumInput(minRaw);
+    var max = parseNumInput(maxRaw);
+    var valid = !isNaN(min) && !isNaN(max) && max !== min;
+    return { min: min, max: max, span: valid ? (max - min) : 0, valid: valid };
+}
+
+function setCalResultSwitch(isOn, focusInput) {
+    var btn = document.getElementById('btnToggleCalResult');
+    var panel = document.getElementById('calResPanel');
+    var hdr = document.getElementById('calSwitchHdr');
+    var badge = document.getElementById('calSwitchStatus');
+    var on = !!isOn;
+    if (btn) {
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    if (panel) panel.style.display = on ? 'block' : 'none';
+    if (hdr) hdr.classList.toggle('is-collapsed', !on);
+    if (badge && !on) {
+        badge.textContent = 'OFF';
+        badge.className = 'cal-switch-badge';
+    } else if (on) {
+        updateCalPointsCalc();
+        if (focusInput) {
+            var rEl = document.getElementById('mCalRangeMin') || document.getElementById('mCalRange');
+            if (rEl) setTimeout(function () { try { rEl.focus(); } catch { /* abaikan */ } }, 40);
         }
+    }
+}
 
-        const dispUnit = (pvData.iso && pvData.iso.mode === 'abs') ? pvData.iso.outLabel : unit;
-        calcEl.pvVal.innerText = pvData.result.toFixed(2);
-        calcEl.pvUnit.innerText = dispUnit;
+function addCalPointRowHTML(pt) {
+    var p = pt || {};
+    var inpAuto = p._inpAuto ? ' data-auto="1"' : '';
+    var tgtAuto = p._tgtAuto ? ' data-auto="1"' : '';
+    return '<tr>'
+        + '<td><input type="text" data-cfield="inp"' + inpAuto + ' value="' + escHTML(strVal(p.inp)) + '" placeholder="%" autocomplete="off"></td>'
+        + '<td><input type="text" data-cfield="target"' + tgtAuto + ' value="' + escHTML(strVal(p.target)) + '" placeholder="Target" inputmode="decimal" autocomplete="off"></td>'
+        + '<td><input type="text" data-cfield="actual" value="' + escHTML(strVal(p.actual)) + '" placeholder="Actual" inputmode="decimal" autocomplete="off"></td>'
+        + '<td class="v-err-cell">-</td>'
+        + '<td class="v-st-cell">-</td>'
+        + '<td><button type="button" class="btn-verif-del-row" title="Remove point">&times;</button></td>'
+        + '</tr>';
+}
 
-        const progressLinear = document.getElementById('progressLinear');
-        const progressFlow = document.getElementById('progressFlow');
-        const clampedPct = calcClamp(pvData.dpPct, 0, 1);
-
-        if (isFlowMode(fmMode)) {
-            if (progressLinear) progressLinear.style.display = 'none';
-            if (progressFlow) progressFlow.style.display = 'block';
-
-            const dpBar = document.getElementById('dpProgressBar');
-            const flowBar = document.getElementById('flowProgressBar');
-            const dpPctEl = document.getElementById('dpPctDisplay');
-            const flowPctEl = document.getElementById('flowPctDisplay');
-            const lfcTag = pvData.lfcActive ? (pvData.lfcMode === 'linear' ? ' (LFC-Lin)' : ' (LFC)') : '';
-
-            if (pvData.isBiDir) {
-                const dpShown = calcClamp(pvData.dpNorm, -1, 1) * 100;
-                const flwShown = calcClamp(pvData.flowPct, -1, 1) * 100;
-                calcSetBarSpan(dpBar, pvData.dpNorm, true);
-                calcSetBarSpan(flowBar, pvData.flowPct, true);
-                if (dpPctEl) dpPctEl.textContent = (dpShown > 0 ? '+' : '') + dpShown.toFixed(0) + '%';
-                if (flowPctEl) flowPctEl.textContent = (flwShown > 0 ? '+' : '') + flwShown.toFixed(0) + '%';
-                calcEl.pctDisplay.textContent =
-                    `DP: ${pvData.dpNorm > 0 ? '+' : ''}${(pvData.dpNorm * 100).toFixed(1)}% | ` +
-                    `Flow: ${pvData.flowPct > 0 ? '+' : ''}${(pvData.flowPct * 100).toFixed(1)}%${lfcTag}`;
+function refreshCalPointPlaceholders() {
+    var rows = document.querySelectorAll('#calPtsBody tr');
+    var total = rows.length;
+    var bounds = getFormRangeBounds();
+    rows.forEach(function (tr, idx) {
+        var inpEl = tr.querySelector('[data-cfield="inp"]');
+        var tgtEl = tr.querySelector('[data-cfield="target"]');
+        var ratio = total > 1 ? (idx / (total - 1)) : 0;
+        if (inpEl) {
+            inpEl.placeholder = total > 0 ? (fmtNum(parseFloat((ratio * 100).toFixed(2))) + '%') : '%';
+        }
+        if (tgtEl) {
+            if (bounds.valid && total > 0) {
+                tgtEl.placeholder = fmtNum(parseFloat((bounds.min + ratio * bounds.span).toFixed(4)));
             } else {
-                const flowPctVal = calcClamp(pvData.flowPct, 0, 1);
-                calcSetBarSpan(dpBar, clampedPct, false);
-                calcSetBarSpan(flowBar, flowPctVal, false);
-                if (dpPctEl) dpPctEl.textContent = (clampedPct * 100).toFixed(0) + '%';
-                if (flowPctEl) flowPctEl.textContent = (flowPctVal * 100).toFixed(0) + '%';
-                calcEl.pctDisplay.textContent =
-                    `DP: ${(pvData.dpPct * 100).toFixed(1)}% | Flow: ${(pvData.flowPct * 100).toFixed(1)}%${lfcTag}`;
+                tgtEl.placeholder = 'Target';
             }
-        } else {
-            if (progressLinear) progressLinear.style.display = 'block';
-            if (progressFlow) progressFlow.style.display = 'none';
-            calcSetBarSpan(document.getElementById('progressBar'), clampedPct, false);
-            calcEl.pctDisplay.textContent = (pvData.dpPct * 100).toFixed(1) + '%';
         }
+    });
+}
 
-        calcUpdateAoFlow(pvData.result, lrv, urv, fmMode);
-        calcUpdateGlobalDiagnostics(pvData);
+function syncCalPointsLinear(source, targetTr) {
+    var bounds = getFormRangeBounds();
 
-        const dpShowMode = calc$('dpShowMode')?.value || 'off';
-        if (fmMode !== 'ln' && dpShowMode === 'on') {
-            const dpRng = calcGetDpRange(pvData.isBiDir);
-            const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
-            if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
-            // ACTUAL DP sudah tampil di kolom simulasi -> jangan ulang nilai DP mentah, sisakan ringkasan faktor
-            const hideRawDp = !!calcEl.actualDPbox && calcEl.actualDPbox.style.display !== 'none';
-            if (calc$('dpRawPart')) calc$('dpRawPart').style.display = hideRawDp ? 'none' : '';
-            if (calc$('cfInfoText')) calc$('cfInfoText').style.marginLeft = hideRawDp ? '0' : '';
-            if (calc$('dpVal')) calc$('dpVal').innerText = dpActualInfo.toFixed(2);
-            if (calc$('dpUnitDisplay')) calc$('dpUnitDisplay').innerText = dpRng.unit;
-            if (calc$('cfInfoText')) {
-                const lfcNote = pvData.lfcActive ? ' · LFC' : '';
-                if (pvData.ejx) {
-                    const e = pvData.ejx;
-                    const yNote = Math.abs(e.yFactor - 1) > 1e-5 ? ' · Y:' + e.yFactor.toFixed(4) : '';
-                    const zNote = Math.abs(e.zAct - 1) > 1e-4 ? ' · Zf:' + e.zAct.toFixed(4) : '';
-                    const ffNote = Math.abs(e.ffFactor - 1) > 1e-4 ? ' · FF:×' + e.ffFactor.toFixed(4) : '';
-                    calc$('cfInfoText').innerText = `(EJX-MV C:${e.cFixed}${yNote}${zNote}${ffNote}${lfcNote})`;
-                } else if (pvData.iso) {
-                    const iso = pvData.iso;
-                    calc$('cfInfoText').innerText = `(ISO 5167 Cd:${iso.Cd.toFixed(4)} · Y:${iso.Y.toFixed(4)} · ρ:${iso.rhoF.toFixed(3)} · Re:${Math.round(iso.ReD).toLocaleString()}${lfcNote})`;
-                } else {
-                    calc$('cfInfoText').innerText = `(CF: ×${pvData.cf.toFixed(4)}${lfcNote})`;
+    function applyRow(tr) {
+        if (!tr) return;
+        var inpEl = tr.querySelector('[data-cfield="inp"]');
+        var tgtEl = tr.querySelector('[data-cfield="target"]');
+        if (!inpEl || !tgtEl) return;
+
+        if (source === 'target') {
+            delete tgtEl.dataset.auto;
+            var tRaw = tgtEl.value.trim();
+            if (!tRaw) {
+                if (inpEl.dataset.auto === '1') {
+                    inpEl.value = '';
+                    delete inpEl.dataset.auto;
+                }
+                return;
+            }
+            if (bounds.valid && (inpEl.value.trim() === '' || inpEl.dataset.auto === '1')) {
+                var tNum = parseNumInput(tRaw);
+                if (!isNaN(tNum)) {
+                    var pct = ((tNum - bounds.min) / bounds.span) * 100;
+                    inpEl.value = fmtNum(parseFloat(pct.toFixed(2))) + '%';
+                    inpEl.dataset.auto = '1';
                 }
             }
-        } else if (calc$('dpInfoLine')) {
-            calc$('dpInfoLine').style.display = 'none';
-        }
-
-        return pvData.dpPct;
-    }
-
-    function calcFormatPlcPvStep(pvData, lrv, urv, unit, fmMode) {
-        if (!pvData || !pvData.valid || isNaN(pvData.result)) return '';
-        const span = fmtNum(urv - lrv);
-        const unitSafe = escapeHtml(unit);
-        const pvPrefix = isReverseMa() ? 'PV (Rev):' : 'PV:';
-        const lfcTag = pvData.lfcActive ? (pvData.lfcMode === 'linear' ? ' (LFC-Lin)' : ' (LFC)') : '';
-
-        if (pvData.ejx) {
-            return `${pvPrefix} ${ejxFormulaText(pvData.ejx, pvData.isBiDir)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-        }
-        if (pvData.iso) {
-            const iso = pvData.iso;
-            return `${pvPrefix} ISO 5167 (Cd=${iso.Cd.toFixed(4)}, E=${iso.E.toFixed(3)}, Y=${iso.Y.toFixed(4)}, ρ=${iso.rhoF.toFixed(3)}, ΔP=${Math.abs(iso.dpActual).toFixed(2)} ${escapeHtml(iso.dpUnit)}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-        }
-        if (fmMode === 'ln') {
-            const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
-            if (lrv === 0) return `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
-            return `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.dpPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
-        }
-        if (pvData.isBiDir) {
-            const dpSignedStr = `${pvData.dpNorm < 0 ? '-' : ''}√${(Math.abs(pvData.dpNorm) * 100).toFixed(2)}%`;
-            const cfTxt = Math.abs(pvData.cf - 1) > 1e-4 ? ` × ${pvData.cf.toFixed(4)}` : '';
-            if (lrv < 0 && urv > 0) {
-                const refLim = pvData.flowPct >= 0 ? urv : Math.abs(lrv);
-                return `${pvPrefix} ${dpSignedStr} × ${refLim}${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+        } else if (source === 'inp') {
+            delete inpEl.dataset.auto;
+            var iRaw = inpEl.value.trim();
+            if (!iRaw) {
+                if (tgtEl.dataset.auto === '1') {
+                    tgtEl.value = '';
+                    delete tgtEl.dataset.auto;
+                }
+                return;
             }
-            return `${pvPrefix} (${fmtNum((lrv + urv) / 2)} + ${dpSignedStr}×${fmtNum(span / 2)})${cfTxt} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-        }
-        const dpPctStr = (Math.max(0, pvData.dpNorm) * 100).toFixed(2) + '%';
-        if (Math.abs(pvData.cf - 1) > 1e-4) {
-            return `${pvPrefix} (${lrv} + √${dpPctStr}×${span}) × ${pvData.cf.toFixed(4)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-        }
-        if (lrv === 0) {
-            return `${pvPrefix} 0 + (√${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-        }
-        return `${pvPrefix} ${lrv} + (√${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.flowPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
-    }
-
-    function calcUpdatePLCRegister(pctElecUncapped) {
-        const pbVal = calc$('pb').value;
-        const plcRangeEl = document.getElementById('plcRangeDisplay');
-        if (pbVal === 'hi') return;
-
-        const isSiemens = pbVal === '27648';
-        const usedPct = isSiemens
-            ? calcClamp(pctElecUncapped, CALC_SIEMENS_UNDER / CALC_SIEMENS_MAX, CALC_SIEMENS_OVER / CALC_SIEMENS_MAX)
-            : calcClamp(pctElecUncapped, 0, 1);
-        const pctText = (usedPct * 100).toFixed(2) + '%';
-        const elecPctText = (pctElecUncapped * 100).toFixed(2) + '%';
-        const mAVal = CALC_MA_MIN + pctElecUncapped * CALC_MA_SPAN;
-
-        let clampTag = usedPct !== pctElecUncapped ? ' (clamp)' : '';
-        if (isSiemens && usedPct < 0) clampTag += ' (under-range)';
-        if (isSiemens && usedPct > 1) clampTag += ' (over-range)';
-
-        let reg, rangeText, step1;
-        if (pbVal === 'abraw') {
-            const spanRaw = CALC_AB_RAW_HIGH - CALC_AB_RAW_LOW;
-            reg = Math.round(CALC_AB_RAW_LOW + usedPct * spanRaw);
-            rangeText = `Range: ${CALC_AB_RAW_LOW.toLocaleString()} - ${CALC_AB_RAW_HIGH.toLocaleString()} (AB Raw)`;
-            step1 = `CNT: (${reg.toLocaleString()} - ${CALC_AB_RAW_LOW.toLocaleString()}) ÷ ${spanRaw.toLocaleString()} = ${pctText}${clampTag}`;
-        } else {
-            const maxReg = pbVal === '27648' ? CALC_SIEMENS_MAX : pbVal === '32767' ? CALC_AB_MAX : CALC_MITSUBISHI_MAX;
-            const plcName = pbVal === '27648' ? 'Siemens S7' : pbVal === '32767' ? 'Allen Bradley' : 'Mitsubishi FX';
-            reg = Math.round(usedPct * maxReg);
-            rangeText = `Range: 0 - ${maxReg.toLocaleString()} (${plcName})`;
-            step1 = `CNT: ${reg.toLocaleString()} ÷ ${maxReg.toLocaleString()} = ${pctText}${clampTag}`;
-        }
-
-        const step2 = `mA: 4 + (${elecPctText} × ${CALC_MA_SPAN}) = 4 ${fmtSignedTerm(mAVal - CALC_MA_MIN, 3)} = ${mAVal.toFixed(3)} mA`;
-
-        let step3 = '';
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        const unit = calcActiveFlowUnit();
-        const fmMode = calc$('fm').value;
-        if (isAbsPhysicsFlowActive() || (!isNaN(lrv) && !isNaN(urv) && urv > lrv)) {
-            step3 = calcFormatPlcPvStep(calcComputePV(mAVal, lrv, urv, fmMode), lrv, urv, unit, fmMode);
-        }
-
-        const steps = step3 ? `${step1}<br>${step2}<br>${step3}` : `${step1}<br>${step2}`;
-        calcEl.pr.innerHTML = `${reg.toLocaleString()} <span style="display:block;font-size:0.4em;opacity:0.8;">${pctText}</span>`;
-        if (plcRangeEl) plcRangeEl.innerHTML = `${rangeText}<div class="plc-flow-steps">${steps}</div>`;
-    }
-
-    function calcUpdateTable(lrv, urv, unit, fmMode) {
-        const absPhysics = isAbsPhysicsFlowActive();
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv))) {
-            calcEl.tb.innerHTML = '';
-            calcEl.thRaw.style.display = 'none';
-            return;
-        }
-        const smR = calc$('sm').value;
-        const comp = calcReadSensorComp();
-        const rawLabel = calcRawUnit(smR);
-        calcEl.thRaw.style.display = rawLabel ? '' : 'none';
-        calcEl.thRaw.textContent = rawLabel;
-
-        const isFlow = isFlowMode(fmMode);
-        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
-        const tablePts = isBiDir ? [-100, -50, 0, 50, 100] : CALC_TABLE_POINTS;
-        const dispUnit = calcActiveFlowUnit();
-        let html = '';
-
-        tablePts.forEach(p => {
-            const cm = calcFlowTargetToMA(p, fmMode);
-            const cr = calcComputePV(cm, lrv, urv, fmMode).result;
-            let rawCell = '';
-            if (rawLabel) {
-                const rawVal = calcSensorTempToRaw(smR, cr, comp.cjc, comp.lead);
-                rawCell = `<td class="calc-td">${isNaN(rawVal) ? '--' : rawVal.toFixed(3)}</td>`;
-            }
-            const pctLabel = isFlow ? `F${isBiDir && p > 0 ? '+' : ''}${p}%` : `${p}%`;
-            html += `<tr class="calc-tr"><td class="calc-td">${pctLabel}</td><td class="calc-td">${cm.toFixed(2)}</td><td class="calc-td">${isNaN(cr) ? 'ERR' : cr.toFixed(2) + ' ' + escapeHtml(dispUnit)}</td>${rawCell}</tr>`;
-        });
-        calcEl.tb.innerHTML = html;
-    }
-
-    function calcUpd() {
-        calcUpdMain();
-        calcSyncMaFlowHint();
-        if (flowPopupOpen) flowPopRender();
-    }
-
-    /* ---- SOURCE: mA | DP | FLOW(PV) ----
-       Semua kolom bisa diketik (fokus = jadi SOURCE); kolom lain diisi
-       otomatis dari mA (bukan disabled, jadi tetap bisa dibaca & di-copy).
-       Tombol F% / ±mA / Undo memindahkan SOURCE otomatis. */
-    function calcSrcField(mode) {
-        return mode === 'dp' ? calcEl.actualDP : mode === 'pv' ? calcEl.actualPV : calcEl.mi;
-    }
-
-    function calcSrcAvailable(mode) {
-        if (mode === 'dp') return isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
-        return true;
-    }
-
-    function calcSetSrc(mode, fromUser) {
-        if (!calcSrcAvailable(mode)) mode = 'ma';
-        const changed = mode !== calcSrcMode;
-        calcSrcMode = mode;
-        calcApplySrcUi();
-        if (fromUser) {
-            vibrate(12);
-        }
-        if (changed) calcSaveStateDebounced();
-    }
-
-    function calcApplySrcUi() {
-        const isMa = isMaMode(calc$('sm').value);
-        const isFlow = isFlowMode(calc$('fm').value);
-        if (!calcSrcAvailable(calcSrcMode)) calcSrcMode = 'ma';
-        const row = calc$('srcModeRow');
-        if (row) row.style.display = isMa ? 'flex' : 'none';
-        // Mode Flow: mA input = sinyal DP -> beri label "mA · DP" agar tidak tertukar dgn AO mA
-        const maLbl = (isMa && isFlow) ? 'mA · DP' : 'mA';
-        const miUnit = calc$('miUnitLbl');
-        if (miUnit && miUnit.textContent !== maLbl) miUnit.textContent = maLbl;
-        calcEl.mi.setAttribute('aria-label', maLbl);
-        calcEl.mi.parentElement.classList.toggle('has-dp-label', isMa && isFlow);
-        const btnDp = calc$('srcBtnDp'), btnPv = calc$('srcBtnPv');
-        if (btnDp) btnDp.style.display = isFlow ? '' : 'none';
-        if (btnPv) btnPv.textContent = isFlow ? 'FLOW' : 'PV';
-        document.querySelectorAll('#srcModeRow .calc-src-btn').forEach(b => {
-            const on = b.dataset.src === calcSrcMode;
-            b.classList.toggle('active', on);
-            b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-        [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
-            if (!el) return;
-            const derived = isMa && m !== calcSrcMode;
-            const row = el.closest('.calc-sim-row');
-            if (row) {
-                row.classList.toggle('is-derived', derived);
-                row.classList.toggle('is-src', isMa && m === calcSrcMode);
-            }
-        });
-    }
-
-    // Isi kolom turunan dengan hasil hitungan dari mA (target, bukan nilai damped)
-    function calcSyncMaFlowHint() {
-        calcApplySrcUi();
-        if (!isMaMode(calc$('sm').value)) return;
-        const fmMode = calc$('fm').value;
-        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
-        const rangeOk = isAbsPhysicsFlowActive() || (!isNaN(lrv) && !isNaN(urv) && urv > lrv);
-
-        // SOURCE = DP/FLOW: kalau range/mode berubah, mA ikut dihitung ulang dari nilai sumber
-        if (calcSrcMode !== 'ma') {
-            const srcEl = calcSrcField(calcSrcMode);
-            const srcVal = srcEl ? calcToNum(srcEl.value.trim()) : NaN;
-            let target = NaN;
-            if (!isNaN(srcVal) && document.activeElement !== srcEl) {
-                if (calcSrcMode === 'dp') {
-                    // DP hanya butuh range DP, tidak bergantung LRV/URV PV
-                    if (isFlowMode(fmMode)) {
-                        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-                        const span = dpRng.urv - dpRng.lrv;
-                        if (span > 0) target = calcClamp(calcDpPctToMa((srcVal - dpRng.lrv) / span), 2.5, 22.5);
-                    }
-                } else if (calcSrcMode === 'pv' && rangeOk) {
-                    target = calcInvertPVtoMA(srcVal, lrv, urv, fmMode);
+            if (bounds.valid && (tgtEl.value.trim() === '' || tgtEl.dataset.auto === '1')) {
+                var pctVal = parsePctInput(iRaw);
+                if (!isNaN(pctVal)) {
+                    var tVal = bounds.min + (pctVal / 100) * bounds.span;
+                    tgtEl.value = fmtNum(parseFloat(tVal.toFixed(4)));
+                    tgtEl.dataset.auto = '1';
                 }
             }
-            const cur = calcToNum(calcEl.mi.value);
-            if (isFinite(target) && (isNaN(cur) || Math.abs(target - cur) > 0.0006)) {
-                calcWriteMa(target);
-                calcDamping.refresh();
-            }
-        }
-        const mA = calcToNum(calcEl.mi.value);
-        const pvData = (!isNaN(mA) && rangeOk) ? calcComputePV(mA, lrv, urv, fmMode) : null;
-        const ok = !!pvData && pvData.valid !== false && isFinite(pvData.result);
+        } else if (source === 'range') {
+            if (!bounds.valid) return;
+            var tCur = tgtEl.value.trim();
+            var iCur = inpEl.value.trim();
+            var tIsAuto = tgtEl.dataset.auto === '1';
+            var iIsAuto = inpEl.dataset.auto === '1';
 
-        const put = (mode, text) => {
-            const el = calcSrcField(mode);
-            if (!el || document.activeElement === el) return;
-            // kolom SOURCE tidak ditimpa, kecuali kosong (mis. setelah tombol F%)
-            if (mode === calcSrcMode && el.value.trim() !== '') return;
-            if (el.value !== text) el.value = text;
-        };
-        put('pv', ok ? pvData.result.toFixed(2) : '');
-        if (isFlowMode(fmMode)) {
-            let dpText = '';
-            if (!isNaN(mA)) {
-                const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-                const dpVal = dpRng.lrv + calcMaToDpPct(mA) * (dpRng.urv - dpRng.lrv);
-                if (isFinite(dpVal)) dpText = dpVal.toFixed(2);
-            }
-            put('dp', dpText);
-        }
-    }
-
-    function initSrcMode() {
-        // Fokus pada kolom = jadikan SOURCE
-        [['ma', calcEl.mi], ['pv', calcEl.actualPV], ['dp', calcEl.actualDP]].forEach(([m, el]) => {
-            if (!el) return;
-            let maAtFocus = '';
-            el.addEventListener('focus', () => {
-                maAtFocus = calcEl.mi.value;
-                if (el.disabled) return;
-                // Kolom turunan: simpan nilai lalu kosongkan, supaya tidak ada teks yang memicu menu Copy/Paste
-                const row = el.closest('.calc-sim-row');
-                const wasDerived = !!row && row.classList.contains('is-derived');
-                if (wasDerived) el.dataset.prevVal = el.value;
-                if (calcSrcMode !== m) calcSetSrc(m);
-                if (wasDerived) el.value = '';
-            });
-            el.addEventListener('blur', () => {
-                // Ditinggal kosong: pulihkan nilai sebelum fokus
-                if ('prevVal' in el.dataset) {
-                    if (el.value.trim() === '') el.value = el.dataset.prevVal;
-                    delete el.dataset.prevVal;
+            if (tCur !== '' && !tIsAuto && (iCur === '' || iIsAuto)) {
+                var tn = parseNumInput(tCur);
+                if (!isNaN(tn)) {
+                    var p2 = ((tn - bounds.min) / bounds.span) * 100;
+                    inpEl.value = fmtNum(parseFloat(p2.toFixed(2))) + '%';
+                    inpEl.dataset.auto = '1';
                 }
-                // SOURCE dikosongkan lalu ditinggal -> pulihkan mA saat fokus (pv/dp terisi ulang dari mA)
-                if (!el.disabled && calcSrcMode === m && el.value.trim() === '' && maAtFocus !== '') {
-                    calcEl.mi.value = maAtFocus;
-                    calcDamping.refresh();
+            } else if (iCur !== '' && (tCur === '' || tIsAuto)) {
+                var pv = parsePctInput(iCur);
+                if (!isNaN(pv)) {
+                    var tv = bounds.min + (pv / 100) * bounds.span;
+                    tgtEl.value = fmtNum(parseFloat(tv.toFixed(4)));
+                    tgtEl.dataset.auto = '1';
                 }
-                // setelah keluar dari kolom, segarkan nilai turunan / mA
-                calcScheduleUpdate();
-            });
-        });
-        calcApplySrcUi();
-    }
-
-    function calcUpdMain() {
-        const mA = calcDamping.current(),
-              lrv = calcToNum(calc$('lrv').value),
-              urv = calcToNum(calc$('urv').value),
-              unit = calcActiveFlowUnit(),
-              fmMode = calc$('fm').value,
-              absPhysics = isAbsPhysicsFlowActive();
-        calcEl.actualUnitLbl.textContent = unit;
-        calcSyncEjxBenchPa(mA);
-        calcSyncUndoState();
-        calcEl.rangeError.style.display = (!absPhysics && !isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
-
-        if (isNaN(mA)) {
-            calcResetProgressBars();
-            calcHideDpInfo();
-            calcUpdateGlobalDiagnostics(null);
-            calcEl.pvVal.innerText = '---';
-            calcEl.pvUnit.innerText = '';
-            calcEl.pctDisplay.innerText = '0.0%';
-            calcEl.tb.innerHTML = '';
-            calcEl.pr.innerHTML = '0 <span style="font-size:0.4em;opacity:0.8;">0.0%</span>';
-            calcClearPlcRange();
-            calcSetLED('fault');
-            updateStickyPvHud();
-            return;
-        }
-        const namurResult = calcNamurStatus(mA);
-        if (calcUpdateNamurUI(mA, namurResult)) return;
-
-        const elecPct = (mA - CALC_MA_MIN) / CALC_MA_SPAN;
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            calcResetProgressBars();
-            calcHideDpInfo();
-            calcUpdateGlobalDiagnostics(null);
-            calcEl.pvVal.innerText = '0.00';
-            calcEl.pvUnit.innerText = unit;
-            calcEl.pctDisplay.innerText = '0.0%';
-            calcEl.tb.innerHTML = '';
-            calcUpdatePLCRegister(elecPct);
-            updateStickyPvHud();
-            return;
-        }
-        calcUpdateFinalPV(mA, lrv, urv, unit, fmMode);
-        calcUpdatePLCRegister(elecPct);
-        if (calcRefMode === 'standard') calcUpdateTable(lrv, urv, unit, fmMode);
-        updateStickyPvHud();
-        calcSaveStateDebounced();
-    }
-
-
-    /* ====================================================================
-       11. KALKULATOR - MODE & INPUT
-       ==================================================================== */
-    function calcClearActualPV() { calcEl.actualPV.value = ''; }
-    function calcClearActualDP() { if (calcEl.actualDP) calcEl.actualDP.value = ''; }
-
-    function calcSyncActualDpBox() {
-        const show = isMaMode(calc$('sm').value) && isFlowMode(calc$('fm').value);
-        if (calcEl.actualDPbox) calcEl.actualDPbox.style.display = show ? 'flex' : 'none';
-        if (calcEl.actualDpUnitLbl) {
-            calcEl.actualDpUnitLbl.textContent = calcGetDpRange(calc$('dpDir')?.value === 'bi').unit;
-        }
-    }
-
-    function calcSyncFlowBasisRow() {
-        const row = calc$('flowBasisRow');
-        if (!row) return;
-        const fm = calc$('fm')?.value;
-        const isEjxOn = fm === 'gs' && isEjxMvActive();
-        const isIsoAbs = isGlobalDpActive() && (calc$('gDpOutType')?.value || 'ratio') !== 'ratio';
-        const show = (fm === 'ol' || fm === 'dn' || (fm === 'gs' && !isEjxOn)) && !isIsoAbs;
-        row.style.display = show ? 'flex' : 'none';
-    }
-
-    // Label Design/Actual P menampilkan tipe tekanan yang benar-benar dipakai perhitungan.
-    // Mode dasar & Global DP memakai gDpPressType; EJX-MV memakai ejxPressType.
-    function calcSyncPressLabels() {
-        const pType = isEjxMvActive()
-            ? (calc$('ejxPressType')?.value || 'gauge')
-            : (calc$('gDpPressType')?.value || 'gauge');
-        const unit = pType === 'abs' ? 'bar a' : 'bar g';
-        [['pd', 'Design P'], ['pa', 'Actual P']].forEach(([id, txt]) => {
-            const lbl = document.querySelector(`label[for="${id}"]`);
-            if (lbl) lbl.textContent = `${txt} (${unit})`;
-            const inp = calc$(id);
-            if (inp && !inp.readOnly) inp.placeholder = unit;
-        });
-    }
-
-    function calcSyncEjxUi() {
-        calcSyncPressLabels();
-        const isGas = calc$('fm')?.value === 'gs';
-        const isOn = isGas && calc$('ejxFixedMode')?.value === 'on';
-        if (calc$('ejxFixedBox')) calc$('ejxFixedBox').style.display = isGas ? 'block' : 'none';
-        setPanelOpen('ejxFixedContent', 'ejxFixedToggle', 'ejxFixedToggleLabel', isOn);
-
-        // Flow Fix disembunyikan (dan tidak dipakai) selama EJX-MV ON; Kfactor EJX sudah final
-        if (calc$('ff')) calc$('ff').style.display = (isFlowMode(calc$('fm')?.value) && !isOn) ? 'flex' : 'none';
-
-        const hideZ = isOn && (calc$('ejxAdvComp')?.value !== 'on');
-        if (calc$('td')?.parentElement) calc$('td').parentElement.style.display = isOn ? 'none' : '';
-        if (calc$('pd')?.parentElement) calc$('pd').parentElement.style.display = isOn ? 'none' : '';
-        if (calc$('zd')?.parentElement) calc$('zd').parentElement.style.display = isOn ? 'none' : '';
-        if (calc$('za')?.parentElement) calc$('za').parentElement.style.display = hideZ ? 'none' : '';
-        if (calc$('ejxZBase')?.parentElement) calc$('ejxZBase').parentElement.style.display = hideZ ? 'none' : '';
-
-        const benchOn = isOn && calc$('ejxBenchMode')?.value === 'on';
-        calc$('ejxBenchToggle')?.classList.toggle('calc-toggle-off', !benchOn);
-        if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
-        calcTrackEjxBench(benchOn);
-        if (calc$('ejxSpOffsetRow')) calc$('ejxSpOffsetRow').style.display = benchOn ? 'flex' : 'none';
-        calcSyncFlowBasisRow();
-    }
-
-    function calcSyncGlobalDpUi() {
-        const fm = calc$('fm')?.value;
-        const isFlow = isFlowMode(fm);
-        const box = calc$('gDpStdBox');
-        if (box) box.style.display = isFlow ? 'block' : 'none';
-
-        const isOn = isFlow && calc$('gDpStdMode')?.value === 'on';
-        setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
-
-        // IF97 hanya berlaku untuk Fluid Library = Steam
-        const eosEl = calc$('gDpEosMode');
-        const isSteam = calc$('gDpFluid')?.value === 'steam';
-        const if97Opt = eosEl?.querySelector('option[value="if97"]');
-        if (if97Opt) if97Opt.disabled = !isSteam;
-        if (eosEl && !isSteam && eosEl.value === 'if97') eosEl.value = 'manual';
-        const eosOn = eosEl?.value === 'pr_eos';
-        if (calc$('gDpEosRow')) calc$('gDpEosRow').style.display = (isOn && eosOn) ? 'grid' : 'none';
-
-        const outType = calc$('gDpOutType')?.value || 'ratio';
-        if (calc$('gDpBaseRow')) {
-            const needBase = isOn && (outType === 'nm3h' || outType === 'sm3h' || outType === 'scfm' || outType === 'ratio');
-            calc$('gDpBaseRow').style.display = needBase ? 'grid' : 'none';
-        }
-        const elemKey = calc$('gDpElement')?.value || 'orifice_flange';
-        const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
-        if (calc$('gDpBoreWrap')) calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
-        if (calc$('gDpBoreLbl')) calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
-        calcSyncFlowBasisRow();
-    }
-
-    function toggleGlobalDpStd() {
-        vibrate(15);
-        const modeEl = calc$('gDpStdMode');
-        if (!modeEl) return;
-        modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
-        if (modeEl.value === 'on' && calc$('ejxFixedMode')?.value === 'on') {
-            calc$('ejxFixedMode').value = 'off';
-            calcSyncEjxUi();
-        }
-        calcSyncGlobalDpUi();
-        calcOnParamChange();
-        calcSaveStateDebounced();
-    }
-
-    function onGlobalDpFluidChange(silent) {
-        const key = calc$('gDpFluid')?.value;
-        const lib = FLUID_LIBRARY[key];
-        if (lib && key !== 'custom') {
-            if (calc$('gDpMw') && lib.mw) calc$('gDpMw').value = String(lib.mw);
-            if (calc$('gDpTc') && lib.tc) calc$('gDpTc').value = String(lib.tc);
-            if (calc$('gDpPc') && lib.pc) calc$('gDpPc').value = String(lib.pc);
-            if (calc$('gDpOmega') && lib.omega !== undefined) calc$('gDpOmega').value = String(lib.omega);
-            if (calc$('gDpKappa') && lib.kappa) calc$('gDpKappa').value = String(lib.kappa);
-            if (calc$('gDpMu') && lib.muCp) calc$('gDpMu').value = String(lib.muCp);
-            if (calc$('oilBeta') && lib.betaOil) calc$('oilBeta').value = String(lib.betaOil);
-            if ((lib.phase === 'gas' || lib.phase === 'steam') && calc$('gDpEosMode')) {
-                calc$('gDpEosMode').value = lib.phase === 'steam' ? 'if97' : 'pr_eos';
             }
         }
-        calcSyncGlobalDpUi();
-        if (!silent) {
-            calcOnParamChange();
-            calcSaveStateDebounced();
-        }
     }
 
-    function onGlobalDpParamChange() {
-        calcSyncGlobalDpUi();
-        calcOnParamChange();
-        calcSaveStateDebounced();
+    if (source === 'range') {
+        document.querySelectorAll('#calPtsBody tr').forEach(applyRow);
+    } else if (targetTr) {
+        applyRow(targetTr);
+    }
+}
+
+function applyLinearPreset(count) {
+    var bounds = getFormRangeBounds();
+    var minEl = document.getElementById('mCalRangeMin');
+    var maxEl = document.getElementById('mCalRangeMax');
+    var hasPartialRange = !!(minEl && maxEl && (minEl.value.trim() || maxEl.value.trim()));
+
+    if (!bounds.valid && !hasPartialRange && minEl && maxEl) {
+        minEl.value = '4';
+        maxEl.value = '20';
+        if (!fVal('mCalUnit').trim()) setFVal('mCalUnit', 'mA');
+        bounds = getFormRangeBounds();
     }
 
-    // Base T standar per satuan: Nm³ = 0 °C, Sm³ = 15 °C (ISO 13443), SCF = 60 °F
-    const STD_BASE_TEMP_C = Object.freeze({ nm3h: 0, sm3h: 15, scfm: 15.5556 });
-
-    function onGlobalDpOutTypeChange() {
-        const preset = STD_BASE_TEMP_C[calc$('gDpOutType')?.value];
-        const el = calc$('gDpTBase');
-        if (preset !== undefined && el) {
-            const cur = calcToNum(el.value);
-            // Base T kustom (kontrak) tidak ditimpa
-            if (isNaN(cur) || Object.values(STD_BASE_TEMP_C).some(t => Math.abs(cur - t) < 0.01)) {
-                el.value = String(preset);
-            }
-        }
-        onGlobalDpParamChange();
+    var pts = [];
+    for (var i = 0; i < count; i++) {
+        var ratio = count > 1 ? (i / (count - 1)) : 0;
+        var pctStr = fmtNum(parseFloat((ratio * 100).toFixed(2))) + '%';
+        var tgtStr = bounds.valid ? fmtNum(parseFloat((bounds.min + ratio * bounds.span).toFixed(4))) : '';
+        pts.push({ inp: pctStr, target: tgtStr, actual: '', _inpAuto: true, _tgtAuto: true });
     }
+    var tb = document.getElementById('calPtsBody');
+    if (tb) {
+        tb.innerHTML = pts.map(addCalPointRowHTML).join('');
+        updateCalPointsCalc();
+    }
+}
 
-    // Tampilan kolom terkunci: transparan, tidak bisa difokus/diketik
-    const EJX_LOCK_TITLE = 'Dikunci: dihitung otomatis selama Bench Test Mode ON';
-    const EJX_LOCK_STYLE = Object.freeze({
-        'background': 'transparent',
-        'box-shadow': 'none',
-        'border-style': 'dashed',
-        'border-color': 'var(--gold)',
-        'color': 'inherit',
-        '-webkit-text-fill-color': 'currentColor', // iOS: teks disabled tetap terbaca
-        'opacity': '0.75',
-        'cursor': 'not-allowed'
+function readCalPointsFromForm() {
+    var pts = [];
+    document.querySelectorAll('#calPtsBody tr').forEach(function (tr) {
+        var inp = tr.querySelector('[data-cfield="inp"]').value.trim();
+        var target = tr.querySelector('[data-cfield="target"]').value.trim();
+        var actual = tr.querySelector('[data-cfield="actual"]').value.trim();
+        if (inp || target || actual) pts.push({ inp: inp, target: target, actual: actual });
+    });
+    return {
+        calRange: readRangeFromForm(),
+        calUnit: sanitizeInput(fVal('mCalUnit')),
+        tolerance: sanitizeInput(fVal('mTolerance')),
+        calPoints: pts
+    };
+}
+
+function updateCalPointsCalc() {
+    refreshCalPointPlaceholders();
+    var formCal = readCalPointsFromForm();
+    var allRows = document.querySelectorAll('#calPtsBody tr');
+    var rowStates = [];
+    allRows.forEach(function (tr) {
+        var inp = tr.querySelector('[data-cfield="inp"]').value.trim();
+        var target = tr.querySelector('[data-cfield="target"]').value.trim();
+        var actual = tr.querySelector('[data-cfield="actual"]').value.trim();
+        rowStates.push({ tr: tr, has: !!(inp || target || actual) });
     });
 
-    function calcSetFieldLocked(el, locked) {
-        if (!el) return;
-        el.disabled = locked;
-        el.readOnly = locked;
-        if (locked) el.tabIndex = -1;
-        else el.removeAttribute('tabindex');
-        el.setAttribute('aria-readonly', locked ? 'true' : 'false');
-        el.classList.toggle('calc-input-locked', locked);
-        if (locked) {
-            if (el.dataset.lockTitle === undefined) el.dataset.lockTitle = el.title || '';
-            el.title = EJX_LOCK_TITLE;
-        } else if (el.dataset.lockTitle !== undefined) {
-            el.title = el.dataset.lockTitle;
-            delete el.dataset.lockTitle;
-        }
-        Object.entries(EJX_LOCK_STYLE).forEach(([prop, val]) => {
-            if (locked) el.style.setProperty(prop, val, 'important');
-            else el.style.removeProperty(prop);
-        });
-    }
-
-    // Kunci Actual P & Patm saat Bench Test Mode ON agar tidak teredit tidak sengaja
-    function calcTrackEjxBench(benchOn) {
-        const paEl = calc$('pa');
-        const pAtmEl = calc$('pAtm');
-        if (!paEl) return;
-        benchOn = !!benchOn;
-
-        if (benchOn && !ejxBenchActive) {
-            ejxPaBackup = paEl.value;
-            ejxBenchActive = true;
-            ejxBenchAutoKey = '';
-        } else if (!benchOn && ejxBenchActive) {
-            paEl.value = ejxPaBackup;
-            ejxPaBackup = '';
-            ejxBenchActive = false;
-            ejxBenchAutoKey = '';
-        }
-
-        if (benchOn && pAtmEl) {
-            const pAtmVal = calcToNum(pAtmEl.value);
-            if (isNaN(pAtmVal) || pAtmVal <= 0) pAtmEl.value = String(STD_PATM_BAR);
-        }
-
-        calcSetFieldLocked(paEl, benchOn);
-        calcSetFieldLocked(pAtmEl, benchOn);
-    }
-
-    // Mode bench: Actual P (bar·g) = SP offset + ΔP aktual (bar).
-    // Jika Static P Type = Absolute, kolom ditampilkan dalam bar·a (+ Patm).
-    function calcSyncEjxBenchPa(mA) {
-        const paEl = calc$('pa');
-        if (!paEl || !ejxBenchActive) return;
-        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-        const isAbs = calc$('ejxPressType')?.value === 'abs';
-        const patmBar = calcReadNum('pAtm', STD_PATM_BAR);
-        const key = [mA, dpRng.lrv, dpRng.urv, dpRng.unit, calcEjxSpOffset(), calc$('sm').value, isAbs, patmBar].join('|');
-        if (key === ejxBenchAutoKey) return;
-        ejxBenchAutoKey = key;
-
-        const factor = calcDpUnitToBarFactor(dpRng.unit);
-        if (isNaN(mA) || isNaN(factor)) {
-            paEl.value = '';
+    var res = computeCalResult(formCal);
+    var idx = 0;
+    rowStates.forEach(function (r) {
+        var errCell = r.tr.querySelector('.v-err-cell');
+        var stCell = r.tr.querySelector('.v-st-cell');
+        if (!r.has) {
+            errCell.textContent = '-'; errCell.className = 'v-err-cell';
+            stCell.textContent = '-'; stCell.className = 'v-st-cell';
             return;
         }
-        const dpPct = calcMaToDpPct(mA);
-        const dpVal = dpRng.lrv + dpPct * (dpRng.urv - dpRng.lrv);
-        const pGauge = calcEjxSpOffset() + Math.max(0, dpVal) * factor;
-        const pShown = isAbs ? pGauge + (patmBar > 0 ? patmBar : STD_PATM_BAR) : pGauge;
-        paEl.value = String(Number(pShown.toFixed(6)));
+        var cp = res.points[idx++];
+        errCell.textContent = cp ? cp.errText : '-';
+        errCell.className = 'v-err-cell ' + (cp ? cp.stCls : '');
+        stCell.textContent = cp ? cp.stText : '-';
+        stCell.className = 'v-st-cell ' + (cp ? cp.stCls : '');
+    });
+
+    var maxEl = document.getElementById('vsMaxErr');
+    var tolEl = document.getElementById('vsTol');
+    var resEl = document.getElementById('vsResult');
+    if (maxEl) maxEl.textContent = res.maxErrText;
+    if (tolEl) tolEl.textContent = res.tolText;
+    if (resEl) {
+        resEl.textContent = res.resultText;
+        resEl.className = 'vs-val ' + (res.cls === 'status-ok' ? 'ok' : (res.cls === 'status-exp' ? 'fail' : ''));
     }
 
-    function toggleEjxFlowFixed() {
-        vibrate(15);
-        const modeEl = calc$('ejxFixedMode');
-        if (!modeEl) return;
-        modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
-        if (modeEl.value === 'on' && calc$('gDpStdMode')?.value === 'on') {
-            calc$('gDpStdMode').value = 'off';
-        }
-        calcSyncEjxUi();
-        calcSyncGlobalDpUi();
-        calcOnParamChange();
-        calcSaveStateDebounced();
-    }
-
-    function toggleEjxBenchMode() {
-        vibrate(15);
-        const modeEl = calc$('ejxBenchMode');
-        if (!modeEl) return;
-        modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
-        calcSyncEjxUi();
-        calcOnParamChange();
-        calcSaveStateDebounced();
-    }
-
-    function calcTglS() {
-        vibrate(15);
-        const mode = calc$('sm').value;
-        const adcDacBox = document.getElementById('adcDacInfoBox');
-        const calibModeSensorBtn = document.getElementById('calibModeSensor');
-        const calibSensorLbl = document.getElementById('calibSensorInputLabel');
-        const calibSensorInp = calc$('calibSensorMv');
-
-        if (isMaMode(mode)) {
-            calc$('cjcBox').style.display = 'none';
-            if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = 'none';
-            calcEl.actualPVbox.style.display = 'flex';
-            calcEl.mi.disabled = false;
-            calcEl.actualPV.disabled = false;
-            if (calcEl.actualDP) calcEl.actualDP.disabled = false;
-            calc$('calibBox').style.display = 'none';
-            if (adcDacBox) adcDacBox.style.display = 'none';
-            updateADCDisplay(NaN, NaN);
-            updateSensorRangeDisplay('');
+    var btn = document.getElementById('btnToggleCalResult');
+    var isOn = btn && btn.getAttribute('aria-checked') === 'true';
+    var badge = document.getElementById('calSwitchStatus');
+    if (badge && isOn) {
+        if (res.hasPoints) {
+            badge.textContent = res.resultText;
+            badge.className = 'cal-switch-badge ' + (res.cls === 'status-ok' ? 'ok' : (res.cls === 'status-exp' ? 'fail' : 'on'));
         } else {
-            calc$('cjcBox').style.display = isTcMode(mode) ? 'block' : 'none';
-            if (calc$('leadOhmBox')) calc$('leadOhmBox').style.display = (mode === 'pt') ? 'block' : 'none';
-            calcEl.actualPVbox.style.display = 'none';
-            calcClearActualPV();
-            calcClearActualDP();
-            calcEl.mi.disabled = true;
-            calc$('calibBox').style.display = 'block';
-            if (adcDacBox) adcDacBox.style.display = 'block';
-            calcUpdateCalibUnitLabel();
+            badge.textContent = 'ON';
+            badge.className = 'cal-switch-badge on';
+        }
+    }
+}
 
-            if (calibModeSensorBtn) {
-                calibModeSensorBtn.style.display = 'block';
-                calibModeSensorBtn.textContent = (mode === 'pt') ? 'SENSOR Ω' : 'SENSOR mV';
+function loadCalResultIntoForm(item) {
+    var it = item || {};
+    var parsedRange = parseCalRangeText(it.calRange);
+    setFVal('mCalRangeMin', parsedRange.min);
+    setFVal('mCalRangeMax', parsedRange.max);
+    setFVal('mCalRange', it.calRange || '');
+    setFVal('mCalUnit', it.calUnit || '');
+    setFVal('mTolerance', strVal(it.tolerance));
+
+    var rMin = parseNumInput(parsedRange.min);
+    var rMax = parseNumInput(parsedRange.max);
+    var hasSpan = !isNaN(rMin) && !isNaN(rMax) && rMax !== rMin;
+
+    var tbody = document.getElementById('calPtsBody');
+    var pts = getItemCalPoints(it).map(function (p) {
+        var copy = { inp: strVal(p.inp), target: strVal(p.target), actual: strVal(p.actual) };
+        var tNum = parseNumInput(copy.target);
+        if (hasSpan && !isNaN(tNum)) {
+            var expectedPct = fmtNum(parseFloat((((tNum - rMin) / (rMax - rMin)) * 100).toFixed(2))) + '%';
+            if (!copy.inp.trim() || copy.inp.trim() === '-') {
+                copy.inp = expectedPct;
+                copy._inpAuto = true;
+            } else if (copy.inp.trim() === expectedPct) {
+                copy._inpAuto = true;
             }
-            if (calibSensorLbl) calibSensorLbl.textContent = (mode === 'pt') ? 'Sensor (Ω)' : 'Sensor (mV)';
-            if (calibSensorInp) calibSensorInp.placeholder = (mode === 'pt') ? 'Ω...' : 'mV...';
-
-            if (calibMode === 'target') calcCalibToRaw();
-            else calcMvToTarget();
         }
-        calcSyncActualDpBox();
-        calcBuildRegularButtons();
-        calcSyncStepperState();
-        calcResetNamurState();
-        calcResetDamping();
-        calcRefreshCustomTable();
-        calcScheduleUpdate();
+        return copy;
+    });
+
+    if (tbody) {
+        var initPts = pts.length ? pts : [{}, {}, {}];
+        tbody.innerHTML = initPts.map(addCalPointRowHTML).join('');
+    }
+    var hasData = computeCalResult(it).hasData;
+    setCalResultSwitch(hasData, false);
+}
+
+function openVerifPreviewModal(id) {
+    var item = allData.find(function (x) { return x.id === id; });
+    if (!item) return;
+    var res = computeCalResult(item);
+    if (!res.hasPoints) return;
+
+    var title = document.getElementById('verifViewTitle');
+    if (title) title.textContent = 'CALIBRATION RESULT — ' + (item.tag || '');
+
+    var meta = document.getElementById('verifViewMeta');
+    if (meta) {
+        meta.innerHTML = '<span>Range: <b>' + escHTML(item.calRange || '-') + '</b></span>'
+            + '<span>Unit: <b>' + escHTML(item.calUnit || '-') + '</b></span>'
+            + '<span>Cal Date: <b>' + fmtTgl(item.tglCal) + '</b></span>';
     }
 
-    function calcBuildRegularButtons() {
-        const fmMode = calc$('fm').value;
-        const isFlow = isFlowMode(fmMode);
-        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
-        const set = !isFlow ? CALC_PCT_BUTTONS.linear : (isBiDir ? CALC_PCT_BUTTONS.flowBi : CALC_PCT_BUTTONS.flow);
-        const disabled = !isMaMode(calc$('sm').value);
-        calcEl.btnGrid.textContent = '';
-        set.forEach(([pct, label]) => {
-            const btn = document.createElement('button');
-            btn.className = 'calc-btn-pct';
-            btn.textContent = label;
-            btn.disabled = disabled;
-            btn.addEventListener('click', () => calcSp(pct, btn));
-            calcEl.btnGrid.appendChild(btn);
-        });
+    var wrap = document.getElementById('verifViewTableWrap');
+    if (wrap) {
+        var rowsHtml = res.points.map(function (p) {
+            return '<tr>'
+                + '<td>' + escHTML(p.inp || '-') + '</td>'
+                + '<td>' + escHTML(p.target || '-') + '</td>'
+                + '<td>' + escHTML(p.actual || '-') + '</td>'
+                + '<td class="' + p.stCls + '">' + escHTML(p.errText) + '</td>'
+                + '<td class="' + p.stCls + '" style="font-weight:800">' + escHTML(p.stText) + '</td>'
+                + '</tr>';
+        }).join('');
+        wrap.innerHTML = '<table class="verif-view-table"><thead><tr>'
+            + '<th>Input (%)</th><th>Target</th><th>Actual</th><th>Err</th><th>Status</th>'
+            + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>';
     }
 
-    function calcUpdateCalibUnitLabel() {
-        const mode = calc$('sm').value;
-        const lbl = calc$('calibUnitLabel');
-        const rawLabel = document.querySelector('#calibTargetMode .calc-row .calc-col:nth-child(2) .calc-label');
+    var sumEl = document.getElementById('verifViewSummary');
+    if (sumEl) {
+        var stCls = res.cls === 'status-ok' ? 'ok' : (res.cls === 'status-exp' ? 'fail' : '');
+        sumEl.innerHTML = '<div class="vs-item"><span class="vs-lbl">MAX ERR</span><span class="vs-val">' + escHTML(res.maxErrText) + '</span></div>'
+            + '<div class="vs-item"><span class="vs-lbl">TOLERANCE</span><span class="vs-val">' + escHTML(res.tolText) + '</span></div>'
+            + '<div class="vs-item"><span class="vs-lbl">RESULT</span><span class="vs-val ' + stCls + '">' + escHTML(res.resultText) + '</span></div>';
+    }
 
-        if (mode === 'pt') {
-            if (lbl) lbl.textContent = 'PT100 (°C ↔ Ω)';
-            if (rawLabel) rawLabel.textContent = 'Resistance (Ω)';
-        } else if (isTcMode(mode)) {
-            if (lbl) lbl.textContent = mode.toUpperCase() + ' (°C ↔ mV)';
-            if (rawLabel) rawLabel.textContent = 'Voltage (mV)';
-        } else {
-            if (lbl) lbl.textContent = calc$('unit').value || 'Unit';
-            if (rawLabel) rawLabel.textContent = 'Raw Output';
+    var modal = document.getElementById('modalVerifView');
+    if (modal) modal.classList.add('active');
+}
+
+function setPeriodValue(p) {
+    var el = document.getElementById('mPeriod');
+    if (!el) return;
+    if (el.tagName === 'SELECT') {
+        el.querySelectorAll('option[data-dyn]').forEach(function (o) { o.remove(); });
+        var exists = Array.prototype.some.call(el.options, function (o) { return o.value === String(p); });
+        if (!exists) {
+            var opt = document.createElement('option');
+            opt.value = String(p);
+            opt.textContent = p + ' Months';
+            opt.setAttribute('data-dyn', '1');
+            el.appendChild(opt);
         }
     }
+    el.value = p;
+}
 
-    function calcSp(pct, btn) {
-        vibrate(15);
-        if (!isMaMode(calc$('sm').value)) return;
-        calcClearPctButtons();
-        if (btn) btn.classList.add('active');
-        calcSetSrc('ma');
-        calcWriteMa(calcFlowTargetToMA(pct, calc$('fm').value));
-        calcClearActualPV();
-        calcClearActualDP();
-        calcDamping.refresh();
-    }
-
-    function calcOnMiInput() {
-        const v = calcToNum(calcEl.mi.value);
-        if (isNaN(v)) {
-            calcScheduleUpdate();
-            return;
+function toggleWOCheckbox() {
+    var chkWO = document.getElementById('mWOPrinted');
+    var inputWO = document.getElementById('mWO');
+    if (!chkWO || !inputWO) return;
+    var tglCal = fVal('mTglCal').trim();
+    var isPending = (tglCal === '' || parseDate(tglCal) === '');
+    if (isPending) {
+        if (inputWO.dataset.savedWo === undefined && (inputWO.value || chkWO.checked)) {
+            inputWO.dataset.savedWo = inputWO.value;
+            inputWO.dataset.savedPrinted = chkWO.checked ? '1' : '0';
         }
-        calcSetSrc('ma');
-        calcClearPctButtons();
-        calcClearActualPV();
-        calcClearActualDP();
-        calcDamping.refresh();
-    }
-
-    /* ---- Undo mA: kembali ke mA sebelum perubahan terakhir ---- */
-    function calcCloseUndoSession() {
-        clearTimeout(calcPrevMaTimer);
-        calcPrevMaOpen = false;
-    }
-
-    function calcUndoFieldFocused() {
-        const a = document.activeElement;
-        return a === calcEl.mi || a === calcEl.actualPV || a === calcEl.actualDP;
-    }
-
-    function calcMarkMaChange(before, after) {
-        if (!calcPrevMaOpen) {
-            if (isNaN(before) || (!isNaN(after) && Math.abs(before - after) < CALC_UNDO_EPS)) return;
-            calcPrevMa = before;
-            calcPrevMaOpen = true;
+        chkWO.checked = false;
+        chkWO.disabled = true;
+        if (chkWO.parentElement) {
+            chkWO.parentElement.style.opacity = '0.45';
+            chkWO.parentElement.style.cursor = 'not-allowed';
         }
-        clearTimeout(calcPrevMaTimer);
-        calcPrevMaTimer = setTimeout(() => {
-            if (!calcUndoFieldFocused()) calcCloseUndoSession();
-        }, CALC_UNDO_WINDOW_MS);
-    }
-
-    function calcWriteMa(val) {
-        const text = val.toFixed(3);
-        const after = Number(text);
-        calcMarkMaChange(calcToNum(calcEl.mi.value), after);
-        calcEl.mi.value = text;
-        calcMaSnap = after;
-    }
-
-    function calcSyncUndoState() {
-        const btn = calc$('undoMaBtn');
-        if (!btn) return;
-        const cur = calcToNum(calcEl.mi.value);
-        const usable = isMaMode(calc$('sm').value) && calcPrevMa !== null &&
-            (isNaN(cur) || Math.abs(calcPrevMa - cur) >= CALC_UNDO_EPS);
-        const tip = calcPrevMa !== null ? 'Undo mA (' + calcPrevMa.toFixed(3) + ')' : 'Undo mA';
-        btn.disabled = !usable;
-        btn.title = tip;
-        btn.setAttribute('aria-label', tip);
-    }
-
-    function calcUndoMa() {
-        vibrate(15);
-        if (!isMaMode(calc$('sm').value) || calcPrevMa === null) return;
-        const cur = calcToNum(calcEl.mi.value);
-        const target = calcPrevMa;
-        calcPrevMa = isNaN(cur) ? null : cur;
-        calcCloseUndoSession();
-        calcEl.mi.value = target.toFixed(3);
-        calcMaSnap = target;
-        calcSetSrc('ma');
-        calcClearPctButtons();
-        calcClearActualPV();
-        calcClearActualDP();
-        calcDamping.refresh();
-        showToast('mA back to ' + target.toFixed(3));
-    }
-
-    function calcResetUndo() {
-        calcCloseUndoSession();
-        calcPrevMa = null;
-        calcMaSnap = NaN;
-        calcSyncUndoState();
-    }
-
-    function calcActualToMA() {
-        const pv = calcToNum(calcEl.actualPV.value.trim());
-        if (isNaN(pv)) return;
-        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
-        const fmMode = calc$('fm').value;
-        if (!isAbsPhysicsFlowActive() && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            calcScheduleUpdate();
-            return;
+        inputWO.disabled = true;
+        inputWO.style.opacity = '0.45';
+        inputWO.value = '';
+        inputWO.placeholder = 'Enter calibration date first';
+    } else {
+        chkWO.disabled = false;
+        if (chkWO.parentElement) {
+            chkWO.parentElement.style.opacity = '1';
+            chkWO.parentElement.style.cursor = 'pointer';
         }
-        const maTarget = calcInvertPVtoMA(pv, lrv, urv, fmMode);
-        if (isNaN(maTarget)) return;
-
-        calcSetSrc('pv');
-        calcWriteMa(maTarget);
-        calcClearActualDP();
-        calcClearPctButtons();
-        calcDamping.refresh();
-    }
-
-    function calcActualDPToMA() {
-        const dpVal = calcToNum(calcEl.actualDP?.value.trim());
-        if (isNaN(dpVal)) return;
-
-        const fmMode = calc$('fm').value;
-        if (!isFlowMode(fmMode)) return;
-        const dpRng = calcGetDpRange(calc$('dpDir')?.value === 'bi');
-        const dpSpan = dpRng.urv - dpRng.lrv;
-        if (!(dpSpan > 0)) return;
-
-        const maTarget = calcClamp(calcDpPctToMa((dpVal - dpRng.lrv) / dpSpan), 2.5, 22.5);
-        calcSetSrc('dp');
-        calcWriteMa(maTarget);
-        calcClearActualPV();
-        calcClearPctButtons();
-        calcDamping.refresh();
-    }
-
-    function calcOnDpDirChange() {
-        vibrate(15);
-        calcBuildRegularButtons();
-        calcRefreshCustomTable();
-        calcOnParamChange();
-    }
-
-    function calcTglF() {
-        vibrate(15);
-        const m = calc$('fm').value;
-        const isFlow = isFlowMode(m);
-        calc$('ca').style.display = isFlow ? 'block' : 'none';
-        calc$('dpRangeBlock').style.display = isFlow ? 'block' : 'none';
-        if (calc$('tempCompRow')) calc$('tempCompRow').style.display = (m === 'ol' || m === 'gs') ? 'flex' : 'none';
-        if (calc$('oilBetaRow')) calc$('oilBetaRow').style.display = (m === 'ol') ? 'flex' : 'none';
-        calc$('go').style.display = (m === 'gs') ? 'flex' : 'none';
-        if (calc$('gasZRow')) calc$('gasZRow').style.display = (m === 'gs') ? 'flex' : 'none';
-        if (calc$('densityCompRow')) calc$('densityCompRow').style.display = (m === 'dn') ? 'flex' : 'none';
-        calc$('ff').style.display = isFlow ? 'flex' : 'none';
-        if (!isFlow) {
-            calcClearActualDP();
-            if (calcSrcMode === 'dp') calcSetSrc('ma');
+        inputWO.disabled = false;
+        inputWO.style.opacity = '1';
+        inputWO.placeholder = '118775';
+        if (inputWO.dataset.savedWo !== undefined) {
+            inputWO.value = inputWO.dataset.savedWo;
+            chkWO.checked = inputWO.dataset.savedPrinted === '1';
         }
-        calcSyncEjxUi();
-        calcSyncGlobalDpUi();
-        calcSyncActualDpBox();
-        calcBuildRegularButtons();
-        calcRefreshCustomTable();
-        calcScheduleUpdate();
+        delete inputWO.dataset.savedWo;
+        delete inputWO.dataset.savedPrinted;
+    }
+}
+
+function bukaModalTambah() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (isSaving) { showToast('Still saving. Please wait a moment.', 'warn'); return; }
+    _woCleared = false;
+    setFVal('editId', '');
+    var title = document.getElementById('modalTitle');
+    if (title) title.textContent = 'Add Instrument';
+    var expBanner = document.getElementById('expiredEditBanner');
+    if (expBanner) expBanner.style.display = 'none';
+    var err = document.getElementById('mTglCalErr');
+    if (err) err.textContent = '';
+    ['mWO', 'mTag', 'mDeptPlant', 'mSection', 'mSite', 'mKet', 'mTglCal', 'mTglExp',
+     'mRepairCal', 'pickTglCal', 'pickRepairCal'].forEach(function (id) { setFVal(id, ''); });
+    var inputWO = document.getElementById('mWO');
+    if (inputWO) {
+        delete inputWO.dataset.savedWo;
+        delete inputWO.dataset.savedPrinted;
+    }
+    var chk = document.getElementById('mWOPrinted');
+    if (chk) chk.checked = false;
+    setPeriodValue(12);
+    setFVal('mKetQuick', '');
+    setFVal('mDeptPlantSelect', '');
+    setFVal('mSectionSelect', '');
+    loadDropdownOptions();
+    toggleWOCheckbox();
+    loadCalResultIntoForm(null);
+    var modal = document.getElementById('modalForm');
+    if (modal) modal.classList.add('active');
+    setTimeout(function () {
+        var tagEl = document.getElementById('mTag');
+        if (tagEl) { try { tagEl.focus(); } catch { /* abaikan */ } }
+    }, 60);
+}
+
+function editData(id) {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (isSaving) { showToast('Still saving. Please wait a moment.', 'warn'); return; }
+    _woCleared = false;
+    var i = allData.find(function (x) { return x.id === id; });
+    if (!i) return;
+    setFVal('editId', id);
+    var title = document.getElementById('modalTitle');
+    if (title) title.textContent = 'Edit Instrument';
+    var err = document.getElementById('mTglCalErr');
+    if (err) err.textContent = '';
+
+    var isExpired = false;
+    if (i.tglExp) {
+        var expDate = parseItemLocalDate(i.tglExp);
+        var today = new Date();
+        today.setHours(0, 0, 0, 0);
+        if (expDate && expDate < today) isExpired = true;
     }
 
-    function calcTglP() {
-        vibrate(15);
-        calc$('pp').style.display = calc$('pb').value === 'hi' ? 'none' : 'block';
-        calcScheduleUpdate();
+    setFVal('mTag', i.tag || '');
+    setFVal('mDeptPlant', i.deptPlant || '');
+    setFVal('mSection', i.section || '');
+    setFVal('mSite', i.site || '');
+    setPeriodValue(getPeriod(i));
+    setFVal('mKet', i.ket || '');
+    setFVal('mRepairCal', i.repairCal ? ymdToDMY(parseDate(i.repairCal)) : '');
+    setFVal('mTglCal', ymdToDMY(parseDate(i.tglCal)));
+    setFVal('mTglExp', ymdToDMY(parseDate(i.tglExp)));
+    setFVal('mWO', i.wo || '');
+    var chk = document.getElementById('mWOPrinted');
+    if (chk) chk.checked = isPrinted(i);
+    setFVal('pickTglCal', parseDate(i.tglCal) || '');
+    setFVal('pickRepairCal', parseDate(i.repairCal) || '');
+
+    loadCalResultIntoForm(i);
+
+    var inputWO = document.getElementById('mWO');
+    if (inputWO) {
+        delete inputWO.dataset.savedWo;
+        delete inputWO.dataset.savedPrinted;
+    }
+    var expBanner = document.getElementById('expiredEditBanner');
+    if (expBanner) {
+        var hasOldWO = !!(i.wo && String(i.wo).trim()) || isPrinted(i);
+        expBanner.style.display = (isExpired && hasOldWO) ? 'flex' : 'none';
+    }
+    setFVal('mKetQuick', '');
+    setFVal('mDeptPlantSelect', '');
+    setFVal('mSectionSelect', '');
+    loadDropdownOptions();
+    toggleWOCheckbox();
+    var modal = document.getElementById('modalForm');
+    if (modal) modal.classList.add('active');
+}
+
+function simpanData() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (isSaving) return;
+
+    var rawCal = fVal('mTglCal').trim();
+    if (rawCal && !validateCalDateField(true)) {
+        showToast('Invalid calibration date. Use DD/MM/YYYY.', 'warn');
+        var calEl = document.getElementById('mTglCal');
+        if (calEl) calEl.focus();
+        return;
+    }
+    var rawRepair = fVal('mRepairCal').trim();
+    if (rawRepair && !parseDate(rawRepair)) {
+        showToast('Invalid repair date. Use DD/MM/YYYY.', 'warn');
+        var repEl = document.getElementById('mRepairCal');
+        if (repEl) repEl.focus();
+        return;
     }
 
-    function calcOnParamChange() {
-        const unit = calcActiveFlowUnit();
-        document.querySelectorAll('#customInputsContainer .custom-entry-unit').forEach(sp => {
-            sp.textContent = unit;
-        });
-        calcSyncEjxUi();
-        calcSyncActualDpBox();
-        calcApplySrcUi();
-        calcRefreshCustomTable();
-        const smVal = calc$('sm').value;
-        if (!isMaMode(smVal)) {
-            if (calibMode === 'target') calcCalibToRaw();
-            else calcMvToTarget();
-        } else {
-            calcUpdateCalibUnitLabel();
-        }
-        calcDamping.refresh();
-    }
+    var btnCalSw = document.getElementById('btnToggleCalResult');
+    var isCalOn = !!(btnCalSw && btnCalSw.getAttribute('aria-checked') === 'true');
+    var calPayload = { calRange: '', calUnit: '', tolerance: '', calPoints: [] };
 
-    function calcToggleRefTable() {
-        vibrate(15);
-        const c = document.getElementById('refTableContent'),
-              l = calc$('refTableLabel'),
-              t = calc$('refTableToggle');
-        if (c.style.display === 'none') {
-            c.style.display = '';
-            l.textContent = 'ON';
-            t.classList.remove('calc-toggle-off');
-        } else {
-            c.style.display = 'none';
-            l.textContent = 'OFF';
-            t.classList.add('calc-toggle-off');
-        }
-        calcSaveStateDebounced();
-    }
-
-
-    /* ====================================================================
-       12. KALKULATOR - KALIBRASI SENSOR
-       ==================================================================== */
-    function ensureAdcFlowDisplay(adcBox) {
-        let flowEl = document.getElementById('adcDacFlowDisplay');
-        if (!flowEl && adcBox) {
-            flowEl = document.createElement('div');
-            flowEl.id = 'adcDacFlowDisplay';
-            flowEl.className = 'plc-flow-steps';
-            flowEl.style.textAlign = 'center';
-            adcBox.appendChild(flowEl);
-        }
-        return flowEl;
-    }
-
-    function calcSetCalibMode(mode) {
-        vibrate(15);
-        calibMode = mode;
-        document.getElementById('calibModeTarget').classList.toggle('active', mode === 'target');
-        document.getElementById('calibModeSensor').classList.toggle('active', mode === 'sensor');
-        document.getElementById('calibTargetMode').style.display = mode === 'target' ? 'block' : 'none';
-        document.getElementById('calibSensorMode').style.display = mode === 'sensor' ? 'block' : 'none';
-        if (mode === 'target') calcCalibToRaw();
-        else calcMvToTarget();
-        calcSaveStateDebounced();
-    }
-
-    function updateSensorRangeDisplay(mode) {
-        const el1 = document.getElementById('sensorRangeDisplay');
-        const el2 = document.getElementById('sensorRangeDisplay2');
-        const ranges = {
-            pt: 'Range: 18.52 – 390.48 Ω (-200 to +850 °C)',
-            tk: 'Range: -6.458 – 54.886 mV (-270 to +1372 °C)',
-            ts: 'Range: -0.236 – 18.693 mV (-50 to +1768 °C)'
-        };
-        const text = ranges[mode] || '';
-        if (el1) el1.innerText = text;
-        if (el2) el2.innerText = text;
-    }
-
-    function updateADCDisplay(rawValue, targetValue) {
-        const ADC_MAX = 16777215; // 2^24 - 1
-        const DAC_MAX = 65535;    // 2^16 - 1
-
-        const adcEl = document.getElementById('adcValueDisplay');
-        const mcuEl = document.getElementById('mcuValueDisplay');
-        const mcuSubEl = document.getElementById('mcuSubDisplay');
-        const dacEl = document.getElementById('dacValueDisplay');
-        const dacMaEl = document.getElementById('dacMaDisplay');
-        const adcBox = document.getElementById('adcDacInfoBox');
-        if (!adcEl || !dacEl || !dacMaEl) return;
-
-        const flowEl = ensureAdcFlowDisplay(adcBox);
-        const mode = calc$('sm').value;
-
-        if (isNaN(rawValue) || !mode || isMaMode(mode) || isNaN(targetValue)) {
-            adcEl.innerText = '---';
-            if (mcuEl) mcuEl.innerText = '---';
-            if (mcuSubEl) mcuSubEl.innerText = 'Linear+Scale';
-            dacEl.innerText = '---';
-            dacMaEl.innerText = '---';
-            if (flowEl) flowEl.innerText = '';
-            return;
-        }
-
-        const lim = CALC_SENSOR_LIMITS[mode];
-        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
-
-        let effRaw = rawValue;
-        if (mode === 'pt') effRaw = rawValue - leadVal;
-        else if (mode === 'tk') effRaw = rawValue + calcTcK_TtoV(cjcVal);
-        else if (mode === 'ts') effRaw = rawValue + calcTcS_TtoV(cjcVal);
-
-        const minExact = calcSensorTempToRaw(mode, lim.minT, 0, 0);
-        const maxExact = calcSensorTempToRaw(mode, lim.maxT, 0, 0);
-        const adcRatioRaw = (effRaw - minExact) / (maxExact - minExact);
-        const adcPctClamped = calcClamp(adcRatioRaw, 0, 1);
-        const adcValue = Math.round(adcPctClamped * ADC_MAX);
-        const adcPctText = (adcPctClamped * 100).toFixed(2) + '%';
-        const adcClampTag = (adcRatioRaw < 0 || adcRatioRaw > 1) ? ' (clamp)' : '';
-
-        adcEl.innerHTML = `${adcValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${adcPctText}</span>`;
-        if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(2) + ' °C';
-
-        const adcFlowLine = `ADC: ${adcValue.toLocaleString()} ÷ ${ADC_MAX.toLocaleString()} = ${adcPctText}${adcClampTag} (${effRaw.toFixed(3)} ${lim.unit})`;
-
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        if (!isNaN(lrv) && !isNaN(urv) && urv > lrv) {
-            const fmMode = calc$('fm').value;
-            const dacMa = calcInvertPVtoMA(targetValue, lrv, urv, fmMode);
-            const spanRatio = isNaN(dacMa) ? NaN : (dacMa - CALC_MA_MIN) / CALC_MA_SPAN;
-            const spanPct = isNaN(spanRatio) ? NaN : spanRatio * 100;
-            const dacPctClamped = isNaN(spanRatio) ? NaN : calcClamp(spanRatio, 0, 1);
-            const dacValue = isNaN(dacPctClamped) ? NaN : Math.round(dacPctClamped * DAC_MAX);
-            const dacPctText = isNaN(dacPctClamped) ? '---' : (dacPctClamped * 100).toFixed(2) + '%';
-            const dacClampTag = (!isNaN(spanRatio) && (spanRatio < 0 || spanRatio > 1)) ? ' (clamp)' : '';
-
-            if (mcuEl) mcuEl.innerText = isNaN(spanPct) ? '---' : spanPct.toFixed(2) + '%';
-            dacEl.innerHTML = isNaN(dacValue)
-                ? '---'
-                : `${dacValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${dacPctText}</span>`;
-            dacMaEl.innerText = isNaN(dacMa) ? '---' : dacMa.toFixed(3) + ' mA';
-
-            if (flowEl) {
-                let mcuFlowLine = 'MCU: ---';
-                let dacFlowLine = 'DAC: ---';
-                if (!isNaN(dacValue) && !isNaN(dacMa)) {
-                    const span = urv - lrv;
-                    const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
-                    const maPctText = spanPct.toFixed(2) + '%';
-                    const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
-
-                    if (fmMode === 'ln') {
-                        const rawSpanPct = ((targetValue - lrv) / span) * 100;
-                        const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
-                        mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
-                    } else if (fmMode === 'gs' && isEjxMvActive()) {
-                        mcuFlowLine = `MCU (EJX-MV): ${targetValue.toFixed(2)} ${escapeHtml(calcActiveFlowUnit())} → ${maPctText}`;
-                    } else if (isGlobalDpActive()) {
-                        mcuFlowLine = `MCU (ISO 5167): ${targetValue.toFixed(2)} ${escapeHtml(calcActiveFlowUnit())} → ${maPctText}`;
-                    } else if (isBiDir) {
-                        const comp = calcGetFlowCompensation(fmMode);
-                        const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
-                        mcuFlowLine = `MCU (Bi-Dir): ${baseFlow.toFixed(2)} ${escapeHtml(calcActiveFlowUnit())} → ${maPctText}`;
-                    } else {
-                        const comp = calcGetFlowCompensation(fmMode);
-                        const baseFlow = comp.valid && comp.cf !== 0 ? targetValue / comp.cf : targetValue;
-                        const flowRatio = (baseFlow - lrv) / span;
-                        const rawSpanPct = (flowRatio >= 0 ? 1 : -1) * flowRatio * flowRatio * 100;
-                        const signStr = flowRatio < 0 ? '-' : '';
-                        const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
-                        mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
-                    }
-
-                    dacFlowLine =
-                        `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
-                        `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${fmtSignedTerm(dacMa - CALC_MA_MIN, 3)} = ${dacMa.toFixed(3)} mA`;
-                }
-                flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
+    if (isCalOn) {
+        var formCal = readCalPointsFromForm();
+        if (formCal.tolerance) {
+            var tolSpec = parseToleranceSpec(formCal.tolerance);
+            if (!tolSpec || tolSpec.invalid) {
+                showToast('Invalid tolerance format (e.g. 0.05, 0.5%, 1% rdg, 0.5% + 0.02).', 'warn');
+                var tolEl = document.getElementById('mTolerance');
+                if (tolEl) tolEl.focus();
+                return;
             }
-        } else {
-            if (mcuEl) mcuEl.innerText = '---';
-            dacEl.innerText = '---';
-            dacMaEl.innerText = 'Set range';
-            if (flowEl) flowEl.innerHTML = `${adcFlowLine}<br>DAC: Set LRV & URV`;
-        }
-    }
-
-    function calcCalibToRaw() {
-        const mode = calc$('sm').value, outEl = calc$('calibRawOut');
-        calcUpdateCalibUnitLabel();
-
-        if (isMaMode(mode)) {
-            outEl.value = '';
-            updateADCDisplay(NaN, NaN);
-            updateSensorRangeDisplay('');
-            return;
-        }
-        updateSensorRangeDisplay(mode);
-        const rawTarget = calcToNum(calc$('calibTarget').value);
-        if (isNaN(rawTarget)) {
-            outEl.value = '';
-            updateADCDisplay(NaN, NaN);
-            return;
-        }
-
-        const clampedTarget = calcClampSensorTemp(mode, rawTarget);
-        const lim = CALC_SENSOR_LIMITS[mode];
-        const isClamped = lim && (rawTarget < lim.minT || rawTarget > lim.maxT);
-        const { cjc, lead } = calcReadSensorComp();
-        const raw = calcSensorTempToRaw(mode, clampedTarget, cjc, lead);
-        const unitLabel = (mode === 'pt') ? 'Ω' : 'mV';
-
-        outEl.value = isNaN(raw) ? '--' : `${raw.toFixed(3)} ${unitLabel}${isClamped ? ' (LIMIT)' : ''}`;
-        outEl.style.color = isClamped ? 'var(--orange)' : 'var(--blue)';
-        if (isClamped) {
-            const el1 = document.getElementById('sensorRangeDisplay');
-            if (el1) el1.innerText = `Out of range (${rawTarget}°C) → clamped to ${clampedTarget}°C`;
-        }
-        updateADCDisplay(raw, clampedTarget);
-        calcSaveStateDebounced();
-    }
-
-    function calcMvToTarget() {
-        const mode = calc$('sm').value;
-        const outEl = calc$('calibTempOut');
-        const mvEl = calc$('calibSensorMv');
-
-        if (isMaMode(mode)) {
-            if (outEl) outEl.value = '';
-            updateADCDisplay(NaN, NaN);
-            updateSensorRangeDisplay('');
-            return;
-        }
-        updateSensorRangeDisplay(mode);
-        const raw = calcToNum(mvEl.value);
-        if (isNaN(raw)) {
-            if (outEl) outEl.value = '';
-            updateADCDisplay(NaN, NaN);
-            return;
-        }
-
-        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
-        const temp = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
-        const isClamped = calcIsOutOfSensorRange(mode, raw, cjcVal, leadVal);
-
-        if (outEl) {
-            outEl.value = isNaN(temp) ? '--' : `${temp.toFixed(3)} °C${isClamped ? ' (LIMIT)' : ''}`;
-            outEl.style.color = isClamped ? 'var(--orange)' : 'var(--green)';
-        }
-        if (isClamped) {
-            const el2 = document.getElementById('sensorRangeDisplay2');
-            if (el2) el2.innerText = 'Input outside physical limit' + (isNaN(temp) ? '' : ` → clamped to ${temp.toFixed(1)}°C`);
-        }
-        updateADCDisplay(raw, temp);
-        calcSaveStateDebounced();
-    }
-
-    function calcOnCjcChange() {
-        if (calibMode === 'target') calcCalibToRaw();
-        else calcMvToTarget();
-        calcScheduleUpdate();
-    }
-
-    function calcApplyCalib() {
-        vibrate(20);
-        calcWriteCalibToInput();
-        calcDamping.refresh();
-    }
-
-    function calcWriteCalibToInput() {
-        const mode = calc$('sm').value;
-        if (isMaMode(mode)) return;
-
-        const { cjc: cjcVal, lead: leadVal } = calcReadSensorComp();
-        let target = NaN, raw = NaN;
-
-        if (calibMode === 'target') {
-            const rawTarget = calcToNum(calc$('calibTarget').value);
-            if (isNaN(rawTarget)) return;
-            target = calcClampSensorTemp(mode, rawTarget);
-            raw = calcSensorTempToRaw(mode, target, cjcVal, leadVal);
-        } else {
-            raw = calcToNum(calc$('calibSensorMv').value);
-            if (isNaN(raw)) return;
-            target = calcSensorRawToTemp(mode, raw, cjcVal, leadVal);
-        }
-        if (isNaN(raw) || isNaN(target)) return;
-
-        const lrv = calcToNum(calc$('lrv').value), urv = calcToNum(calc$('urv').value);
-        if (isNaN(lrv) || isNaN(urv)) return;
-        if (urv <= lrv) {
-            calcEl.rangeError.style.display = 'block';
-            calcScheduleUpdate();
-            return;
-        }
-        calcEl.rangeError.style.display = 'none';
-
-        const displayMA = calcInvertPVtoMA(target, lrv, urv, calc$('fm').value);
-        if (isNaN(displayMA)) return;
-        calcWriteMa(displayMA);
-        updateADCDisplay(raw, target);
-        calcScheduleUpdate();
-    }
-
-
-    /* ====================================================================
-       13. KALKULATOR - TABEL REFERENSI
-       ==================================================================== */
-    function calcRefreshCustomTable() {
-        const rt = calc$('customResultTable');
-        if (rt && rt.style.display !== 'none' && calcRefMode === 'custom') calcApplyCustomPoints(true);
-    }
-
-    function calcSetRefMode(mode) {
-        vibrate(15);
-        calcRefMode = mode;
-        document.getElementById('refModeStandard').classList.toggle('active', mode === 'standard');
-        document.getElementById('refModeCustom').classList.toggle('active', mode === 'custom');
-        document.getElementById('customRefPanel').style.display = mode === 'custom' ? 'block' : 'none';
-        document.getElementById('standardRefTable').style.display = mode === 'standard' ? 'block' : 'none';
-        if (mode === 'custom') calcBuildCustomInputs();
-        else calcScheduleUpdate();
-        calcSaveStateDebounced();
-    }
-
-    function calcBuildCustomInputs() {
-        const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
-        const container = document.getElementById('customInputsContainer');
-        if (count === 0) {
-            container.innerHTML = '<div style="text-align:center;color:var(--text3);font-size:10px;padding:10px;">Select total points</div>';
-            const rt = document.getElementById('customResultTable');
-            if (rt) rt.style.display = 'none';
-            return;
-        }
-        const unit = calcActiveFlowUnit();
-        let html = '';
-        for (let i = 1; i <= count; i++) {
-            const val = document.getElementById('customVal' + i)?.value || '';
-            html += `<div class="custom-entry-row"><span style="font-size:10px;color:var(--text3);min-width:48px;">Point ${i}</span><input type="text" id="customVal${i}" class="custom-entry-input" placeholder="0.00" value="${escapeHtml(val)}" lang="en" inputmode="decimal"><span class="custom-entry-unit" style="font-size:10px;color:var(--text3);min-width:24px;">${escapeHtml(unit)}</span></div>`;
-        }
-        container.innerHTML = html;
-        container.querySelectorAll('.custom-entry-input').forEach(input => {
-            input.addEventListener('input', () => {
-                calcSanitizeInput(input);
-                calcSaveStateDebounced();
-            });
-        });
-    }
-
-    function calcApplyCustomPoints(silent) {
-        if (!silent) vibrate(20);
-        const count = parseInt(document.getElementById('customPointCount').value, 10) || 0;
-        if (count === 0) {
-            const rt = document.getElementById('customResultTable');
-            if (rt) rt.style.display = 'none';
-            return;
-        }
-        const lrv = calcToNum(calc$('lrv').value),
-              urv = calcToNum(calc$('urv').value),
-              unit = calcActiveFlowUnit(),
-              fmMode = calc$('fm').value,
-              smR = calc$('sm').value,
-              absPhysics = isAbsPhysicsFlowActive();
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            const rt = document.getElementById('customResultTable');
-            if (rt) rt.style.display = 'none';
-            return;
-        }
-        const hasValidRange = !isNaN(lrv) && !isNaN(urv) && urv > lrv;
-        const span = hasValidRange ? (urv - lrv) : NaN;
-        const rawLabel = calcRawUnit(smR);
-        const comp = calcReadSensorComp();
-        const rawTh = rawLabel ? `<th class="calc-th">${rawLabel}</th>` : '';
-        let html = `<table class="calc-table"><thead><tr><th class="calc-th">INPUT</th><th class="calc-th">mA</th><th class="calc-th">% SPAN</th>${rawTh}</tr></thead><tbody>`;
-        let hasData = false;
-        for (let i = 1; i <= count; i++) {
-            const el = document.getElementById('customVal' + i);
-            if (!el) continue;
-            const val = calcToNum(el.value);
-            if (isNaN(val)) continue;
-            hasData = true;
-            const mA = calcInvertPVtoMA(val, lrv, urv, fmMode);
-            const pctSpan = hasValidRange ? ((val - lrv) / span) * 100 : NaN;
-            let rawTd = '';
-            if (rawLabel) {
-                const rawVal = calcSensorTempToRaw(smR, val, comp.cjc, comp.lead);
-                rawTd = `<td class="calc-td">${isNaN(rawVal) ? '--' : rawVal.toFixed(3)}</td>`;
-            }
-            html += `<tr class="calc-tr"><td class="calc-td">${val.toFixed(2)} ${escapeHtml(unit)}</td><td class="calc-td">${isNaN(mA) ? '--' : mA.toFixed(3)}</td><td class="calc-td">${isNaN(pctSpan) ? '--' : pctSpan.toFixed(1) + '%'}</td>${rawTd}</tr>`;
-        }
-        html += '</tbody></table>';
-        let rt = document.getElementById('customResultTable');
-        if (!rt) {
-            rt = document.createElement('div');
-            rt.id = 'customResultTable';
-            rt.style.marginTop = '10px';
-            document.getElementById('customRefPanel').appendChild(rt);
-        }
-        if (hasData) {
-            rt.innerHTML = html;
-            rt.style.display = 'block';
-        } else {
-            rt.style.display = 'none';
-        }
-        calcSaveStateDebounced();
-    }
-
-    function calcGetRefTablePoints() {
-        const fmMode = calc$('fm').value;
-
-        if (calcRefMode === 'custom') {
-            const count = parseInt(document.getElementById('customPointCount')?.value, 10) || 0;
-            const points = [];
-            for (let i = 1; i <= count; i++) {
-                const el = document.getElementById('customVal' + i);
-                if (!el) continue;
-                const v = calcToNum(el.value);
-                if (!isNaN(v)) points.push({ value: Number(v.toFixed(4)) });
-            }
-            if (points.length === 0) {
-                return { ok: false, reason: 'Ref Table (Custom) is empty. Fill points or switch to Standard in Converter.' };
-            }
-            return { ok: true, mode: 'custom', modeLabel: 'CUSTOM', fmMode, cf: 1, points };
-        }
-
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        if (!isAbsPhysicsFlowActive() && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            return { ok: false, reason: 'Set valid LRV & URV in Signal Converter first.' };
-        }
-
-        const isFlow = isFlowMode(fmMode);
-        const isBiDir = isFlow && calc$('dpDir')?.value === 'bi';
-        const comp = isFlow
-            ? (isEjxMvActive() ? calcGetEjxGasParams(isBiDir) : (isGlobalDpActive() ? { cf: 1, valid: true } : calcGetFlowCompensation(fmMode)))
-            : { cf: 1, valid: true, reason: '' };
-        if (!comp.valid) {
-            return { ok: false, reason: comp.reason || 'Invalid Flow Compensation in Converter.' };
-        }
-
-        const stdPts = isBiDir ? [-100, -50, 0, 50, 100] : CALC_TABLE_POINTS;
-        const points = stdPts.map(p => {
-            const cm = calcFlowTargetToMA(p, fmMode);
-            const pvData = calcComputePV(cm, lrv, urv, fmMode);
-            return (pvData.valid && !isNaN(pvData.result)) ? { value: Number(pvData.result.toFixed(4)) } : null;
-        }).filter(Boolean);
-
-        if (points.length === 0) {
-            return { ok: false, reason: 'Unable to compute Standard Reference Table points.' };
-        }
-        return { ok: true, mode: 'standard', modeLabel: 'STANDARD', fmMode, cf: comp.cf || 1, points };
-    }
-
-
-    /* ====================================================================
-       14. KALKULATOR - RESET (tap dua kali)
-       ==================================================================== */
-    function calcClr() {
-        const span = document.querySelector('#tab-calc .calc-reset span');
-        const disarm = () => {
-            calcClrArmed = false;
-            if (span) span.textContent = 'RESET ALL DATA';
-        };
-        clearTimeout(calcClrTimer);
-        if (!calcClrArmed) {
-            vibrate(25);
-            calcClrArmed = true;
-            if (span) span.textContent = 'TAP AGAIN TO RESET ALL DATA';
-            calcClrTimer = setTimeout(disarm, 3500);
-            return;
-        }
-        disarm();
-        calcResetAllData();
-        document.dispatchEvent(new CustomEvent('app:reset'));
-    }
-
-    function calcResetAllData() {
-        vibrate(50);
-        ['lrv', 'urv', 'mi', 'cjcTemp', 'leadOhm', 'td', 'ta', 'pd', 'pa', 'zd', 'za', 'rhoD', 'rhoA', 'lfcPct', 'actualPV', 'actualDP', 'ffc', 'flowCalcFixed', 'calibTarget', 'calibSensorMv', 'dpLrv', 'dpUrv', 'dpUnit', 'gDpCdOverride'].forEach(id => {
-            const e = calc$(id);
-            if (e) e.value = '';
-        });
-        calcResetUndo();
-        calcSrcMode = 'ma';
-
-        const defaults = {
-            oilBeta: '0.00085', pAtm: '1.01325', flowBasis: 'mass', dpDir: 'uni', leadOhm: '0',
-            ejxFixedMode: 'off', ejxBenchMode: 'off', ejxSpOffset: '0', ejxBaseTemp: '0',
-            ejxPBase: '1.01325', ejxZBase: '1', ejxPressType: 'gauge', ejxAdvComp: 'off',
-            gDpStdMode: 'off', gDpOutType: 'ratio', gDpElement: 'orifice_flange',
-            gDpPipeD: '102.26', gDpBoreD: '50', gDpPipeMat: 'cs', gDpPlateMat: 'ss316',
-            gDpRefTemp: '20', gDpFluid: 'custom', gDpEosMode: 'manual',
-            gDpMw: '28.9647', gDpTc: '132.53', gDpPc: '37.86', gDpOmega: '0.0335',
-            gDpKappa: '1.40', gDpMu: '0.0185', gDpPressType: 'gauge',
-            gDpPBase: '1.01325', gDpTBase: '0', gDpZBase: '1',
-            gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api'
-        };
-        Object.entries(defaults).forEach(([id, val]) => {
-            const el = calc$(id);
-            if (el) el.value = val;
-        });
-
-        ejxPaBackup = '';
-        ejxBenchAutoKey = '';
-        calc$('cjcTemp').value = '25';
-        calc$('unit').value = '';
-        calc$('ffm').value = 'off';
-        calc$('dpShowMode').value = 'off';
-        if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
-        calcUpdateGlobalDiagnostics(null);
-        calcDamping.reset();
-        calcClearPctButtons();
-        calc$('pp').style.display = 'none';
-        calc$('pb').value = 'hi';
-        calc$('fm').value = 'ln';
-        calcTglF();
-        calc$('sm').value = 'ma';
-        calcTglS();
-        calcEl.mi.disabled = false;
-        calcEl.actualPV.disabled = false;
-        if (calcEl.actualDP) calcEl.actualDP.disabled = false;
-        calcEl.pvVal.innerText = '0.00';
-        calcEl.pvUnit.innerText = '';
-        calcEl.pr.innerText = '0';
-        calcEl.pctDisplay.innerText = '0.0%';
-        calcEl.tb.innerHTML = '';
-        calcEl.rangeError.style.display = 'none';
-        calc$('cjcBox').style.display = 'none';
-        document.querySelectorAll('#tab-calc .calc-btn-pct').forEach(b => b.disabled = false);
-        calcEl.actualPVbox.style.display = 'flex';
-        calcSyncActualDpBox();
-        calcBuildRegularButtons();
-        calcResetNamurState();
-        calcResetDamping();
-        calcSyncStepperState();
-
-        if (document.getElementById('customPointCount')) {
-            document.getElementById('customPointCount').value = '0';
-        }
-        calcBuildCustomInputs();
-        const rt = document.getElementById('customResultTable');
-        if (rt) { rt.innerHTML = ''; rt.style.display = 'none'; }
-
-        calcResetProgressBars();
-        updateADCDisplay(NaN, NaN);
-        updateSensorRangeDisplay('');
-        calcClearPlcRange();
-        calcSetCalibMode('target');
-
-        const ci = document.getElementById('convInput'),
-              cr = document.getElementById('convResult'),
-              cu = document.getElementById('convToUnit'),
-              cb = document.getElementById('convResultBox');
-        if (ci) ci.value = '';
-        if (cr) cr.innerText = '0.00';
-        if (cu) cu.innerText = calc$('convTo')?.value || 'kPa';
-        if (cb) cb.classList.remove('active');
-        try { localStorage.removeItem('calc_state'); } catch (e) {}
-        calcScheduleUpdate();
-        showToast('Calculator data cleared');
-    }
-/* ====================================================================
-       15. LOG - PENGATURAN & PENYIMPANAN
-       ==================================================================== */
-    function logGetCJ() {
-        const m = log$('log-vMode').value;
-        if (!isTcMode(m)) return 0;
-        const cj = calcToNum(log$('log-coldJunction')?.value);
-        return isNaN(cj) ? 0 : cj;
-    }
-
-    function logGetLead() {
-        const m = log$('log-vMode').value;
-        if (m !== 'pt') return 0;
-        const l = calcToNum(log$('log-leadOhm')?.value);
-        return isNaN(l) ? 0 : l;
-    }
-
-    // Nilai terukur di luar batas. Mode sensor dinilai SETELAH koreksi CJC / lead
-    function logIsOutOfLimit(meas) {
-        const m = log$('log-vMode').value;
-        if (m === 'ma') return meas < logClampMap.ma.min || meas > logClampMap.ma.max;
-        return calcIsOutOfSensorRange(m, meas, logGetCJ(), logGetLead());
-    }
-
-    function logLimitNote() {
-        const m = log$('log-vMode').value;
-        if (isTcMode(m)) return ' after CJC';
-        return (m === 'pt' && logGetLead() !== 0) ? ' after lead correction' : '';
-    }
-
-    // Satu-satunya aturan PASS/FAIL (tabel, ringkasan, dan PDF)
-    function logIsPass(errPct, meas, tolPct) {
-        if (log$('log-vMode').value !== 'ma' && logIsOutOfLimit(calcToNum(meas))) return false;
-        return Math.abs(errPct) <= tolPct + 1e-9; // 1e-9: tepat di batas tetap PASS
-    }
-
-    function logSetDir(d) {
-        vibrate(15);
-        logCurrentDir = d;
-        log$('log-dirUp').classList.toggle('active', d === 'up');
-        log$('log-dirDown').classList.toggle('active', d === 'down');
-    }
-
-    function logSetState(s) {
-        vibrate(15);
-        logCurrentState = s;
-        log$('log-stateFound').classList.toggle('found-active', s === 'found');
-        log$('log-stateLeft').classList.toggle('active', s === 'left');
-    }
-
-    function logSetTolMode(mode) {
-        vibrate(15);
-        logTolMode = mode;
-        log$('log-tolModeNone').classList.toggle('active', mode === 'none');
-        log$('log-tolModeActive').classList.toggle('active', mode === 'active');
-        log$('log-tolInputRow').style.display = mode === 'active' ? 'flex' : 'none';
-        log$('log-tolValue').disabled = mode === 'none';
-        logUpdateTolUnit();
-        logRebuildTable();
-        logDrawChart();
-        logSaveSettings();
-    }
-
-    function logGetTolValue() {
-        if (logTolMode === 'none') return null;
-        const v = calcToNum(log$('log-tolValue').value);
-        return isNaN(v) || v <= 0 ? null : v;
-    }
-
-    function logGetTolUnit() { return log$('log-unit').value || 'UNIT'; }
-    function logUpdateTolUnit() { log$('log-tolUnitDisplay').innerText = logGetTolUnit(); }
-    function logGetDispUnit() { return log$('log-unit').value || 'UNIT'; }
-
-    function logLsSet(k, v) {
-        try { localStorage.setItem('log_' + k, JSON.stringify(v)); } catch (e) {}
-    }
-
-    function logLsGet(k, fb) {
-        try {
-            const r = localStorage.getItem('log_' + k);
-            if (r === null || r === undefined) return fb;
-            const p = JSON.parse(r);
-            return (p !== null && p !== undefined) ? p : fb;
-        } catch (e) { return fb; }
-    }
-
-    function logSaveSettings() {
-        logLsSet('settings', {
-            lrv: log$('log-lrv').value,
-            urv: log$('log-urv').value,
-            unit: log$('log-unit').value,
-            mode: log$('log-vMode').value,
-            tech: log$('log-tech').value,
-            tag: log$('log-tag').value,
-            sn: log$('log-sn').value,
-            area: log$('log-area').value,
-            date: log$('log-date').value,
-            cj: log$('log-coldJunction')?.value || '',
-            leadOhm: log$('log-leadOhm')?.value || '0',
-            tolMode: logTolMode,
-            tolValue: log$('log-tolValue').value
-        });
-    }
-
-    function logLoadSettings() {
-        let s = logLsGet('settings', {});
-        if (!s || typeof s !== 'object') s = {};
-        log$('log-tech').value = s.tech || '';
-        log$('log-tag').value = s.tag || '';
-        log$('log-sn').value = s.sn || '';
-        log$('log-area').value = s.area || '';
-        log$('log-lrv').value = s.lrv !== undefined ? s.lrv : '';
-        log$('log-urv').value = s.urv !== undefined ? s.urv : '';
-        log$('log-unit').value = s.unit || '';
-        const validMode = s.mode && Array.from(log$('log-vMode').options).some(o => o.value === s.mode);
-        log$('log-vMode').value = validMode ? s.mode : 'ma';
-        if (log$('log-coldJunction')) log$('log-coldJunction').value = s.cj || '';
-        if (log$('log-leadOhm')) log$('log-leadOhm').value = s.leadOhm || '0';
-        if (s.date) log$('log-date').value = s.date;
-        if (s.tolValue !== undefined) log$('log-tolValue').value = s.tolValue;
-        logTolMode = s.tolMode || 'none';
-        logSetTolMode(logTolMode);
-        logUpdateTolUnit();
-    }
-
-    function logSaveLogs() { logLsSet('logs', logData); }
-
-    function logLoadLogs() {
-        const saved = logLsGet('logs', []);
-        logData = Array.isArray(saved) ? saved : [];
-        logRebuildTable();
-        logDrawChart();
-    }
-
-    function logResetConfirmButtons() {
-        clearTimeout(logConfirmTimer);
-        logConfirmState = null;
-        const b1 = log$('log-btnClear'), b2 = log$('log-btnResetAll');
-        if (b1) b1.textContent = 'RESET LOG ONLY';
-        if (b2) b2.textContent = 'RESET ALL SETTINGS';
-    }
-
-    function logClearLogs() {
-        vibrate(30);
-        if (logConfirmState !== 'clear') {
-            logResetConfirmButtons();
-            logConfirmState = 'clear';
-            log$('log-btnClear').textContent = 'TAP AGAIN TO CONFIRM CLEAR LOG';
-            logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
-            return;
-        }
-        logResetConfirmButtons();
-        logData = [];
-        logSaveLogs();
-        logRebuildTable();
-        log$('log-actIn').value = '';
-        log$('log-maMeasured').value = '';
-        log$('log-convOut').innerText = '';
-        log$('log-maIdeal').innerText = '---';
-        log$('log-unitIdeal').innerText = '';
-        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-        if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
-        logAutoStepActive = false;
-        logAutoStepIdx = -1;
-        logResetAutoBtn();
-        logDrawChart();
-        showToast('Log measurement cleared');
-    }
-
-    function logResetAll() {
-        vibrate(50);
-        if (logConfirmState !== 'all') {
-            logResetConfirmButtons();
-            logConfirmState = 'all';
-            log$('log-btnResetAll').textContent = 'TAP AGAIN TO RESET ALL DATA';
-            logConfirmTimer = setTimeout(logResetConfirmButtons, 3500);
-            return;
-        }
-        logResetConfirmButtons();
-        try { localStorage.removeItem('log_settings'); } catch (e) {}
-        try { localStorage.removeItem('log_logs'); } catch (e) {}
-        ['log-tech', 'log-tag', 'log-sn', 'log-area', 'log-lrv', 'log-urv', 'log-unit', 'log-actIn', 'log-maMeasured'].forEach(id => log$(id).value = '');
-        log$('log-vMode').value = 'ma';
-        if (log$('log-coldJunction')) log$('log-coldJunction').value = '';
-        if (log$('log-leadOhm')) log$('log-leadOhm').value = '0';
-        log$('log-convOut').innerText = '';
-        log$('log-maIdeal').innerText = '---';
-        log$('log-unitIdeal').innerText = '';
-        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-        if (log$('log-tableWarn')) log$('log-tableWarn').style.display = 'none';
-        log$('log-date').value = todayISO();
-        logCurrentDir = 'up';
-        logCurrentState = 'found';
-        logTolMode = 'none';
-        log$('log-tolValue').value = '';
-        log$('log-dirUp').classList.add('active');
-        log$('log-dirDown').classList.remove('active');
-        log$('log-stateFound').classList.add('found-active');
-        log$('log-stateLeft').classList.remove('active');
-        logSetTolMode('none');
-        logData = [];
-        logRebuildTable();
-        logAutoStepActive = false;
-        logAutoStepIdx = -1;
-        logResetAutoBtn();
-        log$('log-validationMsg').style.display = 'none';
-        logUpdateTolUnit();
-        logChgMode();
-        logDrawChart();
-        showToast('All log data reset');
-    }
-
-
-    /* ====================================================================
-       16. LOG - RANGE, TARGET & PV
-       ==================================================================== */
-    function logValidateRange() {
-        const lrv = calcToNum(log$('log-lrv').value),
-              urv = calcToNum(log$('log-urv').value);
-        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) {
-            log$('log-validationMsg').style.display = 'block';
-            return false;
-        }
-        log$('log-validationMsg').style.display = 'none';
-        return true;
-    }
-
-    function logGetSpan() {
-        const lrv = calcToNum(log$('log-lrv').value),
-              urv = calcToNum(log$('log-urv').value);
-        if (isNaN(lrv) || isNaN(urv)) return NaN;
-        return urv - lrv;
-    }
-
-    function logChgMode(preserveUnit) {
-        vibrate(15);
-        const m = log$('log-vMode').value;
-        log$('log-cjRow').style.display = isTcMode(m) ? 'flex' : 'none';
-        if (log$('log-leadRow')) log$('log-leadRow').style.display = (m === 'pt') ? 'flex' : 'none';
-        const unitInput = log$('log-unit');
-        const wasLocked = unitInput.disabled;
-        if (m === 'ma') {
-            unitInput.disabled = false;
-            unitInput.style.background = 'var(--input)';
-            unitInput.style.borderColor = 'var(--border2)';
-            if (!preserveUnit && wasLocked && (unitInput.value === '°C' || unitInput.value === 'Ω' || unitInput.value === 'mV')) {
-                unitInput.value = '';
-            }
-        } else {
-            unitInput.value = '°C';
-            unitInput.disabled = true;
-            unitInput.style.background = 'var(--card)';
-            unitInput.style.borderColor = 'var(--gold)';
-        }
-        log$('log-clampMsg').innerText = logGetClampMsg();
-        logUpdateTolUnit();
-        logUpd();
-        logRecalcAllRows();
-        logDrawChart();
-        logSaveSettings();
-    }
-
-    function logGetClampMsg() {
-        const m = log$('log-vMode').value,
-              c = logClampMap[m];
-        let msg = c ? `Sensor range: ${c.min}–${c.max} ${c.unit}` : '';
-        if (isTcMode(m)) {
-            msg += ` | CJC: ${logGetCJ().toFixed(1)}°C`;
-        } else if (m === 'pt') {
-            const lVal = logGetLead();
-            if (lVal !== 0) msg += ` | Lead: ${lVal.toFixed(2)}Ω`;
-        }
-        return msg;
-    }
-
-    function logGetTarget(act) {
-        const m = log$('log-vMode').value;
-        const lrv = calcToNum(log$('log-lrv').value);
-        const s = logGetSpan();
-        if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
-        if (m === 'ma') return ((act - lrv) / s) * 16 + 4;
-        if (m === 'pt') return calcPT100_TtoR(act, logGetLead());
-        if (isTcMode(m)) return calcSensorTempToRaw(m, act, logGetCJ(), 0);
-        return NaN;
-    }
-
-    function logGetPV(meas) {
-        const m = log$('log-vMode').value;
-        const lrv = calcToNum(log$('log-lrv').value);
-        const s = logGetSpan();
-        if (isNaN(lrv) || isNaN(s) || s <= 0) return NaN;
-        if (m === 'ma') return ((meas - 4) / 16) * s + lrv;
-        if (m === 'pt') return calcPT100_RtoT(meas, logGetLead());
-        if (isTcMode(m)) return calcSensorRawToTemp(m, meas, logGetCJ(), 0);
-        return NaN;
-    }
-
-    function logUpd() {
-        const m = log$('log-vMode').value,
-              act = calcToNum(log$('log-actIn').value);
-        const unit = logGetDispUnit(),
-              uOut = (m === 'ma' ? 'mA' : m === 'pt' ? 'Ω' : 'mV');
-        log$('log-th-in').innerText = `INPUT (${unit})`;
-        log$('log-th-meas').innerText = `MEAS (${uOut})`;
-        log$('log-th-pv').innerText = `PV (${unit})`;
-        log$('log-th-tar').innerText = `TARGET (${uOut})`;
-        log$('log-clampMsg').innerText = logGetClampMsg();
-
-        if (!logValidateRange()) {
-            log$('log-maIdeal').innerText = 'ERR';
-            return;
-        }
-        if (isNaN(act)) {
-            log$('log-maIdeal').innerText = '---';
-            log$('log-unitIdeal').innerText = uOut;
-            return;
-        }
-        const ideal = logGetTarget(act);
-        if (isNaN(ideal)) {
-            log$('log-maIdeal').innerText = 'ERR';
-            return;
-        }
-        log$('log-maIdeal').innerText = ideal.toFixed(4);
-        log$('log-unitIdeal').innerText = uOut;
-        logConvLive();
-    }
-
-    function logConvLive() {
-        const meas = calcToNum(log$('log-maMeasured').value),
-              unit = logGetDispUnit(),
-              m = log$('log-vMode').value,
-              warnEl = log$('log-measWarn');
-        if (isNaN(meas)) {
-            log$('log-convOut').innerText = '';
-            if (warnEl) warnEl.style.display = 'none';
-            return;
-        }
-        const c = logClampMap[m];
-        if (warnEl && c && logIsOutOfLimit(meas)) {
-            warnEl.textContent = `Warning: ${meas} ${c.unit} outside sensor/NAMUR limit${logLimitNote()} (${c.min}–${c.max} ${c.unit})`;
-            warnEl.style.display = 'block';
-        } else if (warnEl) {
-            warnEl.style.display = 'none';
-        }
-        const pv = logGetPV(meas);
-        log$('log-convOut').innerText = !isNaN(pv) ? `≈ ${pv.toFixed(3)} ${unit}` : '';
-    }
-
-
-    /* ====================================================================
-       17. LOG - TABEL & RINGKASAN
-       ==================================================================== */
-    function logRebuildTable() {
-        log$('log-logBody').innerHTML = '';
-        logData.forEach((l, idx) => logAppendRow(l, idx));
-        logUpdateTableWarn();
-        logUpdateLiveMetrics();
-    }
-
-    function logTolToPct() {
-        const tolVal = logGetTolValue();
-        if (tolVal === null) return null;
-        const span = logGetSpan();
-        if (isNaN(span) || span <= 0) return null;
-        return (tolVal / span) * 100;
-    }
-
-    function logUpdateTableWarn() {
-        const warnEl = log$('log-tableWarn');
-        if (!warnEl) return;
-        const m = log$('log-vMode').value;
-        const c = logClampMap[m];
-        if (!c) {
-            warnEl.style.display = 'none';
-            return;
-        }
-        const outRows = [];
-        logData.forEach((l, i) => {
-            if (l.meas === '' || l.meas === undefined) return;
-            const v = calcToNum(l.meas);
-            if (!isNaN(v) && logIsOutOfLimit(v)) {
-                outRows.push(`#${i + 1}: ${v} ${c.unit}`);
-            }
-        });
-        if (outRows.length > 0) {
-            warnEl.textContent = `Warning outside limit${logLimitNote()} (${c.min}–${c.max} ${c.unit}) → ${outRows.join(', ')}`;
-            warnEl.style.display = 'block';
-        } else {
-            warnEl.style.display = 'none';
-        }
-    }
-
-    function logOnRowMeasInput(idx, inputEl) {
-        calcSanitizeInput(inputEl);
-        const rowData = logData[idx];
-        if (!rowData) return;
-        const tr = inputEl.closest('tr');
-        const meas = calcToNum(inputEl.value);
-        const act = parseFloat(rowData.act);
-        const s = logGetSpan();
-        const ideal = logGetTarget(act);
-        if (!isNaN(ideal)) rowData.target = ideal.toFixed(4);
-        const tolPct = logTolToPct();
-
-        const pvCell = tr?.querySelector('.log-cell-pv');
-        const targetCell = tr?.querySelector('.log-cell-target');
-        const errCell = tr?.querySelector('.log-cell-err');
-        const statusCell = tr?.querySelector('.log-cell-status');
-        const printSpan = tr?.querySelector('.log-cell-meas-print');
-
-        if (targetCell) targetCell.textContent = (rowData.target !== '' && !isNaN(parseFloat(rowData.target))) ? parseFloat(rowData.target).toFixed(3) : '-';
-
-        if (isNaN(meas)) {
-            rowData.meas = '';
-            rowData.pv = '';
-            rowData.err = '';
-            inputEl.classList.remove('warn');
-            if (printSpan) printSpan.textContent = '-';
-            if (pvCell) pvCell.textContent = '-';
-            if (errCell) {
-                errCell.textContent = '-';
-                errCell.style.color = 'var(--text3)';
-            }
-            if (statusCell) {
-                statusCell.textContent = '-';
-                statusCell.className = 'log-td log-cell-status';
-            }
-        } else {
-            rowData.meas = inputEl.value;
-            const pv = logGetPV(meas);
-            const validSpan = !isNaN(pv) && !isNaN(s) && s > 0;
-            const errNum = validSpan ? Number((((pv - act) / s) * 100).toFixed(3)) : NaN;
-            rowData.pv = validSpan ? pv.toFixed(3) : '';
-            rowData.err = validSpan ? errNum.toFixed(3) : '';
-
-            inputEl.classList.toggle('warn', logIsOutOfLimit(meas));
-            if (printSpan) printSpan.textContent = meas.toFixed(3);
-            if (pvCell) pvCell.textContent = validSpan ? rowData.pv : 'ERR';
-
-            if (validSpan) {
-                if (errCell) {
-                    errCell.textContent = rowData.err + '%';
-                    errCell.style.color = tolPct !== null ? (logIsPass(errNum, meas, tolPct) ? 'var(--green)' : 'var(--red)') : 'var(--text3)';
-                }
-                if (statusCell) {
-                    if (tolPct !== null) {
-                        const passed = logIsPass(errNum, meas, tolPct);
-                        statusCell.textContent = passed ? 'PASS' : 'FAIL';
-                        statusCell.className = 'log-td log-cell-status ' + (passed ? 'pass' : 'fail');
-                    } else {
-                        statusCell.textContent = '-';
-                        statusCell.className = 'log-td log-cell-status';
-                    }
-                }
-            } else {
-                if (errCell) {
-                    errCell.textContent = '-';
-                    errCell.style.color = 'var(--text3)';
-                }
-                if (statusCell) {
-                    statusCell.textContent = '-';
-                    statusCell.className = 'log-td log-cell-status';
+            if (tolSpec.mode === 'span') {
+                var rB = getFormRangeBounds();
+                if (!rB.valid) {
+                    showToast('Range Min & Max required for % Span tolerance.', 'warn');
+                    var rMinEl = document.getElementById('mCalRangeMin') || document.getElementById('mCalRange');
+                    if (rMinEl) rMinEl.focus();
+                    return;
                 }
             }
+            formCal.tolerance = tolSpec.raw;
         }
+        var cleanPts = [];
+        var rowsDom = document.querySelectorAll('#calPtsBody tr');
+        for (var rIdx = 0; rIdx < rowsDom.length; rIdx++) {
+            var trEl = rowsDom[rIdx];
+            var inpV = trEl.querySelector('[data-cfield="inp"]').value.trim();
+            var tEl = trEl.querySelector('[data-cfield="target"]');
+            var aEl = trEl.querySelector('[data-cfield="actual"]');
+            var tV = tEl.value.trim();
+            var aV = aEl.value.trim();
+            if (!inpV && !tV && !aV) continue;
 
-        logUpdateTableWarn();
-        logUpdateLiveMetrics();
-        logSaveLogs();
-        logDrawChart();
-    }
-
-    function logOnRowMeasBlur(idx, inputEl) {
-        const rowData = logData[idx];
-        if (!rowData) return;
-        const meas = calcToNum(inputEl.value);
-        if (isNaN(meas)) {
-            inputEl.value = '';
-            rowData.meas = '';
-            rowData.pv = '';
-            rowData.err = '';
-            logOnRowMeasInput(idx, inputEl);
-            return;
+            var nT = tV ? parseNumInput(tV) : NaN;
+            var nA = aV ? parseNumInput(aV) : NaN;
+            if (tV && isNaN(nT)) { showToast('Target must be a valid number.', 'warn'); tEl.focus(); return; }
+            if (aV && isNaN(nA)) { showToast('Actual must be a valid number.', 'warn'); aEl.focus(); return; }
+            cleanPts.push({ inp: inpV, target: tV, actual: aV });
         }
-        inputEl.value = meas.toFixed(3);
-        const tr = inputEl.closest('tr');
-        const printSpan = tr?.querySelector('.log-cell-meas-print');
-        if (printSpan) printSpan.textContent = meas.toFixed(3);
-        logSaveLogs();
-    }
-
-    function logOnRowMeasKey(e, idx) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
-            if (inputs[idx + 1]) {
-                inputs[idx + 1].focus();
-                inputs[idx + 1].select();
-            } else {
-                e.target.blur();
-            }
-        }
-    }
-
-    function logRecalcAllRows() {
-        if (!logData.length) return;
-        const lrv = calcToNum(log$('log-lrv').value);
-        const urv = calcToNum(log$('log-urv').value);
-        if (isNaN(lrv) || isNaN(urv) || urv <= lrv) return;
-        const s = urv - lrv;
-        logData.forEach(l => {
-            const act = parseFloat(l.act);
-            const ideal = logGetTarget(act);
-            if (!isNaN(ideal)) l.target = ideal.toFixed(4);
-            const meas = (l.meas !== '' && l.meas !== undefined) ? calcToNum(l.meas) : NaN;
-            if (!isNaN(meas)) {
-                const pv = logGetPV(meas);
-                l.pv = isNaN(pv) ? '' : pv.toFixed(3);
-                l.err = isNaN(pv) ? '' : (((pv - act) / s) * 100).toFixed(3);
-            }
-        });
-        logRebuildTable();
-        logSaveLogs();
-    }
-
-    function logAppendRow(l, idx) {
-        const body = log$('log-logBody'),
-              row = body.insertRow(-1);
-        row.className = 'log-tr';
-        const tolPct = logTolToPct();
-        const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
-        const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
-        const errNum = hasErr ? parseFloat(l.err) : NaN;
-        let status = '-', statusClass = '';
-        if (hasMeas && hasErr && tolPct !== null) {
-            const passed = logIsPass(errNum, l.meas, tolPct);
-            status = passed ? 'PASS' : 'FAIL';
-            statusClass = passed ? 'pass' : 'fail';
-        }
-        const stateCode = (l.state === 'AL') ? 'AL' : 'AF';
-        const stateClass = (stateCode === 'AL') ? 'al' : 'af';
-        const measDisplay = hasMeas ? calcToNum(l.meas).toFixed(3) : '';
-        const measPrint = hasMeas ? measDisplay : '-';
-        const pvDisplay = (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-';
-        const targetDisplay = (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-';
-        const errDisplay = (hasMeas && hasErr) ? (l.err + '%') : '-';
-        const errColor = (hasMeas && hasErr)
-            ? (tolPct !== null ? (logIsPass(errNum, l.meas, tolPct) ? 'var(--green)' : 'var(--red)') : 'var(--text3)')
-            : 'var(--text3)';
-        const isWarn = hasMeas && logIsOutOfLimit(calcToNum(l.meas));
-
-        row.innerHTML =
-            `<td class="log-td ${stateClass}">${stateCode}</td>` +
-            `<td class="log-td">${escapeHtml(l.dir)}</td>` +
-            `<td class="log-td">${escapeHtml(l.act)}</td>` +
-            `<td class="log-td">` +
-                `<input type="text" class="log-cell-meas${isWarn ? ' warn' : ''}" value="${escapeHtml(measDisplay)}" placeholder="0.000" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">` +
-                `<span class="log-cell-meas-print">${escapeHtml(measPrint)}</span>` +
-            `</td>` +
-            `<td class="log-td log-cell-pv">${pvDisplay}</td>` +
-            `<td class="log-td log-cell-target">${targetDisplay}</td>` +
-            `<td class="log-td log-cell-err" style="color:${errColor}">${errDisplay}</td>` +
-            `<td class="log-td log-cell-status ${statusClass}">${status}</td>` +
-            `<td class="log-td log-no-print"><button class="log-btn-del-box">x</button></td>`;
-
-        const input = row.querySelector('.log-cell-meas');
-        input.addEventListener('input', () => logOnRowMeasInput(idx, input));
-        input.addEventListener('blur', () => logOnRowMeasBlur(idx, input));
-        input.addEventListener('keydown', e => logOnRowMeasKey(e, idx));
-        row.querySelector('.log-btn-del-box').addEventListener('click', () => logDeleteRow(idx));
-    }
-
-    function logDeleteRow(idx) {
-        vibrate(20);
-        logData.splice(idx, 1);
-        logSaveLogs();
-        logRebuildTable();
-        logDrawChart();
-    }
-
-    function logComputeSummaryMetrics() {
-        const filled = logData.filter(d => d.meas !== '' && d.meas !== undefined && d.err !== '' && d.err !== undefined && !isNaN(parseFloat(d.err)));
-        const afRows = filled.filter(d => (d.state || 'AF') === 'AF');
-        const alRows = filled.filter(d => d.state === 'AL');
-        const tolPct = logTolToPct();
-        const maxAbsErr = filled.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
-
-        let maxHyst = 0, hasHyst = false;
-        const ups = filled.filter(d => d.dir === '▲');
-        const downs = filled.filter(d => d.dir === '▼');
-        ups.forEach(u => {
-            downs.forEach(dw => {
-                if ((u.state || 'AF') === (dw.state || 'AF') && Math.abs(parseFloat(u.act) - parseFloat(dw.act)) < 1e-3) {
-                    hasHyst = true;
-                    maxHyst = Math.max(maxHyst, Math.abs(parseFloat(u.err) - parseFloat(dw.err)));
-                }
-            });
-        });
-
-        const evalSet = rows => {
-            if (rows.length === 0 || tolPct === null) return null;
-            const pass = rows.filter(r => logIsPass(parseFloat(r.err), r.meas, tolPct)).length;
-            return { pass, total: rows.length, allPass: pass === rows.length };
-        };
-
-        return {
-            total: filled.length, rowCount: logData.length, tolPct, maxAbsErr, maxHyst, hasHyst,
-            afEval: evalSet(afRows), alEval: evalSet(alRows), allEval: evalSet(filled)
+        calPayload = {
+            calRange: formCal.calRange,
+            calUnit: formCal.calUnit,
+            tolerance: formCal.tolerance,
+            calPoints: cleanPts
         };
     }
 
-    function logUpdateLiveMetrics() {
-        const box = log$('log-liveMetrics');
-        if (!box) return;
-        if (logData.length === 0) {
-            box.style.display = 'none';
-            return;
+    var eid = fVal('editId');
+    var tglCal = parseDate(rawCal);
+    var period = parseInt(fVal('mPeriod'), 10) || 12;
+    var repairCal = parseDate(rawRepair);
+    var oldItem = eid ? allData.find(function (x) { return x.id === eid; }) : null;
+    if (eid && !oldItem) {
+        showToast('This record no longer exists (deleted on another device).', 'warn');
+        tutupModal('modalForm');
+        return;
+    }
+    var tglExp = computeExpiry(oldItem, tglCal, period);
+    var oldStatus = oldItem ? getStatus(oldItem.tglExp).cls : '';
+    var newStatus = getStatus(tglExp).cls;
+    var isRecalibration = false;
+    if (oldItem && oldStatus === 'status-exp' && newStatus === 'status-ok') {
+        var today = new Date();
+        today.setHours(0, 0, 0, 0);
+        var calDate = ymdToLocalDate(tglCal);
+        if (calDate) {
+            var diffDays = Math.abs(Math.round((today - calDate) / 86400000));
+            if (diffDays <= 7) isRecalibration = true;
         }
-        const m = logComputeSummaryMetrics();
-        box.style.display = 'flex';
-        const afTxt = m.afEval ? `${m.afEval.pass}/${m.afEval.total}` : '—';
-        const alTxt = m.alEval ? `${m.alEval.pass}/${m.alEval.total}` : '—';
-        box.innerHTML =
-            `<div><div style="font-size:8.5px;color:var(--text3);">MAX ERR</div><div style="font-weight:bold;">${m.total > 0 ? m.maxAbsErr.toFixed(3) + '%' : '—'}</div></div>` +
-            `<div><div style="font-size:8.5px;color:var(--text3);">HYSTERESIS</div><div style="font-weight:bold;color:var(--blue);">${m.hasHyst ? m.maxHyst.toFixed(3) + '%' : 'N/A'}</div></div>` +
-            `<div><div style="font-size:8.5px;color:var(--text3);">AS FOUND</div><div style="font-weight:bold;color:${!m.afEval ? 'var(--text3)' : m.afEval.allPass ? 'var(--green)' : 'var(--red)'};">${afTxt}</div></div>` +
-            `<div><div style="font-size:8.5px;color:var(--text3);">AS LEFT</div><div style="font-weight:bold;color:${!m.alEval ? 'var(--text3)' : m.alEval.allPass ? 'var(--green)' : 'var(--red)'};">${alTxt}</div></div>`;
     }
 
-
-    /* ====================================================================
-       18. LOG - IMPORT, INPUT DATA & AUTO STEP
-       ==================================================================== */
-    function logSyncConfigFromConverter(silent) {
-        const cLrv = calcToNum(calc$('lrv').value);
-        const cUrv = calcToNum(calc$('urv').value);
-        if (isNaN(cLrv) || isNaN(cUrv) || cUrv <= cLrv) {
-            if (!silent) showToast('Set valid LRV & URV in Converter first');
-            return false;
-        }
-        const sm = calc$('sm').value;
-        const fm = calc$('fm').value;
-        if (isFlowMode(fm)) {
-            if (!silent) showToast('Flow √ΔP is process calc — use LINEAR in Converter to sync');
-            return false;
-        }
-        if (sm === 'ma-rev') {
-            if (!silent) showToast('Verification Log only supports Direct 4-20 mA');
-            return false;
-        }
-        let targetMode = 'ma';
-        if (sm === 'pt' || sm === 'tk' || sm === 'ts') targetMode = sm;
-        log$('log-vMode').value = targetMode;
-        log$('log-lrv').value = calc$('lrv').value;
-        log$('log-urv').value = calc$('urv').value;
-        if (targetMode === 'ma') log$('log-unit').value = calc$('unit').value;
-        if (log$('log-coldJunction') && calc$('cjcTemp')) log$('log-coldJunction').value = calc$('cjcTemp').value;
-        if (log$('log-leadOhm') && calc$('leadOhm')) log$('log-leadOhm').value = calc$('leadOhm').value;
-        logChgMode(true);
-        if (!silent) showToast('Synced config from Converter');
-        return true;
+    var chkWO = document.getElementById('mWOPrinted');
+    var data = {
+        wo: sanitizeInput(fVal('mWO')),
+        woPrinted: !!(chkWO && chkWO.checked),
+        tag: sanitizeInput(fVal('mTag')),
+        deptPlant: sanitizeInput(fVal('mDeptPlant')),
+        section: sanitizeInput(fVal('mSection')),
+        site: sanitizeInput(fVal('mSite')),
+        period: period,
+        tglCal: tglCal,
+        tglExp: tglExp,
+        calRange: calPayload.calRange,
+        calUnit: calPayload.calUnit,
+        tolerance: calPayload.tolerance,
+        calPoints: calPayload.calPoints,
+        targetOut: '',
+        actualOut: '',
+        ket: sanitizeInput(fVal('mKet')),
+        repairCal: repairCal || '',
+        updatedAt: safeTimestamp()
+    };
+    if (isRecalibration) data.lastCalibrated = safeTimestamp();
+    if (oldItem && !tglCal && !parseDate(oldItem.tglCal) && !_woCleared) {
+        data.wo = oldItem.wo || '';
+        data.woPrinted = isPrinted(oldItem);
     }
 
-    function logOrderRefPoints(pts, dir) {
-        if (pts.length <= 1) return pts.slice();
-        let isAsc = true, isDesc = true;
-        for (let i = 1; i < pts.length; i++) {
-            if (pts[i].value < pts[i - 1].value) isAsc = false;
-            if (pts[i].value > pts[i - 1].value) isDesc = false;
-        }
-        if (dir === 'down') return (isDesc && !isAsc) ? pts.slice() : pts.slice().reverse();
-        return (isDesc && !isAsc) ? pts.slice().reverse() : pts.slice();
+    if (!data.tag) {
+        showToast('Tag No is required!', 'warn');
+        var mTag = document.getElementById('mTag');
+        if (mTag) mTag.focus();
+        return;
     }
-
-    function logImportRefTable() {
-        vibrate(25);
-        const sm = calc$('sm').value;
-        const fm = calc$('fm').value;
-        if (isFlowMode(fm)) {
-            showToast('Flow √ΔP is process calc — switch Converter to LINEAR to import');
-            return;
-        }
-        if (sm === 'ma-rev') {
-            showToast('Verification Log only supports Direct 4-20 mA');
-            return;
-        }
-        const res = calcGetRefTablePoints();
-        if (!res.ok) {
-            showToast(res.reason);
-            return;
-        }
-        logSyncConfigFromConverter(true);
-        if (!logValidateRange()) {
-            showToast('Set valid LRV & URV in Converter or Verification Log first');
-            return;
-        }
-
-        const ordered = logOrderRefPoints(res.points, logCurrentDir);
-        const stateCode = logCurrentState === 'found' ? 'AF' : 'AL';
-        const dirChar = logCurrentDir === 'up' ? '▲' : '▼';
-        const startIdx = logData.length;
-
-        ordered.forEach(pt => {
-            const ideal = logGetTarget(pt.value);
-            logData.push({
-                state: stateCode,
-                dir: dirChar,
-                act: pt.value,
-                meas: '',
-                pv: '',
-                target: !isNaN(ideal) ? ideal.toFixed(4) : '',
-                err: ''
-            });
-        });
-
-        logSaveLogs();
-        logRebuildTable();
-        logDrawChart();
-
-        const inputs = document.querySelectorAll('#log-logBody .log-cell-meas');
-        if (inputs[startIdx]) {
-            inputs[startIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-            setTimeout(() => inputs[startIdx].focus(), 180);
-        }
-
-        showToast(`Imported ${ordered.length} ${res.modeLabel} rows (${stateCode} ${dirChar}) to Log`);
-    }
-
-    function logAddLog() {
-        vibrate(25);
-        if (!logValidateRange()) {
-            showToast('LRV & URV invalid (URV > LRV)');
-            return;
-        }
-        const act = calcToNum(log$('log-actIn').value),
-              meas = calcToNum(log$('log-maMeasured').value);
-        if (isNaN(act) || isNaN(meas)) {
-            showToast('Fill Input Reference & Measured Output');
-            return;
-        }
-        const ideal = logGetTarget(act),
-              pv = logGetPV(meas);
-        if (isNaN(ideal) || isNaN(pv)) return;
-        const s = logGetSpan();
-        if (isNaN(s) || s <= 0) {
-            showToast('Span must be > 0');
-            return;
-        }
-        const err = ((pv - act) / s) * 100;
-        logData.push({
-            state: logCurrentState === 'found' ? 'AF' : 'AL',
-            dir: logCurrentDir === 'up' ? '▲' : '▼',
-            act,
-            meas: meas.toFixed(4),
-            pv: pv.toFixed(3),
-            target: ideal.toFixed(4),
-            err: err.toFixed(3)
-        });
-        logAppendRow(logData[logData.length - 1], logData.length - 1);
-        logUpdateTableWarn();
-        logUpdateLiveMetrics();
-        log$('log-actIn').value = '';
-        log$('log-maMeasured').value = '';
-        log$('log-convOut').innerText = '';
-        if (log$('log-measWarn')) log$('log-measWarn').style.display = 'none';
-        logUpd();
-        logSaveLogs();
-        logDrawChart();
-        if (logAutoStepActive) logAdvanceAutoStep();
-    }
-
-    function logResetAutoBtn() {
-        const btn = log$('log-btnAuto');
-        btn.innerText = 'AUTO STEP (0%–100%)';
-        btn.classList.remove('running');
-    }
-
-    function logAutoStep() {
-        vibrate(20);
-        if (logAutoStepActive) {
-            logAutoStepActive = false;
-            logAutoStepIdx = -1;
-            log$('log-actIn').value = '';
-            log$('log-maMeasured').value = '';
-            log$('log-convOut').innerText = '';
-            logResetAutoBtn();
-            logUpd();
-            showToast('Auto Step cancelled');
-            return;
-        }
-        if (!logValidateRange()) {
-            showToast('URV must be greater than LRV');
-            return;
-        }
-        const lrv = calcToNum(log$('log-lrv').value),
-              s = logGetSpan();
-        if (isNaN(lrv) || isNaN(s) || s <= 0) {
-            showToast('Span must be > 0');
-            return;
-        }
-        logActiveSteps = (logCurrentDir === 'down') ? LOG_STEPS_DOWN : LOG_STEPS_UP;
-        logAutoStepIdx = 0;
-        logAutoStepActive = true;
-        logSetAutoRef(lrv, s, 0);
-    }
-
-    function logSetAutoRef(lrv, s, i) {
-        const ref = Number((lrv + (s * logActiveSteps[i] / 100)).toFixed(4));
-        log$('log-actIn').value = ref;
-        log$('log-maMeasured').value = '';
-        log$('log-convOut').innerText = '';
-        logUpd();
-        const btn = log$('log-btnAuto');
-        btn.innerText = `AUTO STEP ${logActiveSteps[i]}% (${i + 1}/5) — TAP TO STOP`;
-        btn.classList.add('running');
-        log$('log-maMeasured').focus();
-    }
-
-    function logAdvanceAutoStep() {
-        const lrv = calcToNum(log$('log-lrv').value),
-              s = logGetSpan();
-        logAutoStepIdx++;
-        if (logAutoStepIdx >= logActiveSteps.length) {
-            logAutoStepActive = false;
-            logAutoStepIdx = -1;
-            logResetAutoBtn();
-            showToast('Auto Step complete (5/5)');
-            return;
-        }
-        logSetAutoRef(lrv, s, logAutoStepIdx);
-    }
-
-
-    /* ====================================================================
-       19. LOG - GRAFIK ERROR
-       ==================================================================== */
-    function logDrawChart() {
-        if (logChartRaf) cancelAnimationFrame(logChartRaf);
-        logChartRaf = requestAnimationFrame(logDrawChartNow);
-    }
-
-    function logDrawChartNow() {
-        logChartRaf = null;
-        const cvs = log$('log-errorChart');
-        if (!cvs) return;
-        const ctx = cvs.getContext('2d');
-        const container = cvs.parentElement;
-        const isPrint = logIsPrinting;
-        const dpr = isPrint ? 2 : Math.min(window.devicePixelRatio || 1, 3);
-        const w = isPrint ? 560 : Math.max(280, (container.offsetWidth || 360) - 24);
-        const h = isPrint ? 215 : Math.max(165, Math.round(w * 0.44));
-
-        cvs.width = Math.round(w * dpr);
-        cvs.height = Math.round(h * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-        const mrg = { top: 18, right: 16, bottom: 28, left: 46 },
-              pw = w - mrg.left - mrg.right,
-              ph = h - mrg.top - mrg.bottom;
-
-        const cs = getComputedStyle(document.documentElement);
-        const colBg = isPrint ? '#ffffff' : (cs.getPropertyValue('--card').trim() || '#15171c');
-        const colBorder = isPrint ? '#000000' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
-        const colGrid = isPrint ? '#dddddd' : (cs.getPropertyValue('--border2').trim() || '#2e333d');
-        const colText = isPrint ? '#333333' : (cs.getPropertyValue('--text3').trim() || '#969da8');
-
-        ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = colBg;
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = colBorder;
-        ctx.lineWidth = isPrint ? 1.5 : 1;
-        ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
-
-        const validData = logData.filter(d =>
-            d.meas !== '' && d.meas !== undefined &&
-            d.err !== '' && d.err !== undefined &&
-            !isNaN(parseFloat(d.err))
-        );
-
-        const midY = mrg.top + ph / 2;
-        const tolPct = logTolToPct();
-        const maxDataErr = validData.reduce((m, d) => Math.max(m, Math.abs(parseFloat(d.err) || 0)), 0);
-        const maxNeeded = Math.max(maxDataErr * 1.18, (tolPct || 0) * 1.25, 2.0);
-        const yHalfMax = maxNeeded <= 2.5 ? 2.5 : maxNeeded <= 5 ? 5 : maxNeeded <= 10 ? 10 : Math.ceil(maxNeeded / 5) * 5;
-        const yToPx = errPct => midY - (errPct / yHalfMax) * (ph / 2);
-
-        ctx.font = '600 9px Inter, sans-serif';
-        ctx.textAlign = 'right';
-        [-yHalfMax, -yHalfMax / 2, 0, yHalfMax / 2, yHalfMax].forEach(v => {
-            const y = yToPx(v);
-            ctx.strokeStyle = v === 0 ? colText : colGrid;
-            ctx.lineWidth = v === 0 ? 0.9 : 0.5;
-            ctx.beginPath();
-            ctx.moveTo(mrg.left, y);
-            ctx.lineTo(w - mrg.right, y);
-            ctx.stroke();
-
-            ctx.fillStyle = colText;
-            ctx.fillText((v > 0 ? '+' : '') + Number(v.toFixed(2)) + '%', mrg.left - 5, y + 3);
-        });
-
-        if (tolPct !== null && tolPct > 0) {
-            const x1 = mrg.left, x2 = mrg.left + pw;
-            const yTop = yToPx(tolPct), yBot = yToPx(-tolPct);
-            ctx.strokeStyle = '#ff9500';
-            ctx.lineWidth = 1.25;
-            ctx.setLineDash([4, 4]);
-            ctx.beginPath(); ctx.moveTo(x1, yTop); ctx.lineTo(x2, yTop); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(x1, yBot); ctx.lineTo(x2, yBot); ctx.stroke();
-            ctx.setLineDash([]);
-        }
-
-        ctx.strokeStyle = isPrint ? '#000000' : colText;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(mrg.left, h - mrg.bottom);
-        ctx.lineTo(w - mrg.right, h - mrg.bottom);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(mrg.left, mrg.top);
-        ctx.lineTo(mrg.left, h - mrg.bottom);
-        ctx.stroke();
-
-        if (validData.length === 0) {
-            ctx.fillStyle = colText;
-            ctx.font = '600 11px Inter, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(
-                logData.length > 0 ? 'Fill MEAS values in table to plot' : 'No data points recorded',
-                mrg.left + pw / 2,
-                midY - 10
+    if (!eid) {
+        var dups = findDuplicatesByTag(data.tag, data.deptPlant, data.section, data.site);
+        if (dups.length > 0) {
+            showDuplicateWarning(data.tag, dups,
+                function () { doSaveData(eid, data); },
+                function () { showToast('Save cancelled - duplicate tag.', 'warn'); }
             );
             return;
         }
+    }
+    doSaveData(eid, data);
+}
 
-        const lrv = calcToNum(log$('log-lrv').value), urv = calcToNum(log$('log-urv').value);
-        const hasRange = !isNaN(lrv) && !isNaN(urv) && urv > lrv;
-        const minData = Math.min(...validData.map(d => parseFloat(d.act)));
-        const maxData = Math.max(...validData.map(d => parseFloat(d.act)));
-        const xMin = hasRange ? Math.min(lrv, minData) : minData;
-        const xMax = hasRange ? Math.max(urv, maxData) : maxData;
-        const xSpan = xMax - xMin;
-        const xToPx = actVal => xSpan > 0 ? mrg.left + ((actVal - xMin) / xSpan) * pw : mrg.left + pw / 2;
+function doSaveData(eid, data) {
+    if (isSaving) return;
+    isSaving = true;
+    var btn = document.getElementById('btnSimpan');
+    if (btn) { btn.disabled = true; btn.textContent = 'SAVING...'; }
 
-        ctx.fillStyle = colText;
-        ctx.font = '600 8.5px JetBrains Mono, monospace';
-        ctx.textAlign = 'center';
-        [0, 0.25, 0.5, 0.75, 1].forEach(frac => {
-            const ref = xMin + xSpan * frac;
-            ctx.fillText(ref.toFixed(1), mrg.left + pw * frac, h - 7);
-        });
+    function finish() {
+        isSaving = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'SAVE'; }
+    }
+    function toPayload(docId) {
+        var copy = Object.assign({}, data);
+        copy.id = docId;
+        copy.updatedAt = new Date().toISOString();
+        if (copy.lastCalibrated && typeof copy.lastCalibrated !== 'string'
+            && typeof copy.lastCalibrated.seconds !== 'number') {
+            copy.lastCalibrated = new Date().toISOString();
+        }
+        return copy;
+    }
+    function applyLocal(docId) {
+        var idx = allData.findIndex(function (x) { return x.id === docId; });
+        if (idx >= 0) allData[idx] = Object.assign({}, allData[idx], toPayload(docId));
+        else allData.push(toPayload(docId));
+        lastSavedId = docId;
+        saveToCache(allData);
+        tutupModal('modalForm');
+        renderAll();
+        scanAllDuplicates(true);
+        finish();
+    }
 
-        const showLabels = validData.length <= 10;
-        const hasAsLeft = validData.some(d => d.state === 'AL');
-        const drawSeries = (dirChar, color, labelOffset) => {
-            const pts = validData.filter(d => d.dir === dirChar).slice().sort((a, b) => a.act - b.act);
-            if (pts.length === 0) return;
-            ['AF', 'AL'].forEach(state => {
-                const line = pts.filter(d => (d.state === 'AL' ? 'AL' : 'AF') === state);
-                if (line.length < 2) return;
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 1.6;
-                ctx.setLineDash(state === 'AF' && hasAsLeft ? [5, 3] : []);
-                ctx.beginPath();
-                line.forEach((d, i) => {
-                    const x = xToPx(parseFloat(d.act));
-                    const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(parseFloat(d.err))));
-                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    if (!navigator.onLine || !db) {
+        var offlineId = eid || generateOfflineId();
+        addPending(eid ? 'update' : 'add', toPayload(offlineId), offlineId);
+        applyLocal(offlineId);
+        return;
+    }
+
+    var failLabel = eid ? 'Update failed: ' : 'Save failed: ';
+    var settled = false;
+    var timer = null;
+    function onError(err) {
+        clearTimeout(timer);
+        var late = settled;
+        settled = true;
+        if (!late) finish();
+        showToast(failLabel + (err.message || err), 'error');
+        if (late) refreshFromServer(true);
+    }
+    try {
+        var col = db.collection('instruments');
+        var ref = eid ? col.doc(eid) : col.doc();
+        var payload = cleanPayloadForFirestore(data);
+        payload.updatedAt = safeTimestamp();
+        var write = eid ? ref.set(payload, { merge: true }) : ref.set(payload);
+        timer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            applyLocal(ref.id);
+            showToast('Saved on this device. Waiting for server confirmation.', 'warn');
+        }, SAVE_ACK_TIMEOUT);
+        write.then(function () {
+            clearTimeout(timer);
+            if (settled) return;
+            settled = true;
+            applyLocal(ref.id);
+            showToast(eid ? 'Instrument updated!' : 'Instrument added!', 'success');
+        }).catch(onError);
+    } catch (err) {
+        onError(err);
+    }
+}
+
+function hapusData(id) {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    var item = allData.find(function (x) { return x.id === id; });
+    var tagLabel = item && item.tag ? item.tag : 'this instrument';
+    credentialsReady.then(function () {
+        showDialogModal({
+            title: 'DELETE INSTRUMENT',
+            variant: 'danger',
+            html: 'You are about to delete <b>' + escHTML(tagLabel) + '</b>.<br>This action cannot be undone.',
+            confirmText: 'DELETE RECORD',
+            cancelText: 'CANCEL',
+            input: {
+                label: 'Confirm with Engineer Code',
+                placeholder: '******',
+                type: 'password',
+                maxLength: 20,
+                expectedHash: localStorage.getItem(ENGINEER_HASH_KEY),
+                errorMessage: 'Wrong Engineer Code! Deletion cancelled.'
+            },
+            onConfirm: function () {
+                var delPayload = { deleted: true, updatedAt: safeTimestamp() };
+                if (!navigator.onLine || !db) {
+                    addPending('update', delPayload, id);
+                    allData = allData.filter(function (x) { return x.id !== id; });
+                    saveToCache(allData);
+                    renderAll();
+                    scanAllDuplicates(true);
+                    showToast('Delete queued offline!', 'warn');
+                    return;
+                }
+                var settled = false;
+                function removeLocal() {
+                    allData = allData.filter(function (x) { return x.id !== id; });
+                    saveToCache(allData);
+                    renderAll();
+                    scanAllDuplicates(true);
+                }
+                var timer = setTimeout(function () {
+                    settled = true;
+                    removeLocal();
+                    showToast('Deleted on this device. Waiting for server confirmation.', 'warn');
+                }, SAVE_ACK_TIMEOUT);
+                db.collection('instruments').doc(id).set(delPayload, { merge: true }).then(function () {
+                    clearTimeout(timer);
+                    if (settled) return;
+                    removeLocal();
+                    showToast('Instrument deleted!', 'success');
+                }).catch(function (err) {
+                    clearTimeout(timer);
+                    showToast('Delete failed: ' + (err.message || err), 'error');
+                    if (settled) refreshFromServer(true);
                 });
-                ctx.stroke();
-                ctx.setLineDash([]);
-            });
-            pts.forEach(d => {
-                const x = xToPx(parseFloat(d.act));
-                const errVal = parseFloat(d.err);
-                const y = Math.max(mrg.top, Math.min(h - mrg.bottom, yToPx(errVal)));
-                ctx.beginPath();
-                ctx.arc(x, y, 4.2, 0, Math.PI * 2);
-                ctx.fillStyle = color;
-                ctx.fill();
-                ctx.strokeStyle = isPrint ? '#000000' : '#ffffff';
-                ctx.lineWidth = 1.1;
-                ctx.stroke();
+            }
+        });
+    });
+}
 
-                if (showLabels) {
-                    ctx.fillStyle = isPrint ? '#000000' : color;
-                    ctx.font = '700 8px JetBrains Mono, monospace';
-                    ctx.textAlign = 'center';
-                    const ly = Math.max(mrg.top + 8, Math.min(h - mrg.bottom - 5, y + labelOffset));
-                    ctx.fillText((errVal >= 0 ? '+' : '') + errVal.toFixed(2) + '%', x, ly);
+function tutupModal(id) {
+    var el = document.getElementById(id);
+    if (el) el.classList.remove('active');
+    if (typeof swPendingReload !== 'undefined' && swPendingReload
+        && typeof isEditingModalOpen === 'function' && !isEditingModalOpen()
+        && typeof applyPWAUpdateReload === 'function') {
+        swPendingReload = false;
+        applyPWAUpdateReload();
+    }
+}
+
+function bukaModalImport() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    var modal = document.getElementById('modalImport');
+    if (modal) modal.classList.add('active');
+}
+
+function bukaSettings() {
+    var role = localStorage.getItem(ROLE_KEY);
+    if (role !== 'admin' && role !== 'viewer') return;
+    var isAdmin = (role === 'admin');
+    /* Engineer melihat semua menu. Viewer hanya melihat baris Theme dan tombol Close;
+       menu lain (kode/PIN, backup, import, reset) khusus Engineer. */
+    var menu = document.querySelector('#modalSettings .settings-menu');
+    if (menu) {
+        Array.prototype.forEach.call(menu.children, function (el) {
+            var keep = el.classList.contains('btn-close-settings') || !!el.querySelector('#themeSelect');
+            el.style.display = (isAdmin || keep) ? '' : 'none';
+        });
+    }
+    var modal = document.getElementById('modalSettings');
+    if (modal) modal.classList.add('active');
+}
+
+/* ====== END OF SESI 4/6 — LANJUT SESI 5/6 ====== */
+/* ==========================================================
+   SESI 5/6 : Smart Reminder, Mass Reset, Wipe Data,
+              CSV Import/Export & Print/PDF Report
+   ========================================================== */
+
+/* ==========================================================
+   SMART REMINDER & MASS RESET
+   ========================================================== */
+function cekReminderExpiredWO() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    var todayStr = new Date().toDateString();
+    if (localStorage.getItem('calTrack_reminderShown') === todayStr) return;
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var count = allData.filter(function (i) {
+        if (!i.tglExp) return false;
+        var expDate = parseItemLocalDate(i.tglExp);
+        var isExpired = expDate && expDate < today;
+        var hasWO = (i.wo && String(i.wo).trim() !== '') || isPrinted(i);
+        return isExpired && hasWO;
+    }).length;
+    if (count > 0) {
+        localStorage.setItem('calTrack_reminderShown', todayStr);
+        var reminderToast = document.createElement('div');
+        reminderToast.className = 'custom-reminder-toast';
+        reminderToast.innerHTML =
+            '<div class="reminder-accent"></div>'
+            + '<div class="reminder-content">'
+            + '<div class="reminder-text"><b>DAILY REMINDER</b><br>There are <b>' + count
+            + ' expired instruments</b> that still have an active WO number attached.</div>'
+            + '<button type="button" class="reminder-btn" id="btnGoToReset">CLEAR OLD WO NOW</button>'
+            + '</div>';
+        document.body.appendChild(reminderToast);
+        setTimeout(function () { reminderToast.classList.add('show'); }, 100);
+        var goBtn = reminderToast.querySelector('#btnGoToReset');
+        if (goBtn) {
+            goBtn.onclick = function () {
+                reminderToast.classList.remove('show');
+                setTimeout(function () { if (reminderToast.parentNode) reminderToast.remove(); }, 350);
+                tutupModal('modalSettings');
+                massResetExpiredWO();
+            };
+        }
+        setTimeout(function () {
+            if (reminderToast.parentNode) {
+                reminderToast.classList.remove('show');
+                setTimeout(function () { if (reminderToast.parentNode) reminderToast.remove(); }, 350);
+            }
+        }, 10000);
+    }
+}
+
+function getExpiredWithWO() {
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return allData.filter(function (i) {
+        if (!i.tglExp) return false;
+        var expDate = parseItemLocalDate(i.tglExp);
+        var isExpired = expDate && expDate < today;
+        var hasWO = (i.wo && String(i.wo).trim() !== '') || isPrinted(i);
+        return isExpired && hasWO;
+    });
+}
+
+function massResetExpiredWO() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (!navigator.onLine || !db) {
+        showDialogModal({
+            title: 'OFFLINE',
+            variant: 'warn',
+            message: 'You are currently OFFLINE.\nThis bulk operation requires an active internet connection to update Cloud Firestore.\n\nPlease reconnect and try again.',
+            confirmText: 'GOT IT',
+            cancelText: null
+        });
+        return;
+    }
+    var expiredItems = getExpiredWithWO();
+    if (expiredItems.length === 0) {
+        showToast('All clear! No expired items with active WO.', 'success');
+        tutupModal('modalSettings');
+        return;
+    }
+    credentialsReady.then(function () {
+        showDialogModal({
+            title: 'RESET WO FOR EXPIRED ITEMS',
+            variant: 'warn',
+            html: 'Found <b>' + expiredItems.length + ' EXPIRED instruments</b> still carrying an old WO number.<br><br>Their WO number and WO Printed flag will be cleared so new WOs can be issued.',
+            confirmText: 'CONTINUE',
+            cancelText: 'CANCEL',
+            onConfirm: function () {
+                showDialogModal({
+                    title: 'FINAL CONFIRMATION',
+                    variant: 'danger',
+                    html: 'Confirm clearing old WO data for <b>' + expiredItems.length + ' expired records</b>.',
+                    confirmText: 'CLEAR ' + expiredItems.length + ' WOs',
+                    cancelText: 'CANCEL',
+                    input: {
+                        label: 'Security Check: Enter Engineer Code',
+                        placeholder: '******',
+                        type: 'password',
+                        maxLength: 20,
+                        expectedHash: localStorage.getItem(ENGINEER_HASH_KEY),
+                        errorMessage: 'Wrong Engineer Code! Reset cancelled.'
+                    },
+                    onConfirm: function () {
+                        if (!navigator.onLine) {
+                            showToast('Offline: mass reset cancelled.', 'warn');
+                            return;
+                        }
+                        var confirmed = {};
+                        expiredItems.forEach(function (x) { confirmed[x.id] = true; });
+                        expiredItems = getExpiredWithWO().filter(function (x) { return confirmed[x.id]; });
+                        if (!expiredItems.length) {
+                            showToast('Nothing left to clear.', 'info');
+                            return;
+                        }
+                        var chunks = [];
+                        for (var i = 0; i < expiredItems.length; i += 400) chunks.push(expiredItems.slice(i, i + 400));
+                        var chain = Promise.resolve();
+                        chunks.forEach(function (chunk) {
+                            chain = chain.then(function () {
+                                var batch = db.batch();
+                                chunk.forEach(function (item) {
+                                    var docRef = db.collection('instruments').doc(item.id);
+                                    batch.set(docRef, {
+                                        wo: '',
+                                        woPrinted: false,
+                                        updatedAt: safeTimestamp()
+                                    }, { merge: true });
+                                });
+                                return batch.commit();
+                            });
+                        });
+                        chain.then(function () {
+                            var nowIso = new Date().toISOString();
+                            expiredItems.forEach(function (item) {
+                                var idx = allData.findIndex(function (x) { return x.id === item.id; });
+                                if (idx >= 0) {
+                                    allData[idx].wo = '';
+                                    allData[idx].woPrinted = false;
+                                    allData[idx].updatedAt = nowIso;
+                                }
+                            });
+                            saveToCache(allData);
+                            renderAll();
+                            tutupModal('modalSettings');
+                            showToast('Cleared WO for ' + expiredItems.length + ' expired items!', 'success');
+                        }).catch(function (err) {
+                            showToast('Mass reset failed: ' + (err.message || err), 'error');
+                        });
+                    }
+                });
+            }
+        });
+    });
+}
+
+function resetAllSettings() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (!navigator.onLine || !db) {
+        showDialogModal({
+            title: 'OFFLINE',
+            variant: 'warn',
+            message: 'You are currently OFFLINE.\nWiping all records requires an active internet connection to update Cloud Firestore.\n\nPlease reconnect and try again.',
+            confirmText: 'GOT IT',
+            cancelText: null
+        });
+        return;
+    }
+    credentialsReady.then(function () {
+        showDialogModal({
+            title: 'DANGER ZONE',
+            variant: 'danger',
+            html: 'This will <b>PERMANENTLY DELETE ALL RECORDS</b> from Cloud Firestore.<br>Deleted data <b>CANNOT</b> be recovered.',
+            confirmText: 'I UNDERSTAND, CONTINUE',
+            cancelText: 'CANCEL',
+            onConfirm: function () {
+                showDialogModal({
+                    title: 'FINAL WARNING',
+                    variant: 'danger',
+                    html: 'Make sure you have exported a <b>CSV BACKUP</b> before wiping all records!',
+                    confirmText: 'WIPE ALL DATA',
+                    cancelText: 'CANCEL',
+                    input: {
+                        label: 'Security Check: Enter Engineer Code',
+                        placeholder: '******',
+                        type: 'password',
+                        maxLength: 20,
+                        expectedHash: localStorage.getItem(ENGINEER_HASH_KEY),
+                        errorMessage: 'Wrong Engineer Code! Wipe cancelled.'
+                    },
+                    onConfirm: function () {
+                        db.collection('instruments').get({ source: 'server' }).then(function (snap) {
+                            var refs = [];
+                            snap.forEach(function (doc) {
+                                if (doc.data().deleted !== true) refs.push(doc.ref);
+                            });
+                            var chain = Promise.resolve();
+                            var chunks = [];
+                            for (var i = 0; i < refs.length; i += 400) chunks.push(refs.slice(i, i + 400));
+                            chunks.forEach(function (chunk) {
+                                chain = chain.then(function () {
+                                    var batch = db.batch();
+                                    chunk.forEach(function (ref) {
+                                        batch.set(ref, { deleted: true, updatedAt: safeTimestamp() });
+                                    });
+                                    return batch.commit();
+                                });
+                            });
+                            return chain;
+                        }).then(function () {
+                            savePending([]);
+                            updateBadges();
+                            allData = [];
+                            localStorage.setItem(LAST_DELTA_SYNC_KEY, String(Date.now()));
+                            localStorage.setItem(LAST_FULL_SYNC_KEY, String(Date.now()));
+                            saveToCache(allData);
+                            renderAll();
+                            scanAllDuplicates(true);
+                            showToast('All data wiped!', 'warn');
+                        }).catch(function (err) {
+                            showToast('Reset failed: ' + (err.message || err), 'error');
+                        });
+                    }
+                });
+            }
+        });
+    });
+}
+
+/* ==========================================================
+   CSV IMPORT / EXPORT
+   ========================================================== */
+function commitCSVImport(items, dupCount) {
+    if (!navigator.onLine || !db) {
+        showToast('Offline: CSV import requires an active internet connection.', 'warn');
+        return;
+    }
+    var chunks = [];
+    for (var j = 0; j < items.length; j += 400) chunks.push(items.slice(j, j + 400));
+    var chain = Promise.resolve();
+    chunks.forEach(function (chunk) {
+        chain = chain.then(function () {
+            var batch = db.batch();
+            chunk.forEach(function (it) {
+                var ref = db.collection('instruments').doc();
+                batch.set(ref, it);
+            });
+            return batch.commit();
+        });
+    });
+    chain.then(function () {
+        tutupModal('modalImport');
+        refreshFromServer(true);
+        showToast('Imported ' + items.length + ' items!' + (dupCount > 0 ? ' (' + dupCount + ' duplicates)' : ''), dupCount > 0 ? 'warn' : 'success');
+    }).catch(function (err) {
+        showToast('Import failed: ' + (err.message || err), 'error');
+    });
+}
+
+function detectCSVDelimiter(firstLine) {
+    var inQ = false, semi = 0, tab = 0, comma = 0;
+    for (var i = 0; i < firstLine.length; i++) {
+        var ch = firstLine.charAt(i);
+        if (ch === '"') inQ = !inQ;
+        else if (!inQ) {
+            if (ch === ';') semi++;
+            else if (ch === '\t') tab++;
+            else if (ch === ',') comma++;
+        }
+    }
+    if (semi > comma && semi >= tab) return ';';
+    if (tab > comma && tab > semi) return '\t';
+    return ',';
+}
+
+function parseCSVText(rawText) {
+    var text = String(rawText || '').replace(/^\uFEFF/, '');
+    var firstNL = text.search(/\r\n|\n|\r/);
+    var headerLine = firstNL === -1 ? text : text.slice(0, firstNL);
+    var delim = detectCSVDelimiter(headerLine);
+    var rows = [];
+    var row = [];
+    var field = '';
+    var inQuotes = false;
+    for (var i = 0; i < text.length; i++) {
+        var c = text.charAt(i);
+        if (inQuotes) {
+            if (c === '"') {
+                if (i + 1 < text.length && text.charAt(i + 1) === '"') { field += '"'; i++; }
+                else inQuotes = false;
+            } else field += c;
+        } else {
+            if (c === '"' && field.trim() === '') { inQuotes = true; field = ''; }
+            else if (c === delim) { row.push(field.trim()); field = ''; }
+            else if (c === '\r' || c === '\n') {
+                if (c === '\r' && i + 1 < text.length && text.charAt(i + 1) === '\n') i++;
+                row.push(field.trim());
+                if (row.some(function (cell) { return cell !== ''; })) rows.push(row);
+                row = [];
+                field = '';
+            } else field += c;
+        }
+    }
+    if (field.length > 0 || row.length > 0) {
+        row.push(field.trim());
+        if (row.some(function (cell) { return cell !== ''; })) rows.push(row);
+    }
+    return rows;
+}
+
+function importCSV(e) {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    if (!navigator.onLine || !db) {
+        showToast('Offline: CSV import requires an active internet connection.', 'warn');
+        e.target.value = '';
+        return;
+    }
+    var f = e.target.files[0];
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function (ev) {
+        var rows = parseCSVText(ev.target.result);
+        if (rows.length < 2) { showToast('CSV file is empty!', 'error'); return; }
+        var h = rows[0].map(function (x) { return x.toLowerCase().trim(); });
+        var idx = { wo: -1, ws: -1, tag: -1, dp: -1, sec: -1, si: -1, per: -1, tc: -1, te: -1, ket: -1, rc: -1 };
+        h.forEach(function (x, i) {
+            if (x.indexOf('repair') !== -1) { idx.rc = i; return; }
+            if (x.indexOf('wo status') !== -1) idx.ws = i;
+            else if (idx.wo === -1 && x.indexOf('wo') !== -1 && x.indexOf('count') === -1) idx.wo = i;
+            if (x.indexOf('tag') !== -1) idx.tag = i;
+            if (x.indexOf('dept') !== -1) idx.dp = i;
+            if (x.indexOf('section') !== -1) idx.sec = i;
+            if (x.indexOf('site') !== -1) idx.si = i;
+            if (x.indexOf('period') !== -1) idx.per = i;
+            if (x.indexOf('calibration') !== -1 || x.indexOf('tgl cal') !== -1) idx.tc = i;
+            if (x.indexOf('expiry') !== -1 || x.indexOf('tgl exp') !== -1) idx.te = i;
+            if (x.indexOf('remarks') !== -1 || x.indexOf('ket') !== -1) idx.ket = i;
+        });
+        if (idx.tag === -1) { showToast('Tag No column not found!', 'error'); return; }
+
+        var items = [];
+        var seenTags = {};
+        var existingTags = {};
+        allData.forEach(function (x) { if (x.tag) existingTags[String(x.tag).trim().toLowerCase()] = true; });
+        var dupInFile = [];
+        var dupInDB = [];
+        var badDates = 0;
+        function readDate(cols, pos) {
+            if (pos === -1) return '';
+            var raw = String(cols[pos] || '').trim();
+            var ymd = parseDate(raw);
+            if (!ymd && raw && raw !== '-') badDates++;
+            return ymd;
+        }
+
+        for (var i = 1; i < rows.length; i++) {
+            var cols = rows[i];
+            var tag = sanitizeInput(cols[idx.tag] || '');
+            if (!tag) continue;
+            var tLower = tag.toLowerCase();
+            if (seenTags[tLower]) dupInFile.push(tag);
+            if (existingTags[tLower]) dupInDB.push(tag);
+            seenTags[tLower] = true;
+
+            var period = idx.per !== -1 ? getPeriod({ period: cols[idx.per] }) : 12;
+            var tc = readDate(cols, idx.tc);
+            var te = readDate(cols, idx.te);
+            if (!te && tc) {
+                var dc = ymdToLocalDate(tc);
+                if (dc) te = localDateToYMD(addMonthsClamped(dc, period));
+            }
+            var wsRaw = idx.ws !== -1 ? String(cols[idx.ws] || '').trim().toLowerCase() : '';
+            items.push({
+                wo: idx.wo !== -1 ? sanitizeInput(cols[idx.wo] || '') : '',
+                woPrinted: (wsRaw === '1' || wsRaw === 'true'),
+                tag: tag,
+                deptPlant: idx.dp !== -1 ? sanitizeInput(cols[idx.dp] || '') : '',
+                section: idx.sec !== -1 ? sanitizeInput(cols[idx.sec] || '') : '',
+                site: idx.si !== -1 ? sanitizeInput(cols[idx.si] || '') : '',
+                period: period,
+                tglCal: tc,
+                tglExp: te,
+                ket: idx.ket !== -1 ? sanitizeInput(cols[idx.ket] || '') : '',
+                repairCal: readDate(cols, idx.rc),
+                updatedAt: safeTimestamp()
+            });
+        }
+
+        if (!items.length) { showToast('No rows with a Tag No found.', 'error'); return; }
+        var dupCount = dupInFile.length + dupInDB.length;
+        if (dupCount > 0 || badDates > 0) {
+            var html = '<div style="text-align:left;font-size:12px;line-height:1.6">';
+            if (dupInFile.length > 0) {
+                html += '<div>&bull; <b>' + dupInFile.length + ' tags</b> appear &gt;1x in file:<br><span style="color:var(--text-muted)">'
+                    + escHTML(dupInFile.slice(0, 5).join(', '))
+                    + (dupInFile.length > 5 ? ', ... (+' + (dupInFile.length - 5) + ')' : '') + '</span></div>';
+            }
+            if (dupInDB.length > 0) {
+                html += '<div style="margin-top:6px">&bull; <b>' + dupInDB.length + ' tags</b> already exist in database:<br><span style="color:var(--text-muted)">'
+                    + escHTML(dupInDB.slice(0, 5).join(', '))
+                    + (dupInDB.length > 5 ? ', ... (+' + (dupInDB.length - 5) + ')' : '') + '</span></div>';
+            }
+            if (badDates > 0) {
+                html += '<div style="margin-top:6px">&bull; <b>' + badDates + ' date values</b> could not be read and will be ignored. Use DD/MM/YYYY.</div>';
+            }
+            html += '<div style="margin-top:10px;text-align:center">Import all <b>' + items.length + ' items</b> anyway?</div></div>';
+            showDialogModal({
+                title: dupCount > 0 ? 'DUPLICATES DETECTED' : 'CHECK IMPORT',
+                variant: 'warn',
+                html: html,
+                confirmText: 'IMPORT ANYWAY (' + items.length + ')',
+                cancelText: 'CANCEL',
+                onConfirm: function () { commitCSVImport(items, dupCount); }
+            });
+            return;
+        }
+        commitCSVImport(items, 0);
+    };
+    r.readAsText(f);
+    e.target.value = '';
+}
+
+function csvEscape(s) {
+    s = String(s == null ? '' : s);
+    if (s.indexOf(',') !== -1 || s.indexOf('"') !== -1 || s.indexOf('\n') !== -1 || s.indexOf('\r') !== -1) {
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+}
+
+function csvDate(v) {
+    return parseDate(v) || (typeof v === 'string' ? csvEscape(v) : '');
+}
+
+function buildCSVBlob(items) {
+    var csv = '\uFEFFWO,WO Status,Tag No,Dept/Plant,Section,Site,Period,Calibration Date,Expiry Date,Remarks,Repair Cal\r\n';
+    items.forEach(function (i) {
+        csv += csvEscape(i.wo || '') + ',' + (isPrinted(i) ? '1' : '0') + ','
+            + csvEscape(i.tag) + ',' + csvEscape(i.deptPlant || '') + ','
+            + csvEscape(i.section || '') + ',' + csvEscape(i.site || '') + ','
+            + getPeriod(i) + ',' + csvDate(i.tglCal) + ',' + csvDate(i.tglExp) + ','
+            + csvEscape(i.ket || '') + ',' + csvDate(i.repairCal) + '\r\n';
+    });
+    return new Blob([csv], { type: 'text/csv;charset=utf-8' });
+}
+
+function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+
+function exportCSV() {
+    if (!allData.length) { showToast('No data available to export!', 'warn'); return; }
+    downloadBlob(buildCSVBlob(allData), 'calibration_' + localDateToYMD(new Date()) + '.csv');
+    showToast('CSV backup (' + allData.length + ' records) downloaded!', 'success');
+}
+
+/* ==========================================================
+   PRINT & PDF REPORT
+   ========================================================== */
+function formatPDFStatusLabel(st) {
+    if (!st || !st.label) return '-';
+    return String(st.label);
+}
+
+function printAll() {
+    var f = getFilteredData();
+    if (!f.length) { showToast('No data available to print or export PDF.', 'warn'); return; }
+    openPrintModal(f, 'Calibration Report');
+}
+
+function openPrintModal(data, title) {
+    window._pendingPrintData = data;
+    window._pendingPrintTitle = title || 'Calibration Report';
+    var summaryEl = document.getElementById('printReportSummary');
+    var previewEl = document.getElementById('printPreviewWrap');
+    var nowStr = new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    if (summaryEl) {
+        summaryEl.innerHTML = '<span>Total Records: <b>' + data.length + ' Instruments</b></span>'
+            + '<span>Generated: <b>' + escHTML(nowStr) + '</b></span>';
+    }
+    if (previewEl) {
+        var limit = Math.min(data.length, 25);
+        var previewRows = '';
+        for (var idx = 0; idx < limit; idx++) {
+            var item = data[idx];
+            var st = getStatus(item.tglExp);
+            previewRows += '<tr>'
+                + '<td>' + (idx + 1) + '</td>'
+                + '<td><b>' + escHTML(item.tag || '-') + '</b></td>'
+                + '<td class="l">' + escHTML(item.deptPlant || '-') + '</td>'
+                + '<td>' + fmtTgl(item.tglCal) + '</td>'
+                + '<td>' + fmtTgl(item.tglExp) + '</td>'
+                + '<td><span class="' + st.cls + '">' + escHTML(st.label) + '</span></td>'
+                + '</tr>';
+        }
+        var extraHtml = data.length > limit
+            ? '<div class="print-preview-more">Previewing ' + limit + ' of ' + data.length + ' records. Full list will be included in PDF.</div>'
+            : '';
+        previewEl.innerHTML = '<table class="print-preview-table"><thead><tr>'
+            + '<th>No</th><th>Tag No</th><th>Dept/Plant</th><th>Calibrated</th><th>Expires</th><th>Status</th>'
+            + '</tr></thead><tbody>' + previewRows + '</tbody></table>' + extraHtml;
+    }
+    var modal = document.getElementById('modalPrintReport');
+    if (modal) modal.classList.add('active');
+}
+
+function buildPrintAreaHTML(data, title) {
+    var rows = '';
+    data.forEach(function (i, idx) {
+        var st = getStatus(i.tglExp);
+        rows += '<tr>'
+            + '<td class="c nowrap">' + (idx + 1) + '</td>'
+            + '<td class="c nowrap">' + escHTML(i.wo || '-') + '</td>'
+            + '<td class="c bold">' + escHTML(i.tag || '-') + '</td>'
+            + '<td class="l">' + escHTML(i.deptPlant || '-') + '</td>'
+            + '<td class="c">' + escHTML(i.section || '-') + '</td>'
+            + '<td class="c">' + escHTML(i.site || '-') + '</td>'
+            + '<td class="c nowrap">' + getPeriod(i) + ' Mo</td>'
+            + '<td class="c mono nowrap">' + fmtTgl(i.tglCal) + '</td>'
+            + '<td class="c mono nowrap">' + fmtTgl(i.tglExp) + '</td>'
+            + '<td class="c nowrap bold ' + st.cls + '">' + escHTML(st.label) + '</td>'
+            + '<td class="l">' + escHTML(i.ket || '-') + '</td>'
+            + '<td class="c mono nowrap">' + fmtTgl(i.repairCal) + '</td>'
+            + '</tr>';
+    });
+    var nowStr = new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    var printArea = document.getElementById('printArea');
+    if (!printArea) {
+        printArea = document.createElement('div');
+        printArea.id = 'printArea';
+        document.body.appendChild(printArea);
+    }
+    printArea.innerHTML =
+        '<div class="pdf-hdr">'
+        + '<div><div class="pdf-title">E&amp;I &mdash; ' + escHTML(title) + '</div>'
+        + '<div class="pdf-sub">Electrical &amp; Instrument Calibration Tracking System</div></div>'
+        + '<div class="pdf-meta"><div><b>Total:</b> ' + data.length + ' Instruments</div>'
+        + '<div><b>Printed:</b> ' + escHTML(nowStr) + '</div></div>'
+        + '</div>'
+        + '<table><colgroup>'
+        + '<col style="width:3%"><col style="width:7%"><col style="width:10%"><col style="width:14%">'
+        + '<col style="width:6%"><col style="width:5%"><col style="width:6%"><col style="width:8.5%">'
+        + '<col style="width:8.5%"><col style="width:8%"><col style="width:15.5%"><col style="width:8.5%">'
+        + '</colgroup><thead><tr>'
+        + '<th>No</th><th>WO</th><th>Tag No</th><th>Dept/Plant</th><th>Section</th><th>Site</th>'
+        + '<th>Period</th><th>Calibrated</th><th>Expires</th><th>Status</th><th>Remarks</th><th>Repair Cal</th>'
+        + '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
+function doPrint(data, title) {
+    if (!data || !data.length) return;
+    tutupModal('modalPrintReport');
+    buildPrintAreaHTML(data, title || 'Calibration Report');
+    function cleanupPrint() {
+        document.body.classList.remove('is-printing-report');
+        window.removeEventListener('afterprint', cleanupPrint);
+    }
+    window.addEventListener('afterprint', cleanupPrint);
+    document.body.classList.add('is-printing-report');
+    var startTs = Date.now();
+    try {
+        if (typeof window.print === 'function') window.print();
+        else {
+            cleanupPrint();
+            showToast('System print dialog unavailable. Use Download PDF.', 'warn');
+            return;
+        }
+    } catch (err) {
+        cleanupPrint();
+        showToast('System print blocked. Use Download PDF.', 'warn');
+        return;
+    }
+    if (Date.now() - startTs < 40) {
+        setTimeout(function () {
+            if (document.body.classList.contains('is-printing-report')) cleanupPrint();
+        }, 2500);
+    } else {
+        cleanupPrint();
+    }
+}
+
+function downloadPDFReport(data, title) {
+    if (!data || !data.length) { showToast('No data to export as PDF!', 'warn'); return; }
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+        showToast('PDF library unavailable offline. Use System Print Dialog.', 'warn');
+        return;
+    }
+    var btn = document.getElementById('btnDownloadPDF');
+    var origText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'GENERATING PDF...'; }
+    setTimeout(function () {
+        try {
+            var jsPDF = window.jspdf.jsPDF;
+            var doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            var autoTableFn = typeof doc.autoTable === 'function'
+                ? function (opts) { return doc.autoTable(opts); }
+                : (typeof window.autoTable === 'function' ? function (opts) { return window.autoTable(doc, opts); } : null);
+            if (!autoTableFn) throw new Error('autoTable plugin not loaded');
+
+            var nowStr = new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            var pageW = doc.internal.pageSize.getWidth();
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(13);
+            doc.setTextColor(17, 24, 39);
+            doc.text('E&I - ' + (title || 'Calibration Report'), 8, 12);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.setTextColor(100, 116, 139);
+            doc.text('Electrical & Instrument Calibration Tracking System', 8, 16.5);
+            doc.setFontSize(8);
+            doc.setTextColor(71, 85, 105);
+            doc.text('Total: ' + data.length + ' Instruments   |   Printed: ' + nowStr, pageW - 8, 16.5, { align: 'right' });
+            doc.setDrawColor(197, 150, 44);
+            doc.setLineWidth(0.6);
+            doc.line(8, 19, pageW - 8, 19);
+
+            var statusClasses = [];
+            var bodyRows = data.map(function (i, idx) {
+                var st = getStatus(i.tglExp);
+                statusClasses.push(st.cls);
+                return [
+                    String(idx + 1),
+                    String(i.wo || '-'),
+                    String(i.tag || '-'),
+                    String(i.deptPlant || '-'),
+                    String(i.section || '-'),
+                    String(i.site || '-'),
+                    String(getPeriod(i) + ' Mo'),
+                    fmtTgl(i.tglCal),
+                    fmtTgl(i.tglExp),
+                    formatPDFStatusLabel(st),
+                    String(i.ket || '-'),
+                    fmtTgl(i.repairCal)
+                ];
+            });
+
+            autoTableFn({
+                startY: 22,
+                margin: { left: 8, right: 8, bottom: 12 },
+                head: [['No', 'WO', 'Tag No', 'Dept/Plant', 'Section', 'Site', 'Period', 'Calibrated', 'Expires', 'Status', 'Remarks', 'Repair Cal']],
+                body: bodyRows,
+                theme: 'grid',
+                styles: {
+                    font: 'helvetica',
+                    fontSize: 7.2,
+                    cellPadding: 1.6,
+                    textColor: [30, 41, 59],
+                    lineColor: [203, 213, 225],
+                    lineWidth: 0.15,
+                    valign: 'middle',
+                    overflow: 'linebreak'
+                },
+                headStyles: {
+                    fillColor: [31, 41, 55],
+                    textColor: [248, 250, 252],
+                    fontStyle: 'bold',
+                    halign: 'center',
+                    fontSize: 7.2
+                },
+                alternateRowStyles: { fillColor: [248, 250, 252] },
+                columnStyles: {
+                    0: { cellWidth: 9, halign: 'center' },
+                    1: { cellWidth: 19, halign: 'center' },
+                    2: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+                    3: { cellWidth: 42, halign: 'left' },
+                    4: { cellWidth: 16, halign: 'center' },
+                    5: { cellWidth: 14, halign: 'center' },
+                    6: { cellWidth: 15, halign: 'center' },
+                    7: { cellWidth: 22, halign: 'center' },
+                    8: { cellWidth: 22, halign: 'center' },
+                    9: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+                    10: { cellWidth: 52, halign: 'left' },
+                    11: { cellWidth: 22, halign: 'center' }
+                },
+                didParseCell: function (hookData) {
+                    if (hookData.section === 'body' && hookData.column.index === 9) {
+                        var cls = statusClasses[hookData.row.index];
+                        if (cls === 'status-ok') hookData.cell.styles.textColor = [21, 128, 61];
+                        else if (cls === 'status-warn') hookData.cell.styles.textColor = [194, 65, 12];
+                        else if (cls === 'status-exp') hookData.cell.styles.textColor = [185, 28, 28];
+                        else if (cls === 'status-pending') hookData.cell.styles.textColor = [161, 98, 7];
+                    }
                 }
             });
-        };
-        drawSeries('▲', '#00d4ff', -8);
-        drawSeries('▼', '#ff3b30', 13);
-    }
 
-
-    /* ====================================================================
-       20. LOG - CETAK / PDF (pakai window.exportCalibrationPdf bila ada)
-       ==================================================================== */
-    function logSavePdf() {
-        vibrate(30);
-        const tech = log$('log-tech').value || '-';
-        const tag = log$('log-tag').value || '-';
-        const sn = log$('log-sn').value || '-';
-        const area = log$('log-area').value || '-';
-        const range = (log$('log-lrv').value || '0') + ' to ' + (log$('log-urv').value || '0') + ' ' + (log$('log-unit').value || '');
-        const d = log$('log-date').value;
-        let formattedDate = '-';
-        if (d) {
-            const [y, m, day] = d.split('-');
-            formattedDate = `${day}-${m}-${y}`;
-        }
-
-        log$('log-p-tech').innerText = tech;
-        log$('log-p-tag').innerText = tag;
-        log$('log-p-sn').innerText = sn;
-        log$('log-p-area').innerText = area;
-        log$('log-p-range').innerText = range;
-        log$('log-p-date').innerText = formattedDate;
-
-        const tolVal = logGetTolValue(),
-              tolUnit = logGetTolUnit();
-        const sum = logComputeSummaryMetrics();
-        const toleranceText = tolVal !== null
-            ? `± ${tolVal} ${tolUnit}` + (sum.tolPct !== null ? ` (±${sum.tolPct.toFixed(2)}% Span)` : '')
-            : 'VERIFICATION ONLY';
-
-        if (tolVal !== null) {
-            log$('log-p-tolerance').innerText = toleranceText;
-            log$('log-p-tolerance').style.color = '#000';
-        } else {
-            log$('log-p-tolerance').innerText = 'VERIFICATION ONLY';
-            log$('log-p-tolerance').style.color = '#666';
-        }
-
-        const outOfRange = log$('log-vMode').value === 'ma' ? 0
-            : logData.filter(l => !isNaN(calcToNum(l.meas)) && logIsOutOfLimit(calcToNum(l.meas))).length;
-        const extraStats = `Max Err: ${sum.maxAbsErr.toFixed(3)}%` + (sum.hasHyst ? ` | Hysteresis: ${sum.maxHyst.toFixed(3)}%` : '') +
-            (outOfRange ? ` | Out of sensor range: ${outOfRange}` : '');
-        let summaryResultText = 'NO DATA';
-        let summaryOk = null;
-        let summaryDetailText = 'No verification points recorded.';
-
-        if (sum.total === 0) {
-            log$('log-p-summary-result').innerHTML = '<span style="color:#333;">NO DATA</span>';
-            log$('log-p-summary-detail').innerText = summaryDetailText;
-        } else if (sum.tolPct === null) {
-            summaryResultText = 'VERIFICATION ONLY';
-            summaryDetailText = `${sum.total} points recorded | ${extraStats}`;
-            log$('log-p-summary-result').innerHTML = '<span style="color:#333;">VERIFICATION ONLY</span>';
-            log$('log-p-summary-detail').innerHTML = `<span style="color:#333;">${escapeHtml(summaryDetailText)}</span>`;
-        } else {
-            const finalEval = sum.alEval || sum.afEval || sum.allEval;
-            const ok = finalEval.allPass,
-                  pct = ok ? 100 : Math.min(99, Math.round((finalEval.pass / finalEval.total) * 100));
-            const afText = sum.afEval ? `AF: ${sum.afEval.pass}/${sum.afEval.total}` : '';
-            const alText = sum.alEval ? `AL: ${sum.alEval.pass}/${sum.alEval.total}` : '';
-            const splitInfo = [afText, alText].filter(Boolean).join(' · ');
-            summaryOk = ok;
-            summaryResultText = ok ? 'PASSED' : 'FAILED';
-            summaryDetailText = `${splitInfo} (${pct}% within ±${tolVal} ${tolUnit}) | ${extraStats}`;
-            log$('log-p-summary-result').innerHTML = ok ? '<span style="color:#006600;">PASSED</span>' : '<span style="color:#cc0000;">FAILED</span>';
-            log$('log-p-summary-detail').innerHTML = `<span style="color:${ok ? '#006600' : '#cc0000'};">${escapeHtml(summaryDetailText)}</span>`;
-        }
-        logSaveSettings();
-
-        logIsPrinting = true;
-        logDrawChartNow();
-        let chartDataUrl = '';
-        try {
-            const cvs = log$('log-errorChart');
-            if (cvs) chartDataUrl = cvs.toDataURL('image/png', 1.0);
-        } catch (e) {}
-        logIsPrinting = false;
-        logDrawChartNow();
-
-        if (typeof window.exportCalibrationPdf === 'function') {
-            try {
-                const modeSel = log$('log-vMode');
-                const modeLabel = modeSel && modeSel.selectedIndex >= 0 ? modeSel.options[modeSel.selectedIndex].text : modeSel?.value || '';
-                const tolPct = sum.tolPct;
-                const rows = logData.map(l => {
-                    const hasMeas = l.meas !== '' && l.meas !== undefined && !isNaN(calcToNum(l.meas));
-                    const hasErr = l.err !== '' && l.err !== undefined && !isNaN(parseFloat(l.err));
-                    const errNum = hasErr ? parseFloat(l.err) : NaN;
-                    const status = (hasMeas && hasErr && tolPct !== null) ? (logIsPass(errNum, l.meas, tolPct) ? 'PASS' : 'FAIL') : '-';
-                    return {
-                        state: (l.state === 'AL') ? 'AL' : 'AF',
-                        dir: l.dir,
-                        act: String(l.act),
-                        meas: hasMeas ? calcToNum(l.meas).toFixed(3) : '-',
-                        pv: (hasMeas && l.pv !== '' && !isNaN(parseFloat(l.pv))) ? parseFloat(l.pv).toFixed(3) : '-',
-                        target: (l.target !== '' && !isNaN(parseFloat(l.target))) ? parseFloat(l.target).toFixed(3) : '-',
-                        err: (hasMeas && hasErr) ? l.err : '-',
-                        status
-                    };
-                });
-                const headers = [
-                    'STATE', 'DIR',
-                    log$('log-th-in').innerText || 'INPUT',
-                    log$('log-th-meas').innerText || 'MEAS',
-                    log$('log-th-pv').innerText || 'PV',
-                    log$('log-th-tar').innerText || 'TARGET',
-                    'ERR', 'STATUS'
-                ];
-                window.exportCalibrationPdf({
-                    tech, tag, sn, area, date: formattedDate, modeLabel, range,
-                    toleranceText, summaryResult: summaryResultText, summaryOk,
-                    summaryDetail: summaryDetailText, headers, rows, chartDataUrl
-                });
-                showToast('PDF downloaded');
-                return;
-            } catch (e) {}
-        }
-
-        logIsPrinting = true;
-        logDrawChartNow();
-        setTimeout(() => { window.print(); }, 100);
-        setTimeout(() => { logIsPrinting = false; logDrawChart(); }, 1000);
-    }
-/* ====================================================================
-       20b. POPUP ALUR KONVERSI FLOW (mA -> DP% -> Flow% -> ISO 5167 / EJX -> PV)
-       ==================================================================== */
-    function flowPopStage(title, val, sub, cls) {
-        return `<div class="flow-pop-stage">` +
-            `<div class="flow-pop-stage-t ${cls}">${title}</div>` +
-            `<div class="flow-pop-stage-v ${cls}">${val}</div>` +
-            `<div class="flow-pop-stage-s">${sub}</div>` +
-        `</div>`;
-    }
-
-    function flowPopStep(tag, cls, html, isResult) {
-        return `<div class="flow-pop-step">` +
-            `<span class="flow-pop-tag ${cls}">${tag}</span>` +
-            `<span class="flow-pop-txt${isResult ? ' flow-pop-res ' + cls : ''}">${html}</span>` +
-        `</div>`;
-    }
-
-    function flowPopEmpty(msg) {
-        return `<div class="flow-pop-empty">${msg}</div>`;
-    }
-
-    function flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt) {
-        const pct = v => (v * 100).toFixed(2) + '%';
-        const neg = v => (v < 0 ? `(${v})` : `${v}`);
-        const reverse = isReverseMa();
-        const mA = calcDamping.current();
-        const steps = [];
-
-        steps.push(flowPopStep('mA→DP', 'c-blue',
-            reverse
-                ? `DP%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
-                : `DP%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
-
-        const dpRng = calcGetDpRange(pv.isBiDir);
-        const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
-        const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
-        steps.push(flowPopStep('ΔP', 'c-orange',
-            `ΔP: ${neg(dpRng.lrv)} + (${pct(pv.dpPct)} × ${dpSpan}) = ${dpActual.toFixed(2)} ${escapeHtml(dpRng.unit)}`));
-
-        if (pv.isBiDir) {
-            steps.push(flowPopStep('√', 'c-green',
-                `Flow%: ${pv.dpNorm < 0 ? '−' : '+'}√|${pct(pv.dpNorm)}| = ${pv.flowPct < 0 ? '−' : ''}${pct(Math.abs(pv.flowPct))}${lfcTxt}`));
-        } else {
-            steps.push(flowPopStep('√', 'c-green',
-                `Flow%: √${pct(Math.max(0, pv.dpNorm))} = ${pct(pv.flowPct)}${lfcTxt}`));
-        }
-
-        if (pv.ejx) {
-            const e = pv.ejx;
-            const dpUnitTxt = escapeHtml(e.dpUnit);
-            steps.push(flowPopStep('RUMUS', 'c-blue',
-                `Yokogawa EJX910A: Q = C × Y × Fa × √(ΔP × (T_base ÷ T_act) × (P_act ÷ P_base) × (Z_base ÷ Z_act)) · ΔP dalam ${dpUnitTxt}`));
-            steps.push(flowPopStep('T', 'c-blue',
-                `T_base: ${neg(e.tBaseC)} + 273.15 = ${e.tBaseK.toFixed(2)} K · T_act: ${neg(e.tActC)} + 273.15 = ${e.tActK.toFixed(2)} K`));
-            steps.push(flowPopStep('P BASE', 'c-blue',
-                `P_base = ${e.pBaseBar.toFixed(5)} bar abs (${fmtNum(e.pBaseKpa)} kPa abs) · Z_base = ${e.zBase.toFixed(4)}`));
-            const benchPaTxt = e.spOffset !== 0
-                ? `Bench SP=DP: Offset ${e.spOffset.toFixed(5)} + ΔP ${e.dpInBar.toFixed(5)} = ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
-                : `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`;
-            const normalPaTxt = e.pressType === 'abs'
-                ? `P_act (Abs): ${e.pAbsBar.toFixed(5)} bar abs · Z_act = ${e.zAct.toFixed(4)}`
-                : `P_act: ${neg(fmtNum(e.paGauge))} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs · Z_act = ${e.zAct.toFixed(4)}`;
-            steps.push(flowPopStep('P ACT', 'c-orange', e.bench ? benchPaTxt : normalPaTxt));
-            steps.push(flowPopStep('EJX-MV', 'c-gold',
-                `Q = ${ejxFormulaText(e, pv.isBiDir)}${pv.lfcActive && pv.lfcMode === 'zero' ? ' → LFC = 0' : ''}`));
-        } else if (pv.iso) {
-            const iso = pv.iso;
-            steps.push(flowPopStep('ISO 5167', 'c-blue',
-                `Master: qm = Cd · E · Y · (π/4)·d²_eff · √(2 · ρf · ΔP) · Elem: ${escapeHtml(iso.geom.elem.label)}`));
-            steps.push(flowPopStep('GEOM', 'c-green',
-                `β = ${iso.beta.toFixed(4)} · E = ${iso.E.toFixed(4)} · Fa = ${iso.Fa.toFixed(5)} · Cd = ${iso.Cd.toFixed(5)} (ReD = ${Math.round(iso.ReD).toLocaleString()})`));
-            steps.push(flowPopStep('TERMO', 'c-orange',
-                `ρf = ${iso.rhoF.toFixed(4)} kg/m³ · Zf = ${iso.zF.toFixed(4)} · Y = ${iso.Y.toFixed(5)} · Loss Δϖ = ${(iso.dpLossBar * 1000).toFixed(2)} mbar`));
-            steps.push(flowPopStep('DEBIT', 'c-gold',
-                `Massa: ${iso.qm_kgh.toFixed(2)} kg/h · Base: ${iso.qb_m3h.toFixed(2)} m³/h · Aktual: ${iso.qa_m3h.toFixed(2)} m³/h`));
-        } else {
-            const cfOk = pv.cf !== 0 && isFinite(pv.cf);
-            const baseFlow = cfOk ? pv.result / pv.cf : pv.result;
-            let baseTxt;
-            if (pv.isBiDir && lrv < 0 && urv > 0) {
-                const ref = pv.flowPct >= 0 ? urv : Math.abs(lrv);
-                baseTxt = `Base: ${pct(pv.flowPct)} × ${ref} = ${baseFlow.toFixed(2)} ${unit}`;
-            } else if (pv.isBiDir) {
-                baseTxt = `Base: ${fmtNum((lrv + urv) / 2)} + (${pct(pv.flowPct)} × ${fmtNum(fmtNum(urv - lrv) / 2)}) = ${baseFlow.toFixed(2)} ${unit}`;
-            } else {
-                baseTxt = `Base: ${neg(lrv)} + (${pct(pv.flowPct)} × ${fmtNum(urv - lrv)}) = ${baseFlow.toFixed(2)} ${unit}`;
+            var totalPages = doc.internal.getNumberOfPages();
+            var pageH = doc.internal.pageSize.getHeight();
+            for (var p = 1; p <= totalPages; p++) {
+                doc.setPage(p);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.5);
+                doc.setTextColor(100, 116, 139);
+                doc.text('E&I - Cal Track', 8, pageH - 5);
+                doc.text('Page ' + p + ' of ' + totalPages, pageW - 8, pageH - 5, { align: 'right' });
             }
-            steps.push(flowPopStep('BASE', 'c-gold', baseTxt));
+            var dateTag = localDateToYMD(new Date());
+            downloadBlob(doc.output('blob'), 'Calibration_Report_' + dateTag + '.pdf');
+            tutupModal('modalPrintReport');
+            showToast('PDF (' + data.length + ' records) downloaded!', 'success');
+        } catch (err) {
+            console.error('PDF generation error:', err);
+            showToast('Failed to generate PDF. Try System Print Dialog.', 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = origText; }
+        }
+    }, 30);
+}
 
-            if (Math.abs(pv.cf - 1) > 1e-4) {
-                steps.push(flowPopStep('CF', 'c-orange',
-                    `Kompensasi: ${baseFlow.toFixed(2)} × ${pv.cf.toFixed(4)} = ${pv.result.toFixed(2)} ${unit}`));
+/* ====== END OF SESI 5/6 — LANJUT SESI 6/6 ====== */
+/* ==========================================================
+   SESI 6/6 : Change Code/PIN, Smart Date Input, Event Wiring,
+              Responsive Handler, Chart Bootstrap Fix,
+              Action Column Fix, PWA Auto-Update,
+              Dashboard UI Polish, Header Compaction, Init &
+              Search Jump Bubble
+   ========================================================== */
+
+function bind(id, evt, fn) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener(evt, fn);
+    return el;
+}
+
+/* ==========================================================
+   CHANGE CODE / PIN (SHA-256 SECURE)
+   ========================================================== */
+function bukaGantiEngineerCode() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    settingMode = 'engineer';
+    var title = document.getElementById('gantiCodeTitle');
+    if (title) title.textContent = 'Change Engineer Code';
+    var rowOld = document.getElementById('rowOldCode');
+    if (rowOld) rowOld.style.display = '';
+    var lbl = document.getElementById('labelNewCode');
+    if (lbl) lbl.textContent = 'New Code (min 4 characters)';
+    var n = document.getElementById('newCodeInput');
+    var c = document.getElementById('confirmCodeInput');
+    if (n) { n.maxLength = 20; n.setAttribute('inputmode', 'text'); }
+    if (c) { c.maxLength = 20; c.setAttribute('inputmode', 'text'); }
+    setFVal('oldCodeInput', '');
+    setFVal('newCodeInput', '');
+    setFVal('confirmCodeInput', '');
+    var msg = document.getElementById('gantiCodeMsg');
+    if (msg) msg.textContent = '';
+    tutupModal('modalSettings');
+    var modal = document.getElementById('modalGantiCode');
+    if (modal) modal.classList.add('active');
+    setTimeout(function () { if (n) { try { n.focus(); } catch { /* abaikan */ } } }, 60);
+}
+
+function bukaGantiViewerPin() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin') return;
+    settingMode = 'viewer';
+    var title = document.getElementById('gantiCodeTitle');
+    if (title) title.textContent = 'Change Viewer PIN (4 digits)';
+    var rowOld = document.getElementById('rowOldCode');
+    if (rowOld) rowOld.style.display = 'none';
+    var lbl = document.getElementById('labelNewCode');
+    if (lbl) lbl.textContent = 'New PIN (4 digits)';
+    var n = document.getElementById('newCodeInput');
+    var c = document.getElementById('confirmCodeInput');
+    if (n) { n.maxLength = 4; n.setAttribute('inputmode', 'numeric'); }
+    if (c) { c.maxLength = 4; c.setAttribute('inputmode', 'numeric'); }
+    setFVal('oldCodeInput', '');
+    setFVal('newCodeInput', '');
+    setFVal('confirmCodeInput', '');
+    var msg = document.getElementById('gantiCodeMsg');
+    if (msg) msg.textContent = '';
+    tutupModal('modalSettings');
+    var modal = document.getElementById('modalGantiCode');
+    if (modal) modal.classList.add('active');
+    setTimeout(function () { if (n) { try { n.focus(); } catch { /* abaikan */ } } }, 60);
+}
+
+var _codeSaving = false;
+
+function simpanGantiCode() {
+    if (localStorage.getItem(ROLE_KEY) !== 'admin' || _codeSaving) return;
+    var mode = settingMode;
+    var isEng = mode === 'engineer';
+    var oldCode = fVal('oldCodeInput').trim();
+    var newCode = fVal('newCodeInput').trim();
+    var confirmVal = fVal('confirmCodeInput').trim();
+    var msg = document.getElementById('gantiCodeMsg');
+    function say(text, color) {
+        if (msg) { msg.style.color = color; msg.textContent = text; }
+    }
+    function fail(text) { say(text, 'var(--red)'); }
+    if (isEng) {
+        if (newCode.length < 4) { fail('Code must be at least 4 characters!'); return; }
+    } else {
+        if (!/^\d{4}$/.test(newCode)) { fail('PIN must be exactly 4 digits!'); return; }
+    }
+    if (newCode !== confirmVal) { fail('Confirmation does not match!'); return; }
+    if (!db || !navigator.onLine) {
+        fail('Internet connection required to change the Code / PIN.');
+        return;
+    }
+
+    var btn = document.getElementById('btnSimpanCode');
+    _codeSaving = true;
+    if (btn) btn.disabled = true;
+    say('Saving to Firebase...', 'var(--text-muted)');
+    function unlock() {
+        _codeSaving = false;
+        if (btn) btn.disabled = false;
+    }
+    credentialsReady.then(function () {
+        return Promise.all([hashSecret(oldCode), hashSecret(newCode)]);
+    }).then(function (hashes) {
+        return saveRemoteSecret(mode, hashes[0], hashes[1]);
+    }).then(function () {
+        unlock();
+        say('Saved to Firebase!', 'var(--green)');
+        setTimeout(function () {
+            tutupModal('modalGantiCode');
+            showToast(isEng ? 'Engineer Code updated!' : 'Viewer PIN updated!', 'success');
+        }, 700);
+    }).catch(function (e) {
+        unlock();
+        console.warn('Credential update failed:', e);
+        if (e && e.isAuthMessage) fail(e.message);
+        else if (e && e.code === 'permission-denied') fail('Access denied. Check Firestore Rules for settings/auth.');
+        else fail('Failed to update credentials. Check your connection.');
+    });
+}
+
+/* ==========================================================
+   SMART DATE INPUT (TEXT + NATIVE PICKER)
+   ========================================================== */
+function attachSmartDateInput(textId, pickerId, onValueChange) {
+    var el = document.getElementById(textId);
+    var picker = pickerId ? document.getElementById(pickerId) : null;
+    if (!el) return;
+
+    el.addEventListener('input', function (e) {
+        var val = el.value;
+        var atEnd = el.selectionStart === val.length && el.selectionEnd === val.length;
+        var isTypingForward = e && e.inputType === 'insertText' && e.data && /^\d$/.test(e.data);
+        if (isTypingForward && atEnd) {
+            if (/^\d{2}$/.test(val) || /^\d{2}\/\d{2}$/.test(val)) el.value = val + '/';
+        }
+        if (picker) picker.value = parseDate(el.value) || '';
+        if (onValueChange) onValueChange(true);
+    });
+
+    el.addEventListener('blur', function () {
+        var raw = el.value.trim();
+        if (raw) {
+            var ymd = parseDate(raw);
+            if (ymd) {
+                el.value = ymdToDMY(ymd);
+                if (picker) picker.value = ymd;
             }
+        } else if (picker) {
+            picker.value = '';
         }
+        if (onValueChange) onValueChange(false);
+    });
 
-        steps.push(flowPopStep('PV', 'c-gold', `PV = ${pv.result.toFixed(2)} ${unit}`, true));
-        return steps.join('');
+    if (picker) {
+        picker.addEventListener('change', function () {
+            el.value = picker.value ? ymdToDMY(picker.value) : '';
+            if (onValueChange) onValueChange(false);
+        });
+    }
+}
+
+/* ==========================================================
+   CORE EVENT LISTENERS & DOM WIRING
+   ========================================================== */
+bind('btnLogin', 'click', doLogin);
+bind('btnLogout', 'click', function () { doLogout(); });
+bind('btnRefresh', 'click', function () {
+    checkPWAUpdate(true);
+    processPending();
+    refreshFromServer(false);
+});
+bind('btnToggleTable', 'click', toggleTable);
+bind('btnResetFilter', 'click', resetFilter);
+bind('btnPrint', 'click', printAll);
+
+document.querySelectorAll('#viewTabs .view-tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+        setViewMode(this.getAttribute('data-view'));
+    });
+});
+
+bind('btnClearOldWO', 'click', function () {
+    _woCleared = true;
+    setFVal('mWO', '');
+    var chk = document.getElementById('mWOPrinted');
+    if (chk) chk.checked = false;
+    var woEl = document.getElementById('mWO');
+    if (woEl) {
+        delete woEl.dataset.savedWo;
+        delete woEl.dataset.savedPrinted;
+    }
+    var expBanner = document.getElementById('expiredEditBanner');
+    if (expBanner) expBanner.style.display = 'none';
+    showToast('Old WO cleared. Ready for new calibration.', 'info');
+    var cal = document.getElementById('mTglCal');
+    if (cal) { try { cal.focus(); } catch { /* abaikan */ } }
+});
+
+bind('btnDownloadPDF', 'click', function () {
+    downloadPDFReport(window._pendingPrintData || getFilteredData(), window._pendingPrintTitle || 'Calibration Report');
+});
+bind('btnTriggerSystemPrint', 'click', function () {
+    doPrint(window._pendingPrintData || getFilteredData(), window._pendingPrintTitle || 'Calibration Report');
+});
+bind('btnClosePrintModal', 'click', function () { tutupModal('modalPrintReport'); });
+bind('modalPrintReport', 'click', function (ev) {
+    if (ev.target === this) tutupModal('modalPrintReport');
+});
+
+bind('btnTambah', 'click', bukaModalTambah);
+bind('btnCekDup', 'click', showDuplicateList);
+bind('btnSimpan', 'click', simpanData);
+bind('btnCancel', 'click', function () { tutupModal('modalForm'); });
+bind('btnBackupCSV', 'click', exportCSV);
+bind('btnImport', 'click', bukaModalImport);
+bind('btnSettings', 'click', bukaSettings);
+bind('btnCloseSettings', 'click', function () { tutupModal('modalSettings'); });
+bind('btnGantiEngineer', 'click', bukaGantiEngineerCode);
+bind('btnGantiViewer', 'click', bukaGantiViewerPin);
+bind('btnBackupSettings', 'click', function () { tutupModal('modalSettings'); exportCSV(); });
+bind('btnImportSettings', 'click', function () { tutupModal('modalSettings'); bukaModalImport(); });
+bind('btnResetWOExpired', 'click', function () { tutupModal('modalSettings'); massResetExpiredWO(); });
+bind('btnResetSettings', 'click', function () { tutupModal('modalSettings'); resetAllSettings(); });
+bind('btnSimpanCode', 'click', simpanGantiCode);
+bind('btnCancelCode', 'click', function () { tutupModal('modalGantiCode'); });
+bind('btnSelectCSV', 'click', function () {
+    var f = document.getElementById('fileCSV');
+    if (f) f.click();
+});
+bind('btnCloseImport', 'click', function () { tutupModal('modalImport'); });
+bind('codeInput', 'keypress', function (e) { if (e.key === 'Enter') doLogin(); });
+
+/* ---------- Filter Inputs ---------- */
+var _searchDebounceTimer = null;
+bind('fSearchTag', 'input', function () {
+    updateClearSearchBtn();
+    clearTimeout(_searchDebounceTimer);
+    _searchDebounceTimer = setTimeout(function () {
+        currentPage = 1;
+        cardPage = 1;
+        renderAll();
+    }, 150);
+});
+
+bind('btnClearSearch', 'click', function () {
+    var inp = document.getElementById('fSearchTag');
+    if (inp) { inp.value = ''; try { inp.focus(); } catch { /* abaikan */ } }
+    updateClearSearchBtn();
+    resetPageAndRender();
+});
+
+bind('fStatus', 'change', resetPageAndRender);
+bind('fPrinted', 'change', resetPageAndRender);
+bind('fBulanCal', 'change', resetPageAndRender);
+bind('fBulanExp', 'change', function () {
+    if (!this.value || this.value.indexOf('m:') !== 0) {
+        var oldDyn = this.querySelector('option[value^="m:"]');
+        if (oldDyn) oldDyn.remove();
+    }
+    resetPageAndRender();
+});
+bind('fTahun', 'change', resetPageAndRender);
+
+attachSmartDateInput('printDari', 'pickDari', function (isLive) {
+    updateClearDateBtn();
+    var v = fVal('printDari').trim();
+    if (!isLive || !v || parseDate(v)) filterByDate();
+});
+attachSmartDateInput('printSampai', 'pickSampai', function (isLive) {
+    updateClearDateBtn();
+    var v = fVal('printSampai').trim();
+    if (!isLive || !v || parseDate(v)) filterByDate();
+});
+
+bind('btnDateThisMonth', 'click', function () {
+    var now = new Date();
+    var y = now.getFullYear();
+    var m = now.getMonth();
+    var lastDay = new Date(y, m + 1, 0);
+    var ymdStart = localDateToYMD(new Date(y, m, 1));
+    var ymdEnd = localDateToYMD(lastDay);
+    setFVal('printDari', ymdToDMY(ymdStart));
+    setFVal('printSampai', ymdToDMY(ymdEnd));
+    setFVal('pickDari', ymdStart);
+    setFVal('pickSampai', ymdEnd);
+    filterByDate();
+});
+
+bind('btnClearDate', 'click', function () {
+    setFVal('printDari', '');
+    setFVal('printSampai', '');
+    setFVal('pickDari', '');
+    setFVal('pickSampai', '');
+    window._filterDate = null;
+    updateClearDateBtn();
+    resetPageAndRender();
+});
+
+bind('autoLogoutSelect', 'change', function () { ubahAutoLogout(this.value); });
+bind('recentDaysSelect', 'change', function () { ubahRecentDays(this.value); });
+bind('themeSelect', 'change', function () { changeTheme(this.value); });
+bind('fileCSV', 'change', importCSV);
+
+/* ---------- Form Date & Multi-Point Calibration Helpers ---------- */
+attachSmartDateInput('mTglCal', 'pickTglCal', function (isLive) {
+    validateCalDateField(!isLive);
+    hitungExpired();
+    toggleWOCheckbox();
+});
+attachSmartDateInput('mRepairCal', 'pickRepairCal');
+
+bind('btnTodayCal', 'click', function () {
+    var ymd = localDateToYMD(new Date());
+    setFVal('mTglCal', ymdToDMY(ymd));
+    setFVal('pickTglCal', ymd);
+    validateCalDateField(false);
+    hitungExpired();
+    toggleWOCheckbox();
+});
+
+bind('btnTodayRepair', 'click', function () {
+    var ymd = localDateToYMD(new Date());
+    setFVal('mRepairCal', ymdToDMY(ymd));
+    setFVal('pickRepairCal', ymd);
+});
+
+bind('mPeriod', 'change', hitungExpired);
+bind('mKetQuick', 'change', isiRemarks);
+bind('mDeptPlantSelect', 'change', isiDeptPlant);
+bind('mSectionSelect', 'change', isiSection);
+
+bind('btnToggleCalResult', 'click', function () {
+    var isOn = this.getAttribute('aria-checked') === 'true';
+    setCalResultSwitch(!isOn, !isOn);
+});
+bind('btnAddCalPt', 'click', function () {
+    var tb = document.getElementById('calPtsBody');
+    if (tb) {
+        tb.insertAdjacentHTML('beforeend', addCalPointRowHTML());
+        updateCalPointsCalc();
+    }
+});
+bind('btnPreset3Pt', 'click', function () { applyLinearPreset(3); });
+bind('btnPreset5Pt', 'click', function () { applyLinearPreset(5); });
+bind('btnClearCalPts', 'click', function () {
+    setFVal('mCalRangeMin', '');
+    setFVal('mCalRangeMax', '');
+    setFVal('mCalRange', '');
+    setFVal('mCalUnit', '');
+    setFVal('mTolerance', '');
+    var tb = document.getElementById('calPtsBody');
+    if (tb) tb.innerHTML = [{}, {}, {}].map(addCalPointRowHTML).join('');
+    updateCalPointsCalc();
+});
+bind('btnCloseVerifView', 'click', function () { tutupModal('modalVerifView'); });
+
+['mCalRangeMin', 'mCalRangeMax', 'mCalRange'].forEach(function (id) {
+    bind(id, 'input', function () {
+        syncCalPointsLinear('range');
+        updateCalPointsCalc();
+    });
+});
+['mCalUnit', 'mTolerance'].forEach(function (id) {
+    bind(id, 'input', updateCalPointsCalc);
+});
+var tolInpEl = document.getElementById('mTolerance');
+if (tolInpEl) {
+    if (tolInpEl.type === 'number') tolInpEl.type = 'text';
+    if (tolInpEl.getAttribute('inputmode') === 'decimal') tolInpEl.setAttribute('inputmode', 'text');
+}
+var calPtsBodyEl = document.getElementById('calPtsBody');
+if (calPtsBodyEl) {
+    calPtsBodyEl.addEventListener('input', function (e) {
+        var cf = e.target && e.target.getAttribute ? e.target.getAttribute('data-cfield') : '';
+        if (cf === 'target') syncCalPointsLinear('target', e.target.closest('tr'));
+        else if (cf === 'inp') syncCalPointsLinear('inp', e.target.closest('tr'));
+        updateCalPointsCalc();
+    });
+    calPtsBodyEl.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.btn-verif-del-row') : null;
+        if (btn) { btn.closest('tr').remove(); updateCalPointsCalc(); }
+    });
+}
+
+/* ---------- Dashboard Cards (Clickable Filters) ---------- */
+function bindClickableCard(id, fn) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('click', fn);
+    el.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
+    });
+}
+bindClickableCard('cardValid', function () { filterByStatus('ok'); });
+bindClickableCard('cardWarn', function () { filterByStatus('warn'); });
+bindClickableCard('cardExp', function () { filterByStatus('exp'); });
+bindClickableCard('cardPending', function () { filterByStatus('pending'); });
+bindClickableCard('cardPrinted', function () { filterByPrinted('yes'); });
+bindClickableCard('cardUnprinted', function () { filterByPrinted('no'); });
+bindClickableCard('cardUpdated', filterRecentlyUpdated);
+
+/* ---------- Filter Dropdowns (Desktop) ---------- */
+['fWOSt', 'fDeptPlant', 'fSection', 'fSite', 'fPeriod', 'fStatus'].forEach(function (fid) {
+    var btn = document.getElementById(fid + 'Btn');
+    if (!btn) return;
+    btn.addEventListener('click', function () { toggleFilterDropdown(fid); });
+    btn.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleFilterDropdown(fid);
+        }
+    });
+});
+
+bind('btnFilterBy', 'click', function (e) {
+    e.stopPropagation();
+    var dd = document.getElementById('filterByDropdown');
+    var btn = document.getElementById('btnFilterBy');
+    if (dd) dd.classList.toggle('show');
+    if (btn) btn.classList.toggle('active');
+});
+
+bind('btnFilterByClose', 'click', function () {
+    var dd = document.getElementById('filterByDropdown');
+    var btn = document.getElementById('btnFilterBy');
+    if (dd) dd.classList.remove('show');
+    if (btn) btn.classList.remove('active');
+});
+
+document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (!t.closest('.filter-by-wrapper') && !t.closest('.filter-by-dropdown')) {
+        var dd = document.getElementById('filterByDropdown');
+        var btn = document.getElementById('btnFilterBy');
+        if (dd) dd.classList.remove('show');
+        if (btn) btn.classList.remove('active');
+    }
+});
+
+/* ---------- Mobile Filter Headers ---------- */
+document.querySelectorAll('[data-filter-header]').forEach(function (header) {
+    header.addEventListener('click', function () {
+        var type = this.getAttribute('data-filter-header');
+        var sub = document.querySelector('[data-filter-sub="' + type + '"]');
+        var isChecked = this.classList.contains('checked');
+        if (isChecked) {
+            this.classList.remove('checked');
+            if (sub) {
+                sub.classList.remove('show');
+                sub.querySelectorAll('.sub-option').forEach(function (o) { o.classList.remove('selected'); });
+            }
+            if (type === 'wo') setFVal('fPrinted', '');
+            else if (type === 'status') setFVal('fStatus', '');
+            else if (type === 'dept') filterCheckboxes.fDeptPlant = {};
+            else if (type === 'section') filterCheckboxes.fSection = {};
+            else if (type === 'site') filterCheckboxes.fSite = {};
+            if (type === 'dept') loadMobileSectionOptions();
+            resetPageAndRender();
+        } else {
+            this.classList.add('checked');
+            if (sub) sub.classList.add('show');
+            if (type === 'dept') loadMobileDeptOptions();
+            if (type === 'section') loadMobileSectionOptions();
+            if (type === 'site') loadMobileSiteOptions();
+        }
+    });
+});
+
+document.querySelectorAll('[data-sub-options]').forEach(function (container) {
+    container.addEventListener('click', function (e) {
+        var t = e.target;
+        if (!t || typeof t.closest !== 'function') return;
+        var option = t.closest('.sub-option');
+        if (!option) return;
+        var type = this.getAttribute('data-sub-options');
+        var value = option.getAttribute('data-value');
+        this.querySelectorAll('.sub-option').forEach(function (opt) { opt.classList.remove('selected'); });
+        option.classList.add('selected');
+        if (type === 'wo') setFVal('fPrinted', value);
+        else if (type === 'status') setFVal('fStatus', value);
+        resetPageAndRender();
+    });
+});
+
+/* ---------- Global Event Delegation ---------- */
+document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || typeof t.matches !== 'function') return;
+    if (t.matches('input[data-filter-mob]')) {
+        updateFilterCheckbox(t.getAttribute('data-filter-mob'), t.getAttribute('data-val'), t.checked);
+    } else if (t.matches('input[data-id][data-val]')) {
+        updateFilterCheckbox(t.getAttribute('data-id'), t.getAttribute('data-val'), t.checked);
+    }
+});
+
+document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+
+    var editBtn = t.closest('[data-edit]');
+    if (editBtn) editData(editBtn.getAttribute('data-edit'));
+
+    var delBtn = t.closest('[data-del]');
+    if (delBtn) hapusData(delBtn.getAttribute('data-del'));
+
+    var verifBtn = t.closest('[data-verif-id]');
+    if (verifBtn) openVerifPreviewModal(verifBtn.getAttribute('data-verif-id'));
+
+    var pageBtn = t.closest('[data-page]');
+    if (pageBtn && !pageBtn.disabled) goPage(parseInt(pageBtn.getAttribute('data-page'), 10));
+
+    var cardPageBtn = t.closest('[data-card-page]');
+    if (cardPageBtn && !cardPageBtn.disabled) {
+        cardPage = parseInt(cardPageBtn.getAttribute('data-card-page'), 10) || 1;
+        var fNow = getFilteredData();
+        renderCard(fNow);
+        updateFilterBadge(fNow);
     }
 
-    function flowPopRender() {
-        const body = document.getElementById('flowPopupBody');
-        if (!body) return;
+    var chipBtn = t.closest('[data-clear-chip]');
+    if (chipBtn) clearFilterChip(chipBtn.getAttribute('data-clear-chip'));
 
-        const fmMode = calc$('fm').value;
-        if (!isFlowMode(fmMode)) {
-            closeFlowPopup();
-            return;
+    if (t.id === 'btnResetBadge' || t.closest('#btnResetBadge')) resetFilter();
+
+    if (t.closest('[data-toggle-card]') && !t.closest('.btn-action')) {
+        var card = t.closest('.cal-card');
+        if (card) {
+            card.classList.toggle('expanded');
+            var toggleText = card.querySelector('.toggle-text');
+            if (toggleText) toggleText.textContent = card.classList.contains('expanded') ? 'Close' : 'Detail';
         }
-
-        const mA = calcDamping.current();
-        const lrv = calcToNum(calc$('lrv').value);
-        const urv = calcToNum(calc$('urv').value);
-        const unit = escapeHtml(calcActiveFlowUnit());
-        const absPhysics = isAbsPhysicsFlowActive();
-
-        if (isNaN(mA)) {
-            body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.');
-            return;
-        }
-        if (calcNamurStatus(mA).status === 'fault') {
-            body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.');
-            return;
-        }
-        if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-            body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).');
-            return;
-        }
-
-        const pv = calcComputePV(mA, lrv, urv, fmMode);
-        if (!pv.valid || isNaN(pv.result)) {
-            body.innerHTML = flowPopEmpty('Kompensasi tidak valid: ' + escapeHtml(pv.reason || 'cek parameter'));
-            return;
-        }
-
-        const pct = v => (v * 100).toFixed(2) + '%';
-        const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-        const lfcTxt = pv.lfcActive
-            ? (pv.lfcMode === 'linear' ? ` → LFC Linear (&lt; ${lfcRaw}%) = ${pct(pv.flowPct)}` : ` → LFC (&lt; ${lfcRaw}%) = 0%`)
-            : '';
-
-        const grid = `<div class="flow-pop-grid">` +
-            flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, isReverseMa() ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
-            `<span class="flow-pop-arrow">→</span>` +
-            flowPopStage('DP', pct(pv.dpNorm), pv.isBiDir ? '±ΔP' : 'ΔP', 'c-orange') +
-            `<span class="flow-pop-arrow">→</span>` +
-            flowPopStage('FLOW', pct(pv.flowPct), pv.isBiDir ? '±√ΔP' : '√ΔP', 'c-green') +
-            `<span class="flow-pop-arrow">→</span>` +
-            flowPopStage('PV', pv.result.toFixed(2), unit, 'c-gold') +
-        `</div>`;
-
-        body.innerHTML = `${grid}<div class="flow-pop-steps">${flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt)}</div>`;
     }
 
-    function flowPopSyncButton() {
-        const btn = document.getElementById('flowPopOpenBtn');
-        const lbl = document.getElementById('flowPopOpenLabel');
-        if (btn) btn.classList.toggle('open', flowPopupOpen);
-        if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
+    if (!t.closest('.filter-btn') && !t.closest('.filter-dropdown')) {
+        document.querySelectorAll('.filter-dropdown').forEach(function (d) { d.classList.remove('show'); });
+    }
+});
+
+document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (e.key === 'Escape') {
+        var open = document.querySelectorAll('.modal-overlay.active');
+        var m = document.getElementById('modalDupWarn') || document.getElementById('modalDupList')
+            || open[open.length - 1];
+        if (m && !document.getElementById('customDialogModal')) {
+            if (m.id === 'modalDupWarn' || m.id === 'modalDupList') m.remove();
+            else tutupModal(m.id);
+        }
+        var dd = document.getElementById('filterByDropdown');
+        var fb = document.getElementById('btnFilterBy');
+        if (dd) dd.classList.remove('show');
+        if (fb) fb.classList.remove('active');
+        document.querySelectorAll('.filter-dropdown').forEach(function (d) { d.classList.remove('show'); });
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && t && typeof t.closest === 'function') {
+        if (t.id === 'btnResetBadge' || (t.closest('[data-toggle-card]') && t.classList.contains('cc-toggle'))) {
+            e.preventDefault();
+            t.click();
+        }
+    }
+});
+
+['modalForm', 'modalImport', 'modalSettings', 'modalGantiCode', 'modalVerifView'].forEach(function (id) {
+    var modal = document.getElementById(id);
+    if (!modal) return;
+    modal.addEventListener('click', function (e) { if (e.target === this) tutupModal(id); });
+});
+
+/* ---------- Enter-to-Next Field Navigation ---------- */
+document.querySelectorAll('#modalForm input:not([type="hidden"]):not([readonly]):not(.native-date-overlay), #modalForm select')
+    .forEach(function (inp, idx, arr) {
+        inp.addEventListener('keypress', function (e) {
+            if (inp.closest('#calResultSection')) return;
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (isSaving) return;
+            if (inp.id === 'mKet') { simpanData(); return; }
+            for (var n = idx + 1; n < arr.length; n++) {
+                if (!arr[n].disabled && arr[n].type !== 'hidden') {
+                    try { arr[n].focus(); } catch { /* abaikan */ }
+                    return;
+                }
+            }
+            simpanData();
+        });
+    });
+
+/* ---------- Table Header Sorting ---------- */
+var thSortMap = { thTag: 'tag', thDept: 'dept', thSec: 'section', thSite: 'site', thPeriod: 'period', thTglCal: 'tglCal', thTglExp: 'tglExp' };
+Object.keys(thSortMap).forEach(function (id) {
+    var thEl = document.getElementById(id);
+    if (!thEl) return;
+    thEl.addEventListener('click', function (e) {
+        var t = e.target;
+        if (t && typeof t.closest === 'function' && (t.closest('.filter-btn') || t.closest('.filter-dropdown'))) return;
+        sortTable(thSortMap[id]);
+    });
+    thEl.addEventListener('keydown', function (e) {
+        if (e.target !== thEl) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortTable(thSortMap[id]); }
+    });
+});
+
+/* ==========================================================
+   RESPONSIVE VIEWPORT HANDLER
+   ========================================================== */
+var mq = window.matchMedia('(max-width:900px)');
+
+function handleViewportChange(e) {
+    var tw = document.querySelector('.table-wrap');
+    var cv = document.getElementById('cardView');
+    var cp = document.getElementById('cardPagination');
+    var pa = document.querySelector('.pagination');
+    if (tw && cv) {
+        if (e.matches) {
+            tw.style.display = 'none';
+            cv.style.display = 'block';
+            if (cp) cp.style.display = 'flex';
+            if (pa) pa.style.display = 'none';
+        } else {
+            tw.style.display = tableVisible ? 'block' : 'none';
+            cv.style.display = 'none';
+            if (cp) cp.style.display = 'none';
+            if (pa) pa.style.display = tableVisible ? 'flex' : 'none';
+        }
+    }
+    scheduleChartRefresh();
+}
+
+if (typeof mq.addEventListener === 'function') mq.addEventListener('change', handleViewportChange);
+else if (typeof mq.addListener === 'function') mq.addListener(handleViewportChange);
+
+var resizeTimer = null;
+window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+        var nowMobile = window.innerWidth <= 900;
+        if (_chartIsMobile !== nowMobile) scheduleChartRefresh();
+    }, 250);
+});
+
+/* ==========================================================
+   CHART BOOTSTRAP FIX
+   ========================================================== */
+var _chartsDeferred = false;
+var _chartLibTimer = null;
+
+function chartsAreVisible() {
+    var ids = ['chartBulan', 'chartWO'];
+    var found = 0;
+    for (var i = 0; i < ids.length; i++) {
+        var c = document.getElementById(ids[i]);
+        if (!c) continue;
+        found++;
+        if (c.offsetParent === null) return false;
+        var box = c.parentElement;
+        if (!box || box.clientWidth <= 0 || box.clientHeight <= 0) return false;
+    }
+    return found > 0;
+}
+
+function chartsHaveZeroSize() {
+    var c1 = document.getElementById('chartBulan');
+    if (chartBulanInstance && c1 && (c1.width === 0 || c1.height === 0)) return true;
+    var c2 = document.getElementById('chartWO');
+    if (chartWOInstance && c2 && (c2.width === 0 || c2.height === 0)) return true;
+    return false;
+}
+
+function destroyAllCharts() {
+    try { if (chartBulanInstance) { chartBulanInstance.destroy(); chartBulanInstance = null; } } catch { /* abaikan */ }
+    try { if (chartWOInstance) { chartWOInstance.destroy(); chartWOInstance = null; } } catch { /* abaikan */ }
+    _chartThemeKey = null;
+    _chartIsMobile = null;
+}
+
+function waitForChartLib() {
+    if (_chartLibTimer) return;
+    var tries = 0;
+    _chartLibTimer = setInterval(function () {
+        tries++;
+        if (typeof Chart !== 'undefined') {
+            clearInterval(_chartLibTimer);
+            _chartLibTimer = null;
+            scheduleChartRefresh();
+        } else if (tries > 40) {
+            clearInterval(_chartLibTimer);
+            _chartLibTimer = null;
+        }
+    }, 150);
+}
+
+function refreshChartsNow() {
+    if (typeof Chart === 'undefined') { _chartsDeferred = true; waitForChartLib(); return; }
+    if (!chartsAreVisible()) { _chartsDeferred = true; return; }
+    if (_chartsDeferred || chartsHaveZeroSize()) {
+        _chartsDeferred = true;
+        updateCharts();
+        return;
+    }
+    try { if (chartBulanInstance) chartBulanInstance.resize(); } catch { /* abaikan */ }
+    try { if (chartWOInstance) chartWOInstance.resize(); } catch { /* abaikan */ }
+    if (chartBulanInstance && chartBulanInstance._revealActive) return;
+    updateCharts();
+}
+
+function scheduleChartRefresh() {
+    requestAnimationFrame(function () {
+        requestAnimationFrame(refreshChartsNow);
+    });
+}
+
+var _updateChartsBase = updateCharts;
+updateCharts = function (prefiltered) {
+    if (typeof Chart === 'undefined') { _chartsDeferred = true; waitForChartLib(); return; }
+    if (!chartsAreVisible()) { _chartsDeferred = true; return; }
+    if (_chartsDeferred) {
+        _chartsDeferred = false;
+        destroyAllCharts();
+    }
+    _updateChartsBase(prefiltered);
+};
+
+var _setSessionBase = setSession;
+setSession = function (r) {
+    _setSessionBase(r);
+    enhanceDashboardDOM();
+    scheduleChartRefresh();
+};
+
+var _setViewModeBase = setViewMode;
+setViewMode = function (mode) {
+    _setViewModeBase(mode);
+    scheduleChartRefresh();
+};
+
+if (typeof ResizeObserver !== 'undefined') {
+    var _chartBoxObserver = new ResizeObserver(function () {
+        if (_chartsDeferred) scheduleChartRefresh();
+    });
+    ['chartBulan', 'chartWO'].forEach(function (id) {
+        var c = document.getElementById(id);
+        if (c && c.parentElement) _chartBoxObserver.observe(c.parentElement);
+    });
+}
+
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && _chartsDeferred) scheduleChartRefresh();
+});
+window.addEventListener('online', function () {
+    if (_chartsDeferred) scheduleChartRefresh();
+});
+
+/* ==========================================================
+   DASHBOARD UI POLISH (CLEAN NUMBERS, TRANSLUCENT BADGES & WO BAR)
+   ========================================================== */
+function injectDashboardUIStyles() {
+    if (document.getElementById('uiDashboardPolishStyle')) return;
+    var st = document.createElement('style');
+    st.id = 'uiDashboardPolishStyle';
+    st.textContent = [
+        '#userBadge.user-badge-mini{',
+        'padding:4px 11px!important;font-size:10.5px!important;',
+        'letter-spacing:0.08em!important;line-height:1.2!important;',
+        'border-radius:999px!important}',
+
+        '#dashValid,#dashApproach,#dashExpired,#dashPending,#dashPrinted,#dashUnprinted,#dashUpdated,',
+        '#targetTotal,#targetBulanan,#targetMingguan,#targetAktual,#woPercent{',
+        'color:#f8fafc!important;font-weight:800!important;letter-spacing:-0.02em;',
+        'font-variant-numeric:tabular-nums}',
+        'body.theme-light #dashValid,body.theme-light #dashApproach,body.theme-light #dashExpired,',
+        'body.theme-light #dashPending,body.theme-light #dashPrinted,body.theme-light #dashUnprinted,',
+        'body.theme-light #dashUpdated,body.theme-light #targetTotal,body.theme-light #targetBulanan,',
+        'body.theme-light #targetMingguan,body.theme-light #targetAktual,body.theme-light #woPercent{',
+        'color:#0f172a!important}',
+
+        '#pctValid,#pctApproach,#pctExpired,#pctPending,#pctPrinted,#pctUnprinted,#pctUpdated{',
+        'display:inline-flex;align-items:center;justify-content:center;',
+        'border:1px solid transparent!important;border-radius:999px!important;',
+        'padding:2px 8px!important;font-weight:700!important;font-variant-numeric:tabular-nums}',
+
+        '#pctValid,#pctPrinted,#pctUpdated{',
+        'background:rgba(34,197,94,0.14)!important;color:#4ade80!important}',
+        'body.theme-light #pctValid,body.theme-light #pctPrinted,body.theme-light #pctUpdated{',
+        'background:rgba(22,163,74,0.12)!important;color:#15803d!important}',
+
+        '#pctExpired{',
+        'background:rgba(239,68,68,0.15)!important;color:#f87171!important}',
+        'body.theme-light #pctExpired{',
+        'background:rgba(220,38,38,0.12)!important;color:#b91c1c!important}',
+
+        '#pctApproach,#pctPending{',
+        'background:rgba(245,158,11,0.16)!important;color:#fbbf24!important}',
+        'body.theme-light #pctApproach,body.theme-light #pctPending{',
+        'background:rgba(217,119,6,0.13)!important;color:#b45309!important}',
+
+        '#pctUnprinted{',
+        'background:rgba(148,163,184,0.18)!important;color:#cbd5e1!important}',
+        'body.theme-light #pctUnprinted{',
+        'background:rgba(15,23,42,0.08)!important;color:#475569!important}',
+        '#cardUnprinted svg{color:#cbd5e1!important}',
+        'body.theme-light #cardUnprinted svg{color:#475569!important}',
+        '.ui-unprinted-lbl{color:#cbd5e1!important}',
+        'body.theme-light .ui-unprinted-lbl{color:#475569!important}',
+
+        '.ui-wo-track{',
+        'height:5px!important;min-height:5px!important;',
+        'display:flex!important;align-items:center!important;',
+        'border-radius:999px!important;border-color:transparent!important;',
+        'background:rgba(255,255,255,0.08)!important;overflow:visible!important}',
+        'body.theme-light .ui-wo-track{',
+        'background:rgba(15,23,42,0.09)!important}',
+        '#overviewSection #woBar,#woBar{',
+        'height:8px!important;',
+        'background:linear-gradient(90deg,#15803d 0%,#22c55e 65%,#4ade80 100%)!important;',
+        'border-radius:999px!important;position:relative;animation:none!important;',
+        'transition:width 0.85s cubic-bezier(0.22,1,0.36,1)!important;',
+        'box-shadow:0 0 10px rgba(34,197,94,0.38)}',
+        '#woBar.is-zero{box-shadow:none!important}',
+        '#woBar::before,#woBar::after{content:none!important;display:none!important;animation:none!important}',
+
+        '.ui-wo-pill{',
+        'border:1px solid transparent!important;',
+        'background:rgba(255,255,255,0.045)!important;',
+        'border-radius:10px!important}',
+        'body.theme-light .ui-wo-pill{',
+        'background:rgba(15,23,42,0.045)!important}',
+
+        '.ui-clean-icon-box{border-color:transparent!important}'
+    ].join('');
+    document.head.appendChild(st);
+}
+
+function findSingleStatContainer(el, otherA, otherB) {
+    if (!el) return null;
+    var cur = el.parentElement;
+    var candidate = null;
+    var depth = 0;
+    while (cur && depth < 2 && cur !== document.body) {
+        if ((otherA && cur.contains(otherA)) || (otherB && cur.contains(otherB))) break;
+        candidate = cur;
+        cur = cur.parentElement;
+        depth++;
+    }
+    return candidate;
+}
+
+function enhanceDashboardDOM() {
+    var woBar = document.getElementById('woBar');
+    var woDone = document.getElementById('woDone');
+    var woPending = document.getElementById('woPending');
+    var woTotal = document.getElementById('woTotal');
+
+    if (woBar && woBar.parentElement && woBar.parentElement !== document.body) {
+        var track = woBar.parentElement;
+        if ((!woDone || !track.contains(woDone)) && (!woTotal || !track.contains(woTotal))) {
+            track.classList.add('ui-wo-track');
+        }
     }
 
-    function openFlowPopup() {
-        const pop = document.getElementById('flowPopup');
-        if (!pop) return;
-        flowPopupOpen = true;
-        pop.classList.add('show');
-        flowPopSyncButton();
-        flowPopRender();
+    var doneBox = findSingleStatContainer(woDone, woPending, woTotal);
+    var pendingBox = findSingleStatContainer(woPending, woDone, woTotal);
+    var totalBox = findSingleStatContainer(woTotal, woDone, woPending);
+    if (doneBox && pendingBox && totalBox && doneBox !== pendingBox && pendingBox !== totalBox) {
+        doneBox.classList.add('ui-wo-pill');
+        pendingBox.classList.add('ui-wo-pill');
+        totalBox.classList.add('ui-wo-pill');
     }
 
-    function closeFlowPopup() {
-        const pop = document.getElementById('flowPopup');
-        flowPopupOpen = false;
-        if (pop) pop.classList.remove('show');
-        flowPopSyncButton();
-    }
-
-    function toggleFlowPopup() {
-        vibrate(15);
-        if (flowPopupOpen) closeFlowPopup(); else openFlowPopup();
-    }
-
-    function initFlowPopup() {
-        document.addEventListener('keydown', e => {
-            if (e.key === 'Escape' && flowPopupOpen) closeFlowPopup();
+    var cardUnp = document.getElementById('cardUnprinted');
+    if (cardUnp) {
+        cardUnp.querySelectorAll('span, div, p, small, label').forEach(function (el) {
+            if (el.id === 'dashUnprinted' || el.id === 'pctUnprinted') return;
+            if (el.children.length === 0 && el.textContent && el.textContent.trim() !== '') {
+                el.classList.add('ui-unprinted-lbl');
+            }
         });
     }
 
+    var ov = document.getElementById('overviewSection');
+    if (ov) {
+        ov.querySelectorAll('div, span').forEach(function (el) {
+            if (el.children.length === 1 && el.firstElementChild && el.firstElementChild.tagName
+                && el.firstElementChild.tagName.toLowerCase() === 'svg'
+                && el.textContent.trim() === ''
+                && !el.closest('button, a, canvas')) {
+                var cs = getComputedStyle(el);
+                if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none') {
+                    el.classList.add('ui-clean-icon-box');
+                }
+            }
+        });
+    }
+}
 
-    /* ====================================================================
-       21a. UI TAMBAHAN: STYLE & PANEL GLOBAL DP (ISO 5167 / EJX-MV)
-       ==================================================================== */
-    function injectStyles() {
-        const st = document.createElement('style');
-        st.textContent = `
-            .sticky-pv-hud{position:fixed;top:10px;left:50%;transform:translate(-50%,-150%);z-index:9990;background:var(--card);border:1.5px solid var(--gold);border-radius:999px;padding:7px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 28px rgba(0,0,0,0.45);cursor:pointer;transition:transform .25s ease,opacity .25s ease;opacity:0;pointer-events:none;max-width:92vw;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
-            .sticky-pv-hud.visible{transform:translate(-50%,0);opacity:1;pointer-events:auto;}
-            .sticky-pv-val{font-size:13px;font-weight:800;color:var(--green);white-space:nowrap;}
-            .sticky-pv-sep{width:1px;height:14px;background:var(--border2);}
-            .sticky-pv-ma{font-size:11.5px;font-weight:700;color:var(--blue);white-space:nowrap;}
-            .sticky-pv-pct{font-size:10.5px;font-weight:700;color:var(--gold);white-space:nowrap;}
-            .ma-stepper-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px;}
-            .ma-step-btn,.ma-undo-btn{padding:8px 0;background:var(--surface-alt);border:1px solid var(--border2);border-radius:8px;color:var(--blue);font-family:var(--font-mono);font-size:10.5px;font-weight:700;cursor:pointer;transition:all .15s;}
-            .ma-step-btn:hover:not(:disabled){border-color:var(--blue);background:rgba(0,212,255,0.1);}
-            .ma-undo-btn{color:var(--gold);display:inline-flex;align-items:center;justify-content:center;}
-            .ma-undo-btn:hover:not(:disabled){border-color:var(--gold);background:var(--gold-tint);}
-            .ma-step-btn:active:not(:disabled),.ma-undo-btn:active:not(:disabled){transform:scale(0.95);}
-            .ma-step-btn:disabled,.ma-undo-btn:disabled{opacity:0.35;cursor:not-allowed;}
-            .copy-host{position:relative;}
-            .copy-mini-btn{position:absolute;top:7px;right:7px;width:26px;height:26px;border-radius:7px;background:var(--surface-alt);border:1px solid var(--border2);color:var(--text3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all .18s;z-index:2;}
-            .copy-mini-btn:hover{border-color:var(--gold);color:var(--gold);background:var(--gold-tint);}
-            .sync-conv-btn{width:100%;padding:9px 10px;margin-bottom:10px;background:var(--gold-tint);border:1px dashed var(--gold);border-radius:10px;color:var(--gold);font-family:var(--font-sans);font-size:10px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:all .2s;}
-            .sync-conv-btn:hover{background:var(--gold);color:var(--active-text);}
-            .gdp-box{margin-top:10px;padding:10px;background:var(--surface-alt);border:1px solid var(--border2);border-radius:10px;}
-            .gdp-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;}
-            .gdp-title{font-size:9.5px;font-weight:800;letter-spacing:0.8px;color:var(--gold);text-transform:uppercase;}
-            .gdp-sub{font-size:8.5px;color:var(--text3);margin-top:2px;}
-            .gdp-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}
-            .gdp-grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px;}
-            .gdp-fld{display:flex;flex-direction:column;gap:3px;}
-            .gdp-lbl{font-size:8.5px;font-weight:700;letter-spacing:0.5px;color:var(--text3);text-transform:uppercase;}
-            .gdp-inp,.gdp-sel{width:100%;box-sizing:border-box;background:var(--input);border:1px solid var(--border2);border-radius:7px;color:var(--text);font-family:var(--font-mono);font-size:11px;padding:6px 7px;outline:none;}
-            .gdp-sel{font-family:var(--font-sans);font-size:10.5px;}
-            .gdp-inp:focus,.gdp-sel:focus{border-color:var(--gold);}
-            .gdp-diag{margin-top:10px;padding:8px;background:var(--card);border:1px solid var(--border2);border-radius:8px;display:none;}
-            .gdp-diag-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-family:var(--font-mono);}
-            .gdp-diag-grid > div{display:flex;flex-direction:column;gap:1px;}
-            .gdp-diag-grid span{font-size:8px;color:var(--text3);text-transform:uppercase;}
-            .gdp-diag-grid b{font-size:10.5px;color:var(--blue);font-weight:700;}
-            .gdp-warn{margin-top:7px;padding-top:6px;border-top:1px dashed var(--border2);font-size:9.5px;color:var(--orange);font-weight:700;line-height:1.35;}
-            body.hide-flow-steps .plc-flow-steps{display:none !important;}
-            .plc-flow-steps:empty{display:none !important;}
-            .flow-switch-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px;padding-top:7px;border-top:1px solid var(--border2);}
-            .flow-switch-lbl{font-size:9.5px;font-weight:700;letter-spacing:0.8px;color:var(--text3);text-transform:uppercase;}
-            .flow-switch-btn{display:inline-flex;align-items:center;gap:6px;background:none;border:none;padding:0;cursor:pointer;color:var(--text3);font-size:10px;font-weight:700;}
-            .flow-switch-track{position:relative;width:34px;height:18px;border-radius:999px;background:var(--border2);transition:background 0.2s ease;display:inline-block;}
-            .flow-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#ffffff;transition:transform 0.2s ease;box-shadow:0 1px 3px rgba(0,0,0,0.4);}
-            .flow-switch-btn.on{color:var(--green);}
-            .flow-switch-btn.on .flow-switch-track{background:var(--green);}
-            .flow-switch-btn.on .flow-switch-knob{transform:translateX(16px);}
-            @media print{.sticky-pv-hud,.copy-mini-btn,.sync-conv-btn{display:none !important;}}
-        `;
+/* ==========================================================
+   DESKTOP TABLE — ACTION COLUMN FIX
+   ========================================================== */
+(function injectActionColumnStyles() {
+    if (document.getElementById('aksiColFixStyle')) return;
+    var st = document.createElement('style');
+    st.id = 'aksiColFixStyle';
+    st.textContent =
+        '.table-wrap{overflow-x:auto;overscroll-behavior-x:contain}'
+        + '.table-wrap::-webkit-scrollbar{height:10px}'
+        + '.table-wrap::-webkit-scrollbar-track{background:var(--surface-3,#282c34);border-radius:8px}'
+        + '.table-wrap::-webkit-scrollbar-thumb{background:var(--gold,#e5b84b);border-radius:8px;border:2px solid var(--surface-3,#282c34)}'
+        + '.table-wrap::-webkit-scrollbar-thumb:hover{background:var(--text,#eef0f4)}'
+        + '.table-wrap{scrollbar-width:thin;scrollbar-color:var(--gold,#e5b84b) var(--surface-3,#282c34)}'
+        + '.cal-table{table-layout:auto;min-width:1260px}'
+        + '.cal-table th.aksi-col,.cal-table td.aksi-col{'
+        +   'width:1%;white-space:nowrap;text-align:center;vertical-align:middle;'
+        +   'padding-left:12px;padding-right:12px;border-left:1px solid var(--border,rgba(255,255,255,.08))}'
+        + '.cal-table td.aksi-col .row-actions{'
+        +   'display:inline-flex;align-items:center;justify-content:center;'
+        +   'gap:6px;flex-wrap:nowrap;white-space:nowrap}'
+        + '.cal-table td.aksi-col .btn-action{'
+        +   'flex:0 0 auto;margin:0;min-width:62px;text-align:center;'
+        +   'white-space:nowrap;transition:transform .14s ease,box-shadow .14s ease,filter .14s ease}'
+        + '.cal-table td.aksi-col .btn-action:hover{transform:translateY(-1px);filter:brightness(1.08)}'
+        + '.cal-table td.aksi-col .btn-action:active{transform:translateY(0)}'
+        + '.cal-table td.aksi-col .btn-action:focus-visible{outline:2px solid var(--gold,#e5b84b);outline-offset:2px}'
+        + '@media (prefers-reduced-motion:reduce){'
+        +   '.cal-table td.aksi-col .btn-action{transition:none}'
+        +   '.cal-table td.aksi-col .btn-action:hover{transform:none}}';
+    document.head.appendChild(st);
+
+    var tb = document.getElementById('tabelBody');
+    var tbl = tb ? tb.closest('table') : null;
+    if (tbl) tbl.classList.add('cal-table');
+    var th = document.getElementById('thAksi');
+    if (th) th.classList.add('aksi-col');
+})();
+
+/* ---------- Scroll To Top ---------- */
+var scrollTopBtn = document.getElementById('scrollTopBtn');
+if (scrollTopBtn) {
+    window.addEventListener('scroll', function () {
+        if (window.scrollY > 450) scrollTopBtn.classList.add('show');
+        else scrollTopBtn.classList.remove('show');
+    }, { passive: true });
+    scrollTopBtn.addEventListener('click', function () {
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    });
+}
+
+/* ---------- PWA Install Prompt ---------- */
+window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    if (document.getElementById('installPWA')) return;
+    var btn = document.createElement('button');
+    btn.id = 'installPWA';
+    btn.type = 'button';
+    btn.textContent = 'INSTALL APP';
+    btn.style.cssText = 'position:fixed;bottom:24px;left:24px;padding:12px 18px;border:none;border-radius:12px;'
+        + 'background:var(--gold);color:#0b0c0e;font-weight:800;z-index:99999;'
+        + 'box-shadow:0 8px 24px rgba(0,0,0,0.4);cursor:pointer;font-size:12px;letter-spacing:0.8px;';
+    document.body.appendChild(btn);
+    btn.addEventListener('click', function () {
+        btn.remove();
+        try {
+            e.prompt();
+            if (e.userChoice && typeof e.userChoice.then === 'function') {
+                e.userChoice.then(function () {}, function () {});
+            }
+        } catch { /* abaikan */ }
+    });
+});
+
+/* ==========================================================
+   PWA AUTO-UPDATE MANAGER
+   ========================================================== */
+var swRegistration = null;
+var swRefreshing = false;
+var swPendingReload = false;
+var lastSwCheck = 0;
+
+function isEditingModalOpen() {
+    return !!document.querySelector('#modalForm.active, #modalImport.active, #modalGantiCode.active, #modalPrintReport.active, #customDialogModal, #modalDupWarn');
+}
+
+function applyPWAUpdateReload() {
+    if (swRefreshing) return;
+    if (isEditingModalOpen()) {
+        swPendingReload = true;
+        showToast('App update ready. Will reload after closing the form.', 'info');
+        return;
+    }
+    swRefreshing = true;
+    showToast('Updating app to the latest version...', 'info');
+    setTimeout(function () { window.location.reload(); }, 900);
+}
+
+function checkPWAUpdate(force) {
+    if (!swRegistration || !navigator.onLine) return;
+    var now = Date.now();
+    if (!force && (now - lastSwCheck < 60000)) return;
+    lastSwCheck = now;
+    try {
+        swRegistration.update().catch(function (e) { console.warn('SW update check failed:', e); });
+    } catch (e) {
+        console.warn('SW update check failed:', e);
+    }
+}
+
+function initPWAAutoUpdate() {
+    if (!('serviceWorker' in navigator)) return;
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController) { hadController = true; return; }
+        applyPWAUpdateReload();
+    });
+
+    function registerSW() {
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+            swRegistration = reg;
+            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            reg.addEventListener('updatefound', function () {
+                var newWorker = reg.installing;
+                if (!newWorker) return;
+                newWorker.addEventListener('statechange', function () {
+                    if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                        newWorker.postMessage({ type: 'SKIP_WAITING' });
+                    }
+                });
+            });
+            document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'visible') checkPWAUpdate(false);
+            });
+            window.addEventListener('focus', function () { checkPWAUpdate(false); });
+            window.addEventListener('online', function () { checkPWAUpdate(true); });
+            setInterval(function () { checkPWAUpdate(false); }, 15 * 60 * 1000);
+        }).catch(function (e) {
+            console.warn('SW reg failed:', e);
+        });
+    }
+
+    if (document.readyState === 'complete') registerSW();
+    else window.addEventListener('load', registerSW);
+}
+
+/* ==========================================================
+   INIT & HEADER COMPACTION
+   ========================================================== */
+function init() {
+    injectDashboardUIStyles();
+    enhanceDashboardDOM();
+    startClock();
+    loadTheme();
+    initPWAAutoUpdate();
+    credentialsReady.then(function () {
+        startAuthSync();
+        checkSession();
+        updateCloudStatus();
+        handleViewportChange(mq);
+        setTimeout(function () {
+            var ci = document.getElementById('codeInput');
+            var ls = document.getElementById('loginScreen');
+            if (ci && ls && ls.style.display !== 'none') {
+                try { ci.focus(); } catch { /* abaikan */ }
+            }
+        }, 250);
+    }).catch(function (e) {
+        console.warn('Credential init error:', e);
+        checkSession();
+        handleViewportChange(mq);
+    });
+}
+
+(function injectHeaderCompactStyles() {
+    var st = document.getElementById('hdrCompactStyle');
+    if (!st) {
+        st = document.createElement('style');
+        st.id = 'hdrCompactStyle';
         document.head.appendChild(st);
     }
-
-    function gdpInputField(id, label, value, placeholder, wrapId, lblId) {
-        const valAttr = value !== undefined && value !== null ? ` value="${escapeHtml(value)}"` : '';
-        const phAttr = placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : '';
-        const wrapAttr = wrapId ? ` id="${wrapId}"` : '';
-        const lblAttr = lblId ? ` id="${lblId}"` : '';
-        return `<div class="gdp-fld"${wrapAttr}>` +
-            `<label class="gdp-lbl"${lblAttr} for="${id}">${label}</label>` +
-            `<input type="text" id="${id}" class="gdp-inp"${valAttr}${phAttr} lang="en" inputmode="decimal">` +
-        `</div>`;
-    }
-
-    function gdpSelectField(id, label, optionsHtml, extraStyle) {
-        const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
-        return `<div class="gdp-fld"${styleAttr}>` +
-            `<label class="gdp-lbl" for="${id}">${label}</label>` +
-            `<select id="${id}" class="gdp-sel">${optionsHtml}</select>` +
-        `</div>`;
-    }
-
-    function gdpOptions(pairs) {
-        return pairs.map(([val, lbl]) => `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`).join('');
-    }
-
-    // Menyuntikkan parameter tambahan EJX910A & Panel Global ISO 5167 / Rosemount
-    function initGlobalDpUi() {
-        const ejxContent = calc$('ejxFixedContent');
-        if (ejxContent && !calc$('ejxPBase')) {
-            const ext = document.createElement('div');
-            ext.className = 'gdp-grid2';
-            ext.style.marginTop = '8px';
-            ext.innerHTML =
-                gdpInputField('ejxPBase', 'Base P (bar·a)', '1.01325') +
-                gdpInputField('ejxZBase', 'Base Z (Zb)', '1') +
-                gdpSelectField('ejxPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
-                gdpSelectField('ejxAdvComp', 'Y &amp; Fa / PR-EOS', gdpOptions([['off', 'OFF (Basic EJX)'], ['on', 'ON (ISO Y·Fa + EOS)']]));
-            ejxContent.appendChild(ext);
-
-            ['ejxPBase', 'ejxZBase'].forEach(id => {
-                const el = calc$(id);
-                if (!el) return;
-                el.addEventListener('input', () => {
-                    calcSanitizeInput(el);
-                    calcOnParamChange();
-                    calcSaveStateDebounced();
-                });
-            });
-            ['ejxPressType', 'ejxAdvComp'].forEach(id => {
-                const el = calc$(id);
-                if (!el) return;
-                el.addEventListener('change', () => {
-                    calcOnParamChange();
-                    calcSaveStateDebounced();
-                });
-            });
-        }
-
-        const ca = calc$('ca');
-        if (ca && !calc$('gDpStdBox')) {
-            const elemOpts = gdpOptions(Object.entries(DP_ELEMENTS).map(([k, v]) => [k, v.label]));
-            const matOpts = gdpOptions(Object.entries(PIPE_MATERIALS).map(([k, v]) => [k, v.label]));
-            const fluidOpts = gdpOptions(Object.entries(FLUID_LIBRARY).map(([k, v]) => [k, v.label]));
-
-            const box = document.createElement('div');
-            box.id = 'gDpStdBox';
-            box.className = 'gdp-box';
-            box.style.display = 'none';
-            box.innerHTML =
-                `<div class="gdp-hdr">` +
-                    `<div>` +
-                        `<div class="gdp-title">Global DP Standard (ISO 5167 / 3051SMV / EJX)</div>` +
-                        `<div class="gdp-sub">Cd(ReD) · Gas Exp Y · Thermal Fa · Real-Gas EOS</div>` +
-                    `</div>` +
-                    `<input type="hidden" id="gDpStdMode" value="off">` +
-                    `<button type="button" id="gDpStdToggle" class="calc-toggle calc-toggle-off" onclick="toggleGlobalDpStd()">` +
-                        `<span id="gDpStdToggleLabel">OFF</span>` +
-                    `</button>` +
-                `</div>` +
-                `<div id="gDpStdContent" style="display:none;margin-top:8px;">` +
-                    `<div class="gdp-grid2">` +
-                        gdpSelectField('gDpOutType', 'Calc Output Mode', gdpOptions([
-                            ['ratio', 'Ratio Comp (LRV–URV)'], ['kgh', 'Mass Flow (kg/h)'], ['th', 'Mass Flow (t/h)'],
-                            ['lbh', 'Mass Flow (lb/h)'], ['nm3h', 'Normal Vol (Nm³/h)'], ['sm3h', 'Standard Vol (Sm³/h)'],
-                            ['scfm', 'Standard Vol (SCFM)'], ['m3h', 'Actual Vol (m³/h)'], ['gpm', 'Actual Vol (GPM)']
-                        ])) +
-                        gdpSelectField('gDpPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
-                    `</div>` +
-                    gdpSelectField('gDpElement', 'Primary Element (ISO 5167 / ASME)', elemOpts, 'margin-top:8px;') +
-                    `<div class="gdp-grid3">` +
-                        gdpInputField('gDpPipeD', 'Pipe D (mm)', '102.26') +
-                        gdpInputField('gDpBoreD', 'Bore d (mm)', '50', null, 'gDpBoreWrap', 'gDpBoreLbl') +
-                        gdpInputField('gDpCdOverride', 'Cd / K (Auto)', null, 'Auto ISO') +
-                    `</div>` +
-                    `<div class="gdp-grid3">` +
-                        gdpSelectField('gDpPipeMat', 'Pipe Material', matOpts) +
-                        gdpSelectField('gDpPlateMat', 'Element Mat.', matOpts) +
-                        gdpInputField('gDpRefTemp', 'Ref T (°C)', '20') +
-                    `</div>` +
-                    `<div class="gdp-grid2">` +
-                        gdpSelectField('gDpFluid', 'Fluid Library', fluidOpts) +
-                        gdpSelectField('gDpEosMode', 'Z &amp; Density Model', gdpOptions([['manual', 'Manual Z / Design'], ['pr_eos', 'Peng-Robinson EOS'], ['if97', 'IAPWS-IF97 (Steam)']])) +
-                    `</div>` +
-                    `<div class="gdp-grid3">` +
-                        gdpInputField('gDpMw', 'Mw (g/mol)', '28.9647') +
-                        gdpInputField('gDpKappa', 'κ (Cp/Cv)', '1.40') +
-                        gdpInputField('gDpMu', 'Visc. μ (cP)', '0.0185') +
-                    `</div>` +
-                    `<div class="gdp-grid3" id="gDpEosRow" style="display:none;">` +
-                        gdpInputField('gDpTc', 'Tc (K)', '132.53') +
-                        gdpInputField('gDpPc', 'Pc (bar a)', '37.86') +
-                        gdpInputField('gDpOmega', 'Acentric ω', '0.0335') +
-                    `</div>` +
-                    `<div class="gdp-grid3" id="gDpBaseRow">` +
-                        gdpInputField('gDpPBase', 'Base P (bar a)', '1.01325') +
-                        gdpInputField('gDpTBase', 'Base T (°C)', '0') +
-                        gdpInputField('gDpZBase', 'Base Zb', '1') +
-                    `</div>` +
-                    `<div class="gdp-grid2">` +
-                        gdpSelectField('gDpExpOn', 'Gas Exp. Factor Y', gdpOptions([['on', 'ON (ISO 5167)'], ['off', 'OFF (Y = 1)']])) +
-                        gdpSelectField('gDpFaOn', 'Thermal Exp. Fa', gdpOptions([['on', 'ON (ASME/ISO)'], ['off', 'OFF (Fa = 1)']])) +
-                    `</div>` +
-                    `<div class="gdp-grid2">` +
-                        gdpSelectField('gDpLfcMode', 'Low Flow Cutoff Mode', gdpOptions([['zero', 'Zero Drop (Rosemount/EJX)'], ['linear', 'Linear Ramp (Yokogawa)']])) +
-                        gdpSelectField('gDpVcfMode', 'Liquid Thermal VCF', gdpOptions([['api', 'API MPMS 11.1 (Exp)'], ['linear', 'Linear 1/(1+βΔT)']])) +
-                    `</div>` +
-                    `<div id="gDpDiagBox" class="gdp-diag"></div>` +
-                `</div>`;
-
-            ca.appendChild(box);
-            if (calc$('gDpPipeMat')) calc$('gDpPipeMat').value = 'cs';
-            if (calc$('gDpPlateMat')) calc$('gDpPlateMat').value = 'ss316';
-
-            const numIds = ['gDpPipeD', 'gDpBoreD', 'gDpCdOverride', 'gDpRefTemp', 'gDpMw', 'gDpKappa', 'gDpMu', 'gDpTc', 'gDpPc', 'gDpOmega', 'gDpPBase', 'gDpTBase', 'gDpZBase'];
-            numIds.forEach(id => {
-                const el = calc$(id);
-                if (!el) return;
-                el.addEventListener('input', () => {
-                    calcSanitizeInput(el);
-                    onGlobalDpParamChange();
-                });
-            });
-
-            calc$('gDpOutType')?.addEventListener('change', onGlobalDpOutTypeChange);
-            const selIds = ['gDpPressType', 'gDpElement', 'gDpPipeMat', 'gDpPlateMat', 'gDpEosMode', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'];
-            selIds.forEach(id => {
-                const el = calc$(id);
-                if (!el) return;
-                el.addEventListener('change', onGlobalDpParamChange);
-            });
-
-            const flSel = calc$('gDpFluid');
-            if (flSel) flSel.addEventListener('change', () => onGlobalDpFluidChange(false));
-        }
-    }
-/* ====================================================================
-       21b. UI TAMBAHAN LANJUTAN (HUD, stepper mA, tombol copy/sync, switch flow)
-       ==================================================================== */
-    function copyValueText(text) {
-        vibrate(15);
-        const clean = String(text || '').trim();
-        if (!clean || clean === '---' || clean === 'ERR') {
-            showToast('Nothing to copy');
-            return;
-        }
-        const done = () => showToast('Copied: ' + clean);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(clean).then(done).catch(() => fallbackCopy(clean, done));
-        } else {
-            fallbackCopy(clean, done);
-        }
-    }
-
-    function fallbackCopy(text, cb) {
-        try {
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-            document.body.appendChild(ta);
-            ta.focus();
-            ta.select();
-            document.execCommand('copy');
-            ta.remove();
-            if (cb) cb();
-        } catch (e) {
-            showToast('Copy not supported');
-        }
-    }
-
-    function attachCopyBtn(boxId, getTextFn) {
-        const box = document.getElementById(boxId);
-        if (!box) return;
-        box.classList.add('copy-host');
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'copy-mini-btn';
-        btn.title = 'Copy Result';
-        btn.setAttribute('aria-label', 'Copy Result');
-        btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
-        btn.onclick = e => { e.stopPropagation(); copyValueText(getTextFn()); };
-        box.appendChild(btn);
-    }
-
-    function initStickyHud() {
-        const hud = document.createElement('div');
-        hud.className = 'sticky-pv-hud';
-        hud.id = 'stickyPvHud';
-        hud.innerHTML = '<span class="calc-sim-led normal" id="hudLed"></span><span class="sticky-pv-val" id="hudPv">0.00</span><span class="sticky-pv-sep"></span><span class="sticky-pv-ma" id="hudMa">4.000 mA</span><span class="sticky-pv-pct" id="hudPct">0.0%</span>';
-        hud.onclick = () => {
-            vibrate(10);
-            const rb = document.getElementById('resBox');
-            if (rb) rb.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        };
-        document.body.appendChild(hud);
-        hudElement = hud;
-
-        const resBox = document.getElementById('resBox');
-        if (resBox && 'IntersectionObserver' in window) {
-            const obs = new IntersectionObserver(entries => {
-                hudResultOutOfView = !entries[0].isIntersecting;
-                updateStickyPvHud();
-            }, { threshold: 0.1 });
-            obs.observe(resBox);
-        }
-    }
-
-    function updateStickyPvHud() {
-        if (!hudElement) return;
-        const calcTab = document.getElementById('tab-calc');
-        const isCalcActive = calcTab && calcTab.classList.contains('active');
-        if (!isCalcActive || !hudResultOutOfView) {
-            hudElement.classList.remove('visible');
-            return;
-        }
-        const pvTxt = (calcEl.pvVal?.innerText || '0.00') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : '');
-        const mA = calcDamping.current();
-        const maTxt = isNaN(mA) ? '--- mA' : mA.toFixed(3) + ' mA';
-        const pctTxt = calcEl.pctDisplay?.innerText || '0.0%';
-        document.getElementById('hudPv').textContent = pvTxt;
-        document.getElementById('hudMa').textContent = maTxt;
-        document.getElementById('hudPct').textContent = pctTxt.includes('|') ? pctTxt.split('|')[1].trim() : pctTxt;
-        const hudLed = document.getElementById('hudLed');
-        if (hudLed && calcEl.namurLed) hudLed.className = calcEl.namurLed.className;
-        hudElement.classList.add('visible');
-    }
-
-    function initMaStepper() {
-        const btnGrid = document.getElementById('btnGrid');
-        if (!btnGrid || !btnGrid.parentElement) return;
-
-        const row = document.createElement('div');
-        row.className = 'ma-stepper-row';
-        row.id = 'maStepperRow';
-
-        const undoBtn = document.createElement('button');
-        undoBtn.type = 'button';
-        undoBtn.className = 'ma-undo-btn';
-        undoBtn.id = 'undoMaBtn';
-        undoBtn.disabled = true;
-        undoBtn.title = 'Undo mA';
-        undoBtn.setAttribute('aria-label', 'Undo mA');
-        undoBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
-        undoBtn.onclick = calcUndoMa;
-        row.appendChild(undoBtn);
-
-        [-1, -0.1, 0.1, 1].forEach(delta => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'ma-step-btn';
-            b.textContent = (delta > 0 ? '+' : '') + delta + ' mA';
-            b.onclick = () => {
-                vibrate(12);
-                if (!isMaMode(calc$('sm').value)) return;
-                const cur = calcToNum(calcEl.mi.value);
-                const base = isNaN(cur) ? CALC_MA_MIN : cur;
-                calcWriteMa(calcClamp(base + delta, 3.5, 21.5));
-                calcOnMiInput();
-            };
-            row.appendChild(b);
-        });
-        btnGrid.parentElement.insertBefore(row, btnGrid);
-    }
-
-    function calcSyncStepperState() {
-        const disabled = !isMaMode(calc$('sm').value);
-        document.querySelectorAll('#maStepperRow .ma-step-btn').forEach(b => b.disabled = disabled);
-        calcSyncUndoState();
-    }
-
-    function initMaUndo() {
-        [calcEl.mi, calcEl.actualPV, calcEl.actualDP].filter(Boolean)
-            .forEach(el => el.addEventListener('blur', calcCloseUndoSession));
-        calcEl.mi.addEventListener('focus', () => { calcMaSnap = calcToNum(calcEl.mi.value); });
-        calcEl.mi.addEventListener('input', () => {
-            const v = calcToNum(calcEl.mi.value);
-            calcMarkMaChange(calcMaSnap, v);
-            calcMaSnap = v;
-        });
-    }
-
-    function initCopyButtons() {
-        attachCopyBtn('resBox', () => (calcEl.pvVal?.innerText || '') + (calcEl.pvUnit?.innerText ? ' ' + calcEl.pvUnit.innerText : ''));
-        attachCopyBtn('convResultBox', () => (document.getElementById('convResult')?.innerText || '') + ' ' + (document.getElementById('convToUnit')?.innerText || ''));
-        attachCopyBtn('oleoResultBox', () => (document.getElementById('oleoResult')?.innerText || '') + ' kg/m³');
-    }
-
-    function initLogSyncButton() {
-        const logModeSel = document.getElementById('log-vMode');
-        if (!logModeSel || !logModeSel.parentElement) return;
-        const syncBtn = document.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'sync-conv-btn';
-        syncBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>Import Range from Converter</span>';
-        syncBtn.onclick = () => {
-            vibrate(20);
-            logSyncConfigFromConverter(false);
-        };
-        logModeSel.parentElement.insertBefore(syncBtn, logModeSel);
-    }
-
-    function initFlowStepsSwitch() {
-        const STORAGE_KEY = 'show_flow_steps';
-        let isOn = true;
-        try {
-            const saved = localStorage.getItem(STORAGE_KEY);
-            if (saved !== null) isOn = (saved === '1');
-        } catch (e) {}
-
-        const buttons = [];
-        function applyState() {
-            document.body.classList.toggle('hide-flow-steps', !isOn);
-            buttons.forEach(btn => {
-                btn.classList.toggle('on', isOn);
-                const txt = btn.querySelector('.flow-switch-txt');
-                if (txt) txt.textContent = isOn ? 'ON' : 'OFF';
-            });
-        }
-
-        function createSwitchRow() {
-            const row = document.createElement('div');
-            row.className = 'flow-switch-row';
-            row.innerHTML =
-                `<span class="flow-switch-lbl">ALUR KONVERSI</span>` +
-                `<button type="button" class="flow-switch-btn">` +
-                    `<span class="flow-switch-track"><span class="flow-switch-knob"></span></span>` +
-                    `<span class="flow-switch-txt">ON</span>` +
-                `</button>`;
-            const btn = row.querySelector('.flow-switch-btn');
-            btn.addEventListener('click', () => {
-                vibrate(15);
-                isOn = !isOn;
-                try { localStorage.setItem(STORAGE_KEY, isOn ? '1' : '0'); } catch (e) {}
-                applyState();
-            });
-            buttons.push(btn);
-            return row;
-        }
-
-        const ppBox = document.getElementById('pp');
-        if (ppBox && !ppBox.querySelector('.flow-switch-row')) {
-            ppBox.appendChild(createSwitchRow());
-        }
-
-        const adcBox = document.getElementById('adcDacInfoBox');
-        if (adcBox) {
-            ensureAdcFlowDisplay(adcBox);
-            if (!adcBox.querySelector('.flow-switch-row')) {
-                adcBox.appendChild(createSwitchRow());
-            }
-        }
-
-        applyState();
-    }
-
-
-    /* ====================================================================
-       22. PWA: SERVICE WORKER & BUBBLE INSTALL
-       ==================================================================== */
-    function initPWA() {
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js').then(reg => {
-                    reg.addEventListener('updatefound', () => {
-                        const nw = reg.installing;
-                        if (!nw) return;
-                        nw.addEventListener('statechange', () => {
-                            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-                                showToast('App updated! Reload for latest version');
-                            }
-                        });
-                    });
-                }).catch(() => {});
-            });
-        }
-
-        const bubble = document.getElementById('installPWA');
-        const installBtn = document.getElementById('installPwaBtn');
-        const closeBtn = document.getElementById('installPwaClose');
-        const subText = document.getElementById('installPwaSub');
-        if (!bubble || !installBtn || !closeBtn) return;
-
-        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-        if (isStandalone) return;
-
-        const DISMISS_KEY = 'pwa_install_dismissed_at';
-        try {
-            const lastDismiss = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
-            if (Date.now() - lastDismiss < 24 * 60 * 60 * 1000) return;
-        } catch (e) {}
-
-        let deferredPrompt = null;
-        const showBubble = () => bubble.classList.add('show');
-        const hideBubble = saveDismiss => {
-            bubble.classList.remove('show');
-            if (saveDismiss) {
-                try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
-            }
-        };
-
-        window.addEventListener('beforeinstallprompt', e => {
-            e.preventDefault();
-            deferredPrompt = e;
-            if (subText) subText.textContent = 'Akses cepat & mode offline di perangkat';
-            installBtn.style.display = '';
-            setTimeout(showBubble, 800);
-        });
-
-        installBtn.addEventListener('click', async () => {
-            vibrate(15);
-            if (!deferredPrompt) return;
-            deferredPrompt.prompt();
-            const choice = await deferredPrompt.userChoice;
-            deferredPrompt = null;
-            if (choice && choice.outcome === 'accepted') {
-                hideBubble(false);
-                showToast('Installing app...');
-            } else {
-                hideBubble(true);
-            }
-        });
-
-        closeBtn.addEventListener('click', () => {
-            vibrate(10);
-            hideBubble(true);
-        });
-
-        window.addEventListener('appinstalled', () => {
-            deferredPrompt = null;
-            hideBubble(false);
-            showToast('App installed!');
-        });
-
-        const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-        const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-        if (isIOS && isSafari) {
-            installBtn.style.display = 'none';
-            if (subText) subText.textContent = 'Tap Share (↑) lalu "Add to Home Screen"';
-            setTimeout(showBubble, 1200);
-        }
-    }
-
-
-    /* ====================================================================
-       23. API PUBLIK - satu-satunya yang keluar ke global
-       ==================================================================== */
-    const PUBLIC_API = {
-        // tema, tab, modal
-        setTheme, toggleThemeMenu, switchTab, openSpecModal, closeSpecModal,
-        // utilitas
-        vibrate, showToast, escapeHtml, calcToNum, calcSanitizeInput,
-        // konverter tekanan
-        convertUnit, swapConvUnit,
-        // kalkulator
-        calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
-        calcOnParamChange, calcOnCjcChange,
-        calcTglS, calcTglF, calcTglP, calcClr,
-        toggleEjxFlowFixed, toggleEjxBenchMode,
-        toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,
-        toggleFlowPopup, openFlowPopup, closeFlowPopup,
-        toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
-        calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
-        calcSetCalibMode, calcCalibToRaw, calcMvToTarget, calcApplyCalib,
-        calcToggleRefTable, calcSetRefMode, calcBuildCustomInputs, calcApplyCustomPoints,
-        // log verifikasi
-        logSetDir, logSetState, logSetTolMode, logChgMode, logUpd, logConvLive,
-        logAddLog, logAutoStep, logImportRefTable, logSyncConfigFromConverter,
-        logClearLogs, logResetAll, logDeleteRow, logSavePdf, logSaveSettings,
-        logValidateRange, logRecalcAllRows, logRebuildTable, logDrawChart,
-        logUpdateTolUnit, logUpdateTableWarn, logUpdateLiveMetrics,
-        logOnRowMeasInput, logOnRowMeasBlur, logOnRowMeasKey
-    };
-
-    function exposePublicApi() {
-        window.InstrumentApp = Object.freeze({
-            version: APP_VERSION,
-            ...PUBLIC_API,
-            math: Object.freeze({
-                calcSensorTempToRaw, calcSensorRawToTemp,
-                calcPT100_TtoR, calcPT100_RtoT,
-                calcTcK_TtoV, calcTcK_mVToTemp,
-                calcTcS_TtoV, calcTcS_VtoT,
-                calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
-                calcSteamSatPressureBar, calcSteamSatTempC,
-                calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor,
-                calcSolveIso5167Point
-            })
-        });
-        Object.keys(PUBLIC_API).forEach(name => {
-            if (name in window) console.warn(`[InstrumentApp] nama global bentrok: ${name}`);
-            window[name] = PUBLIC_API[name];
-        });
-    }
-
-
-    /* ====================================================================
-       24. INIT (urutan penting)
-       ==================================================================== */
-    function initCalculator() {
-        const hasSavedCalc = calcLoadState();
-        if (!hasSavedCalc) {
-            calcRefMode = 'custom';
-            document.getElementById('refModeStandard').classList.remove('active');
-            document.getElementById('refModeCustom').classList.add('active');
-            document.getElementById('customRefPanel').style.display = 'block';
-            document.getElementById('standardRefTable').style.display = 'none';
-            document.getElementById('customPointCount').value = '0';
-            calcBuildCustomInputs();
-        } else if (calcRefMode === 'custom') {
-            const hasAnyCustom = [1, 2, 3, 4, 5].some(i => {
-                const el = document.getElementById('customVal' + i);
-                return el && el.value.trim() !== '';
-            });
-            if (hasAnyCustom) calcApplyCustomPoints(true);
-        }
-        calcTglS();
-        calcTglF();
-        calcTglP();
-        calcSetCalibMode(calibMode || 'target');
-        calcScheduleUpdate();
-    }
-
-    function initLog() {
-        log$('log-date').value = todayISO();
-        logLoadSettings();
-        logLoadLogs();
-        logUpdateTolUnit();
-        log$('log-clampMsg').innerText = logGetClampMsg();
-        logChgMode();
-        logDrawChart();
-    }
-
-    function persistAll() {
-        calcSaveState();
-        logSaveSettings();
-        logSaveLogs();
-    }
-
-    exposePublicApi();
-    bindGlobalEvents();
-    injectStyles();
-    initGlobalDpUi(); // harus sebelum initCalculator() agar elemen tersuntik dimuat dari localStorage
-    initStickyHud();
-    initMaStepper();
-    initMaUndo();
-    initSrcMode();
-    initCopyButtons();
-    initLogSyncButton();
-    loadTheme();
-    initCalculator();
-    initLog();
-    window.addEventListener('beforeunload', persistAll);
-    initPWA();
-    initFlowStepsSwitch();
-    initFlowPopup();
+    st.textContent = [
+        '@media (max-width:900px){',
+        '.hdr-brand-row{display:flex!important;align-items:center;gap:10px;flex-wrap:nowrap;',
+        'width:100%;box-sizing:border-box;margin:0}',
+        '.hdr-brand-row>*{min-width:0;box-sizing:border-box}',
+        '.hdr-brand-row>.hdr-title-cell{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;',
+        'white-space:nowrap;margin:0}',
+        '.hdr-brand-row>.hdr-fixed-cell{flex:0 0 auto}',
+        '.hdr-brand-row>.hdr-quick-actions{flex:0 0 auto;margin-left:auto;display:flex;',
+        'align-items:center;gap:8px}',
+        '.hdr-quick-actions>button{width:44px;height:44px;min-width:44px;min-height:44px;',
+        'padding:0!important;margin:0!important;display:flex;align-items:center;',
+        'justify-content:center;border-radius:12px;flex:0 0 auto}',
+        '.hdr-quick-actions>button svg,.hdr-quick-actions>button .ico,',
+        '.hdr-quick-actions>button .btn-icon{margin:0;flex:0 0 auto}',
+        '.hdr-quick-actions>button:focus-visible{outline:2px solid var(--gold,#e5b84b);outline-offset:2px}',
+        '}'
+    ].join('');
 })();
+
+var _hdrCompactHome = null;
+
+function hdrCompactParts() {
+    var clock = document.getElementById('hdrTime');
+    var logout = document.getElementById('btnLogout');
+    var settings = document.getElementById('btnSettings');
+    var badge = document.getElementById('userBadge');
+    if (!logout || !badge) return null;
+
+    var buttons = [];
+    if (settings) buttons.push(settings);
+    buttons.push(logout);
+    if (_hdrCompactHome) {
+        return { clock: clock, utilRow: _hdrCompactHome.utilRow, brandRow: _hdrCompactHome.brandRow, buttons: buttons };
+    }
+
+    var utilRow = null;
+    var p = logout.parentElement;
+    var d = 0;
+    while (p && d < 4 && p !== document.body) {
+        if (!clock || p.contains(clock)) { utilRow = p; break; }
+        p = p.parentElement;
+        d++;
+    }
+    if (!utilRow) return null;
+
+    var brandRow = badge.parentElement;
+    var b = 0;
+    while (brandRow && b < 3 && brandRow !== document.body) {
+        if (brandRow !== utilRow && !brandRow.querySelector('#viewTabs') && !brandRow.contains(utilRow)) break;
+        brandRow = brandRow.parentElement;
+        b++;
+    }
+    if (!brandRow || brandRow === document.body || brandRow === utilRow) return null;
+    if (brandRow.querySelector('#viewTabs') || brandRow.contains(utilRow)) return null;
+
+    return { clock: clock, utilRow: utilRow, brandRow: brandRow, buttons: buttons };
+}
+
+function hdrCompactMarkTitle(brandRow, actions) {
+    var kids = Array.prototype.slice.call(brandRow.children);
+    var titleEl = brandRow.querySelector('h1,h2,.brand-title,.app-title,.hdr-title');
+    if (!titleEl) {
+        var best = null, bestLen = -1;
+        kids.forEach(function (k) {
+            if (k === actions) return;
+            if (k.id === 'userBadge' || (k.querySelector && k.querySelector('#userBadge'))) return;
+            var len = (k.textContent || '').trim().length;
+            if (len > bestLen) { bestLen = len; best = k; }
+        });
+        titleEl = best;
+    }
+    kids.forEach(function (k) {
+        k.classList.remove('hdr-title-cell', 'hdr-fixed-cell');
+        if (k === actions) return;
+        if (k === titleEl) k.classList.add('hdr-title-cell');
+        else k.classList.add('hdr-fixed-cell');
+    });
+}
+
+function hdrApplyCompact() {
+    var parts = hdrCompactParts();
+    if (!parts) return;
+    var mobile = window.innerWidth <= 900;
+    var brandRow = parts.brandRow;
+    var utilRow = parts.utilRow;
+
+    if (!_hdrCompactHome) {
+        _hdrCompactHome = { utilRow: utilRow, brandRow: brandRow, slots: [] };
+        parts.buttons.forEach(function (b) {
+            _hdrCompactHome.slots.push({ el: b, parent: b.parentNode, next: b.nextSibling });
+        });
+    }
+
+    var actions = brandRow.querySelector(':scope > .hdr-quick-actions');
+    var visibleBtns = parts.buttons.filter(function (b) {
+        return getComputedStyle(b).display !== 'none';
+    }).length;
+    var sig = (mobile ? 'M' : 'D') + ':' + visibleBtns;
+    if (brandRow.dataset.hdrCompactSig === sig) return;
+    brandRow.dataset.hdrCompactSig = sig;
+
+    if (!mobile) {
+        _hdrCompactHome.slots.slice().reverse().forEach(function (s) {
+            if (s.el.parentNode !== s.parent) {
+                var anchor = (s.next && s.next.parentNode === s.parent) ? s.next : null;
+                s.parent.insertBefore(s.el, anchor);
+            }
+        });
+        if (actions && actions.parentNode) actions.parentNode.removeChild(actions);
+        brandRow.classList.remove('hdr-brand-row');
+        Array.prototype.slice.call(brandRow.children).forEach(function (k) {
+            k.classList.remove('hdr-title-cell', 'hdr-fixed-cell');
+        });
+        utilRow.style.display = '';
+        utilRow.classList.remove('hdr-util-row');
+        if (utilRow.style.gridTemplateColumns) utilRow.style.gridTemplateColumns = '';
+        if (parts.clock) {
+            var cc = parts.clock.closest ? parts.clock.parentElement : null;
+            if (cc && cc !== utilRow) cc.style.display = '';
+            parts.clock.style.display = '';
+        }
+        return;
+    }
+
+    if (!actions) {
+        actions = document.createElement('div');
+        actions.className = 'hdr-quick-actions';
+    }
+    parts.buttons.forEach(function (b) {
+        if (b.parentNode !== actions) actions.appendChild(b);
+    });
+    if (actions.parentNode !== brandRow) brandRow.appendChild(actions);
+
+    brandRow.classList.add('hdr-brand-row');
+    hdrCompactMarkTitle(brandRow, actions);
+
+    if (parts.clock) {
+        var clockCell = parts.clock.parentElement;
+        if (clockCell && clockCell !== utilRow && clockCell.children.length === 1) {
+            clockCell.style.display = 'none';
+        } else {
+            parts.clock.style.display = 'none';
+        }
+    }
+
+    var leftover = Array.prototype.slice.call(utilRow.children).filter(function (k) {
+        var cs = getComputedStyle(k);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && (k.textContent || '').trim() !== '';
+    });
+    utilRow.classList.remove('hdr-util-row');
+    if (utilRow.style.gridTemplateColumns) utilRow.style.gridTemplateColumns = '';
+    utilRow.style.display = leftover.length ? '' : 'none';
+}
+
+var _hdrCompactTimer = null;
+function hdrScheduleCompact() {
+    clearTimeout(_hdrCompactTimer);
+    _hdrCompactTimer = setTimeout(hdrApplyCompact, 60);
+}
+
+var _setSessionCompactBase = setSession;
+setSession = function (r) {
+    _setSessionCompactBase(r);
+    hdrScheduleCompact();
+    requestAnimationFrame(hdrApplyCompact);
+};
+
+var _doLogoutCompactBase = doLogout;
+doLogout = function () {
+    _doLogoutCompactBase();
+    hdrScheduleCompact();
+};
+
+if (typeof MutationObserver !== 'undefined') {
+    var _hdrCompactObserver = new MutationObserver(function (records) {
+        for (var i = 0; i < records.length; i++) {
+            var r = records[i];
+            var id = r.target && r.target.id;
+            if (id === 'btnSettings' || id === 'btnLogout' || id === 'userBadge') { hdrScheduleCompact(); return; }
+            if (r.type === 'childList' && r.target && r.target.classList
+                && (r.target.classList.contains('hdr-quick-actions') || r.target.classList.contains('hdr-brand-row'))) {
+                hdrScheduleCompact();
+                return;
+            }
+        }
+    });
+    _hdrCompactObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden']
+    });
+}
+
+window.addEventListener('resize', hdrScheduleCompact);
+window.addEventListener('orientationchange', function () { setTimeout(hdrApplyCompact, 220); });
+window.addEventListener('load', hdrApplyCompact);
+hdrApplyCompact();
+
+init();
+
+})();
+
+(function initSearchJumpBubble() {
+    const searchInput = document.getElementById('fSearchTag');
+    const clearBtn = document.getElementById('btnClearSearch');
+    const resetBtn = document.getElementById('btnResetFilter');
+    const bubble = document.getElementById('searchJumpBubble');
+    const btnJump = document.getElementById('btnSearchJump');
+    const btnClose = document.getElementById('btnSearchJumpClose');
+    const txtEl = document.getElementById('searchJumpText');
+    const ctaEl = document.getElementById('searchJumpCta');
+    const cardView = document.getElementById('cardView');
+    const tabelBody = document.getElementById('tabelBody');
+    const btnToggleTable = document.getElementById('btnToggleTable');
+    const instrumentsSection = document.getElementById('instrumentsSection');
+    const viewTabs = document.getElementById('viewTabs');
+    const topBar = document.querySelector('.top-bar');
+
+    if (!searchInput || !bubble || !btnJump || !txtEl) return;
+
+    let dismissedQuery = '';
+    let fallbackTimer = null;
+
+    const isMobileMode = () => window.innerWidth <= 900;
+
+    function getMatchedCards() {
+        if (!cardView) return [];
+        return Array.from(cardView.querySelectorAll('.cal-card'));
+    }
+
+    function getMatchedRows() {
+        if (!tabelBody) return [];
+        return Array.from(tabelBody.querySelectorAll('tr')).filter(
+            (tr) => !tr.querySelector('.empty-state')
+        );
+    }
+
+    function pickBestMatch(items, selector, qUpper) {
+        if (!items.length) return null;
+        return (
+            items.find((el) => (el.querySelector(selector)?.textContent || '').trim().toUpperCase() === qUpper) ||
+            items.find((el) => (el.querySelector(selector)?.textContent || '').trim().toUpperCase().startsWith(qUpper)) ||
+            items[0]
+        );
+    }
+
+    function hideBubble() {
+        bubble.classList.remove('show', 'is-empty');
+    }
+
+    function setBubbleText(parts) {
+        txtEl.textContent = '';
+        parts.forEach(function (p) {
+            if (p.b) {
+                var b = document.createElement('b');
+                b.textContent = p.t;
+                txtEl.appendChild(b);
+            } else {
+                txtEl.appendChild(document.createTextNode(p.t));
+            }
+        });
+    }
+
+    function updateBubble() {
+        const q = searchInput.value.trim();
+        const appEl = document.getElementById('mainApp');
+        if (appEl && getComputedStyle(appEl).display === 'none') {
+            hideBubble();
+            return;
+        }
+        if (!q || q === dismissedQuery || instrumentsSection?.classList.contains('is-hidden')) {
+            hideBubble();
+            return;
+        }
+
+        const qUpper = q.toUpperCase();
+        const mobile = isMobileMode();
+        const items = mobile ? getMatchedCards() : getMatchedRows();
+
+        if (!items.length) {
+            bubble.classList.add('is-empty', 'show');
+            txtEl.textContent = `Tag "${q}" tidak ditemukan`;
+            return;
+        }
+
+        bubble.classList.remove('is-empty');
+        const target = mobile
+            ? pickBestMatch(items, '.cc-tag', qUpper)
+            : pickBestMatch(items, 'td:nth-child(4)', qUpper);
+
+        const tagLabel = mobile
+            ? (target?.querySelector('.cc-tag')?.textContent || q).trim()
+            : (target?.querySelector('td:nth-child(4)')?.textContent || q).trim();
+
+        const summaryBadge = document.getElementById('filterCountBadge')?.textContent || '';
+        const countMatch = summaryBadge.match(/\d+/);
+        const totalCount = countMatch ? Number(countMatch[0]) : items.length;
+
+        if (totalCount === 1 || items.length === 1) {
+            setBubbleText([{ t: 'Ditemukan: ' }, { t: tagLabel, b: true }]);
+        } else {
+            setBubbleText([{ t: String(totalCount), b: true }, { t: ' hasil (' }, { t: tagLabel, b: true }, { t: '...)' }]);
+        }
+
+        if (ctaEl) {
+            ctaEl.innerHTML = mobile ? 'Open &darr;' : 'Lihat &darr;';
+        }
+        bubble.classList.add('show');
+    }
+
+    function flashHighlight(el) {
+        if (!el) return;
+        el.classList.remove('just-saved');
+        void el.offsetWidth;
+        el.classList.add('just-saved');
+    }
+
+    function scrollPageTo(el) {
+        if (!el) return;
+        const barH = topBar ? topBar.getBoundingClientRect().height : 0;
+        const y = el.getBoundingClientRect().top + window.scrollY - barH - 14;
+        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    }
+
+    btnJump.addEventListener('click', () => {
+        const q = searchInput.value.trim();
+        if (!q) return;
+
+        searchInput.blur();
+        const qUpper = q.toUpperCase();
+
+        if (isMobileMode()) {
+            const targetCard = pickBestMatch(getMatchedCards(), '.cc-tag', qUpper);
+            if (!targetCard) return;
+
+            if (!targetCard.classList.contains('expanded')) {
+                const toggleBtn = targetCard.querySelector('.cc-toggle');
+                if (toggleBtn) toggleBtn.click();
+                if (!targetCard.classList.contains('expanded')) {
+                    targetCard.classList.add('expanded');
+                }
+            }
+
+            dismissedQuery = q;
+            hideBubble();
+
+            setTimeout(() => {
+                scrollPageTo(targetCard);
+                flashHighlight(targetCard);
+            }, 90);
+        } else {
+            if (btnToggleTable && !btnToggleTable.classList.contains('is-on')) {
+                btnToggleTable.click();
+            }
+
+            const targetRow = pickBestMatch(getMatchedRows(), 'td:nth-child(4)', qUpper);
+            if (!targetRow) return;
+
+            dismissedQuery = q;
+            hideBubble();
+
+            setTimeout(() => {
+                const tableWrap = document.querySelector('.table-wrap');
+                if (tableWrap) {
+                    scrollPageTo(document.getElementById('tableControls') || tableWrap);
+                    const theadH = tableWrap.querySelector('thead')?.offsetHeight || 40;
+                    const targetScroll =
+                        targetRow.offsetTop - theadH - (tableWrap.clientHeight - theadH) / 2 + targetRow.offsetHeight / 2;
+                    tableWrap.scrollTo({ top: Math.max(0, targetScroll), behavior: 'smooth' });
+                } else {
+                    scrollPageTo(targetRow);
+                }
+                flashHighlight(targetRow);
+            }, 90);
+        }
+    });
+
+    btnClose?.addEventListener('click', () => {
+        dismissedQuery = searchInput.value.trim();
+        hideBubble();
+    });
+
+    searchInput.addEventListener('input', () => {
+        dismissedQuery = '';
+        if (!searchInput.value.trim()) {
+            hideBubble();
+            return;
+        }
+        clearTimeout(fallbackTimer);
+        fallbackTimer = setTimeout(updateBubble, 260);
+    });
+
+    const resetAndHide = () => {
+        dismissedQuery = '';
+        hideBubble();
+    };
+    clearBtn?.addEventListener('click', resetAndHide);
+    resetBtn?.addEventListener('click', resetAndHide);
+    viewTabs?.addEventListener('click', () => setTimeout(updateBubble, 50));
+
+    const observer = new MutationObserver(() => {
+        if (searchInput.value.trim()) updateBubble();
+        else hideBubble();
+    });
+
+    if (cardView) observer.observe(cardView, { childList: true });
+    if (tabelBody) observer.observe(tabelBody, { childList: true });
+})();
+
+/* ====== END OF SESI 6/6 (FINAL) — SCRIPT.JS LENGKAP & SIAP PAKAI ====== */
