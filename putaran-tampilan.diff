@@ -1,0 +1,103 @@
+--- a/index.html
++++ b/index.html
+@@ -843,21 +843,21 @@
+                             <div class="calc-row">
+                                 <div class="calc-col">
+                                     <span class="calc-label">Mass (kg/h)</span>
+-                                    <div id="coOutMass" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coOutMass" class="co-val co-val--mass">---</div>
+                                 </div>
+                                 <div class="calc-col">
+                                     <span class="calc-label">Density Actual (kg/m³)</span>
+-                                    <div id="coRhoUsed" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coRhoUsed" class="co-val co-val--rho">---</div>
+                                 </div>
+                             </div>
+                             <div class="calc-row calc-row--flush">
+                                 <div class="calc-col">
+                                     <span class="calc-label">Actual Vol (m³/h)</span>
+-                                    <div id="coOutVolAct" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coOutVolAct" class="co-val co-val--vol">---</div>
+                                 </div>
+                                 <div class="calc-col">
+                                     <span class="calc-label" id="coVolRefLbl">Ref Vol @ 50 °C (m³/h)</span>
+-                                    <div id="coOutVolRef" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coOutVolRef" class="co-val co-val--ref">---</div>
+                                 </div>
+                             </div>
+                             <div id="coNote" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+@@ -874,21 +874,21 @@
+                             <div class="calc-row">
+                                 <div class="calc-col">
+                                     <span class="calc-label">Total Mass (kg)</span>
+-                                    <div id="coTotMassKg" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coTotMassKg" class="co-val co-val--mass">---</div>
+                                 </div>
+                                 <div class="calc-col">
+                                     <span class="calc-label">Total Mass (t)</span>
+-                                    <div id="coTotMassTon" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coTotMassTon" class="co-val co-val--mass">---</div>
+                                 </div>
+                             </div>
+                             <div class="calc-row calc-row--flush">
+                                 <div class="calc-col">
+                                     <span class="calc-label">Total Actual Vol (m³)</span>
+-                                    <div id="coTotVolAct" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coTotVolAct" class="co-val co-val--vol">---</div>
+                                 </div>
+                                 <div class="calc-col">
+                                     <span class="calc-label" id="coTotVolRefLbl">Total Ref Vol @ 50 °C (m³)</span>
+-                                    <div id="coTotVolRef" style="font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;">---</div>
++                                    <div id="coTotVolRef" class="co-val co-val--ref">---</div>
+                                 </div>
+                             </div>
+                             <div id="coTotErr" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+--- a/script.js
++++ b/script.js
+@@ -2087,7 +2087,10 @@
+     if (calc$('coRhoUsed')) calc$('coRhoUsed').textContent = coFmt(dens.rho, 2);
+     if (!conv.ok) { setNote(dens.reason || conv.reason); return; }
+ 
+-    calc$('coOutMass').textContent = `${coFmt(conv.massKgH, 2)} (${coFmt(conv.massKgH / 1000, 2)} t/h)`;
++    // Dua bagian terpisah: angka kg/h di baris atas, padanan t/h di baris bawah (tanpa wrap acak)
++    calc$('coOutMass').innerHTML =
++      `<span class="co-val-main">${coFmt(conv.massKgH, 2)}</span>` +
++      `<span class="co-val-sub">${coFmt(conv.massKgH / 1000, 2)} t/h</span>`;
+     calc$('coOutVolAct').textContent = coFmt(conv.volActM3H, 4);
+     calc$('coOutVolRef').textContent = coFmt(conv.volStdM3H, 4);
+     if (conv.clampedByCutoff) setNote('Low-flow cutoff aktif: nilai turunan = 0 (PV & mA tidak berubah)');
+--- a/style.css
++++ b/style.css
+@@ -174,6 +174,21 @@
+ .calc-row--flush { margin-bottom:0; }
+ .calc-col { flex:1; text-align:center; min-width:0; }
+ .calc-col-2 { flex:2; text-align:center; min-width:0; }
++
++/* ---- Coriolis: hasil Mass / Actual Vol / Ref Vol / Totalizer (ringkas, sejajar, HP-friendly) ---- */
++.co-val { font-family:var(--font-mono); font-size:12.5px; line-height:1.2; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
++.co-val-main { display:block; }
++.co-val-sub { display:block; margin-top:2px; font-size:10px; font-weight:600; color:var(--text3); }
++.co-val--mass { color:var(--green); }
++.co-val--rho  { color:var(--blue); }
++.co-val--vol  { color:var(--gold); }
++.co-val--ref  { color:var(--orange); }
++#coResult .calc-row, #coTotBox .calc-row { align-items:start; }
++@media (max-width:480px) {
++    /* label 1-2 baris dibuat setinggi 2 baris & rata bawah, sehingga nilai di kedua kolom sejajar presisi */
++    #coResult .calc-col:has(> .co-val) > .calc-label,
++    #coTotBox .calc-col:has(> .co-val) > .calc-label { display:flex; align-items:flex-end; justify-content:center; min-height:2.5em; line-height:1.25; }
++}
+ .calc-label { font-size:9.5px; color:var(--text3); text-transform:uppercase; display:block; margin-bottom:4px; letter-spacing:0.6px; font-weight:600; }
+ .text-gold { color:var(--gold); }
+ 
+--- a/sw.js
++++ b/sw.js
+@@ -2,7 +2,7 @@
+ // Versi stabil: cache-first untuk aset, network-first untuk HTML
+ // Naikkan VERSION setiap deploy agar SW baru ter-install.
+ 
+-const VERSION = 'v9';                          // ← NAIKKAN SETIAP DEPLOY
++const VERSION = 'v10';                          // ← NAIKKAN SETIAP DEPLOY
+ const CACHE_NAME = 'precision-calc-' + VERSION;
+ const PRECACHE = [
+     './',

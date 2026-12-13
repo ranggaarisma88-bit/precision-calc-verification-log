@@ -40,7 +40,7 @@ ATURAN SAAT UPGRADE
   /* ====================================================================
   1. KONSTANTA
   ==================================================================== */
-  const APP_VERSION = '2.2.2';
+  const APP_VERSION = '2.6.0';
   const DEFAULT_THEME = 'industrial';
   
   const THEME_COLORS = {
@@ -54,7 +54,7 @@ ATURAN SAAT UPGRADE
 
   // Mesin flow dipisah ke flow-engine.js (harus dimuat SEBELUM script.js).
   // Naikkan EXPECTED_FLOW_API bersama API_VERSION di flow-engine.js bila bentuk io / ekspor berubah.
-  const EXPECTED_FLOW_API = 1;
+  const EXPECTED_FLOW_API = 4;
   const FE = window.FlowEngine;
   if (!FE || FE.API_VERSION !== EXPECTED_FLOW_API) {
     throw new Error('flow-engine.js belum dimuat atau versinya tidak cocok (butuh API ' + EXPECTED_FLOW_API + '). ' +
@@ -70,7 +70,7 @@ ATURAN SAAT UPGRADE
       'Pastikan <script src="./verification-log.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
   }
 
-  const { calcToNum, calcClamp, isFlowMode } = FE;
+  const { calcToNum, calcClamp, isFlowMode, isLinearMode } = FE;
   const { pressureToBar, FLOW_OUT_UNITS, STD_PATM_BAR, PIPE_MATERIALS, DP_ELEMENTS, FLUID_LIBRARY } = FE.constants;
 
   // Fungsi murni engine yang ikut diekspos di InstrumentApp.math (bagian 23) dan dipakai UI
@@ -78,7 +78,8 @@ ATURAN SAAT UPGRADE
     calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
     calcSteamSatPressureBar, calcSteamSatTempC,
     calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor, calcSolveIso5167Point,
-    calcDpUnitToBarFactor, ejxFormulaText
+    calcDpUnitToBarFactor, ejxFormulaText,
+    calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
   } = FE.math;
 
   const GLOBAL_DP_FIELD_IDS = [
@@ -89,6 +90,17 @@ ATURAN SAAT UPGRADE
     'gDpKappa', 'gDpMu', 'gDpPressType', 'gDpPBase', 'gDpTBase',
     'gDpZBase', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'
   ];
+
+  // Coriolis (fm = 'co'): PV <-> mA linear murni; field di bawah hanya untuk konversi massa/volume (tampilan)
+  const CORIOLIS_DEFAULTS = Object.freeze({
+    coBasis: 'mass', coRhoMode: 'live', coRhoAct: '', coTempAct: '',
+    coSlope: '0.65', coRhoRef: '', coTref: '50', coCutoff: '', coDurationMin: '',
+    coLfcMode: 'clamp',    // 'clamp' (default) = PV & mA dipotong ke 0 (Promass LFC) | 'display' = PV & mA linear murni
+    coTotEnable: false     // checkbox: tampilkan Totalizer Sim (disimpan sebagai boolean)
+  });
+  const CORIOLIS_FIELD_IDS = Object.keys(CORIOLIS_DEFAULTS);
+  // Satuan PV per basis Coriolis (dipakai kolom UNIT, label, tabel, dan popup alur konversi)
+  const CO_BASIS_UNIT = Object.freeze({ mass: 'kg/h', mass_th: 't/h', vol: 'm³/h' });
 
   const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
   const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
@@ -643,9 +655,9 @@ ATURAN SAAT UPGRADE
         convTo: document.getElementById('convTo')?.value || 'kPa'
       };
       
-      GLOBAL_DP_FIELD_IDS.forEach(id => {
+      [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
         const el = calc$(id);
-        if (el) data[id] = el.value;
+        if (el) data[id] = el.type === 'checkbox' ? el.checked : el.value;
       });
       
       for (let i = 1; i <= 5; i++) {
@@ -734,10 +746,12 @@ ATURAN SAAT UPGRADE
       setVal('calibTarget');
       setVal('calibSensorMv');
       
-      GLOBAL_DP_FIELD_IDS.forEach(id => {
+      [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
         const el = calc$(id);
         if (!el || data[id] === undefined) return;
-        if (el.tagName === 'SELECT') {
+        if (el.type === 'checkbox') {
+          el.checked = data[id] === true;
+        } else if (el.tagName === 'SELECT') {
           if (Array.from(el.options).some(o => o.value === data[id])) el.value = data[id];
         } else {
           el.value = data[id];
@@ -924,6 +938,10 @@ ATURAN SAAT UPGRADE
   }
 
   function calcActiveFlowUnit() {
+    if (calc$('fm')?.value === 'co') {
+      // Coriolis: satuan mengikuti kolom UNIT; bila kosong, pakai satuan PV Basis
+      return (calc$('unit')?.value || '').trim() || CO_BASIS_UNIT[calcCoriolisPvBasis()];
+    }
     if (isFlowMode(calc$('fm')?.value) && isGlobalDpActive()) {
       const ot = calc$('gDpOutType')?.value || 'ratio';
       if (ot !== 'ratio' && FLOW_OUT_UNITS[ot]) return FLOW_OUT_UNITS[ot];
@@ -1108,6 +1126,7 @@ ATURAN SAAT UPGRADE
     const dispUnit = (pvData.iso && pvData.iso.mode === 'abs') ? pvData.iso.outLabel : unit;
     calcEl.pvVal.innerText = pvData.result.toFixed(2);
     calcEl.pvUnit.innerText = dispUnit;
+    calcRenderCoriolis(pvData);
     
     const progressLinear = document.getElementById('progressLinear');
     const progressFlow = document.getElementById('progressFlow');
@@ -1153,7 +1172,7 @@ ATURAN SAAT UPGRADE
     calcUpdateGlobalDiagnostics(pvData);
     
     const dpShowMode = calc$('dpShowMode')?.value || 'off';
-    if (fmMode !== 'ln' && dpShowMode === 'on') {
+    if (!isLinearMode(fmMode) && dpShowMode === 'on') {
       const dpRng = calcGetDpRange(pvData.isBiDir);
       const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
       if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
@@ -1200,7 +1219,7 @@ ATURAN SAAT UPGRADE
       const iso = pvData.iso;
       return `${pvPrefix} ISO 5167 (Cd=${iso.Cd.toFixed(4)}, E=${iso.E.toFixed(3)}, Y=${iso.Y.toFixed(4)}, ρ=${iso.rhoF.toFixed(3)}, ΔP=${iso.dpActual.toFixed(2)} ${escapeHtml(iso.dpUnit)}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
     }
-    if (fmMode === 'ln') {
+    if (isLinearMode(fmMode)) {
       const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
       if (lrv === 0) return `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
       return `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.dpPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
@@ -1466,6 +1485,7 @@ ATURAN SAAT UPGRADE
           absPhysics = isAbsPhysicsFlowActive();
           
     calcEl.actualUnitLbl.textContent = unit;
+    calcClearCoriolisResult(); // diisi ulang oleh calcUpdateFinalPV bila Coriolis aktif & valid
     calcSyncEjxBenchPa(mA);
     calcSyncUndoState();
     calcEl.rangeError.style.display = (!absPhysics && !isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
@@ -1577,7 +1597,8 @@ ATURAN SAAT UPGRADE
     const fm = calc$('fm')?.value;
     const isFlow = isFlowMode(fm);
     const box = calc$('gDpStdBox');
-    if (box) box.style.display = isFlow ? 'block' : 'none';
+    // Coriolis bukan meter DP: Global DP Standard disembunyikan (pengaturannya tetap tersimpan, muncul lagi di mode DP)
+    if (box) box.style.display = (isFlow && fm !== 'co') ? 'block' : 'none';
     const isOn = isFlow && calc$('gDpStdMode')?.value === 'on';
     setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
     
@@ -1980,6 +2001,182 @@ ATURAN SAAT UPGRADE
     calcOnParamChange();
   }
 
+  /* ====================================================================
+  Coriolis (fm = 'co')
+  PV <-> mA tetap linear murni (engine). Di sini hanya input densitas dan tampilan
+  turunan: Mass, Actual Vol, dan Ref Vol ditampilkan terpisah (tidak digabung "Volume").
+  Tanpa VCF API/BBM; M&I dan meter factor tidak dipotong.
+  ==================================================================== */
+  const coFmt = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '---');
+
+  // Basis PV Coriolis: 'mass' (kg/h) | 'mass_th' (t/h) | 'vol' (m³/h aktual)
+  function calcCoriolisPvBasis() {
+    const v = calc$('coBasis')?.value;
+    return v === 'vol' || v === 'mass_th' ? v : 'mass';
+  }
+
+  // ρ actual: input live (default) atau diturunkan dari ρ ref @ T ref + suhu aktual
+  function calcCoriolisRhoActual() {
+    if (calc$('coRhoMode')?.value === 'calc') {
+      const rhoRef = calcToNum(calc$('coRhoRef')?.value);
+      const tAct = calcToNum(calc$('coTempAct')?.value);
+      const tRef = calcToNum(calc$('coTref')?.value);
+      const slope = calcToNum(calc$('coSlope')?.value);
+      const rho = calcLinearDensityKgM3({
+        rhoRefKgM3: rhoRef,
+        tempC: tAct,
+        tRefC: Number.isNaN(tRef) ? undefined : tRef,          // kosong -> default 50 °C
+        slopeKgM3PerC: Number.isNaN(slope) ? undefined : slope  // kosong -> default 0.65
+      });
+      return Number.isFinite(rho) ? { rho, reason: '' } : { rho: NaN, reason: 'Enter Density Ref & Actual T (density must be > 0)' };
+    }
+    const rho = calcToNum(calc$('coRhoAct')?.value);
+    return rho > 0 ? { rho, reason: '' } : { rho: NaN, reason: 'Enter Density Actual (> 0)' };
+  }
+
+  // ---- Sinkronisasi satuan PV Basis <-> kolom UNIT ----
+  const coNormUnit = u => String(u || '').trim().toLowerCase().replace(/\s+/g, '').replace(/m3\/h/g, 'm³/h');
+  function calcCoriolisUnitState() {
+    const typedRaw = (calc$('unit')?.value || '').trim();
+    const typed = coNormUnit(typedRaw);
+    const want = CO_BASIS_UNIT[calcCoriolisPvBasis()];
+    return {
+      typedRaw, want,
+      isDefault: typed === '' || Object.values(CO_BASIS_UNIT).includes(typed),  // kosong / satuan bawaan Coriolis
+      mismatch: typed !== '' && typed !== want
+    };
+  }
+  // Isi otomatis #unit sesuai PV Basis bila kosong / masih satuan bawaan Coriolis (satuan kustom dibiarkan)
+  function calcSyncCoriolisUnit() {
+    const el = calc$('unit');
+    if (!el) return;
+    const st = calcCoriolisUnitState();
+    if (st.isDefault && st.typedRaw !== st.want) el.value = st.want;
+  }
+  function calcUpdateCoriolisUnitWarn() {
+    const w = calc$('coUnitWarn');
+    if (!w) return;
+    const st = calcCoriolisUnitState();
+    const show = calc$('fm')?.value === 'co' && st.mismatch;
+    w.textContent = show ? `UNIT "${st.typedRaw}" ≠ PV Basis (${st.want}). Konversi memakai ${st.want}.` : '';
+    w.style.display = show ? 'block' : 'none';
+  }
+
+  function calcClearCoriolisResult() {
+    ['coOutMass', 'coRhoUsed', 'coOutVolAct', 'coOutVolRef',
+     'coTotMassKg', 'coTotMassTon', 'coTotVolAct', 'coTotVolRef'].forEach(id => {
+      const el = calc$(id);
+      if (el) el.textContent = '---';
+    });
+    ['coNote', 'coTotErr'].forEach(id => {
+      const n = calc$(id);
+      if (n) { n.textContent = ''; n.style.display = 'none'; }
+    });
+    calcUpdateCoriolisUnitWarn();
+  }
+
+  const calcIsCoTotEnabled = () => calc$('coTotEnable')?.checked === true;
+
+  function calcSetCoTotInfo(open) {
+    const tip = calc$('coTotInfo');
+    if (tip) tip.hidden = !open;
+    calc$('coTotInfoBtn')?.setAttribute('aria-expanded', String(open));
+  }
+  function calcToggleCoTotInfo() {
+    vibrate(10);
+    calcSetCoTotInfo(calc$('coTotInfo')?.hidden === true);
+  }
+
+  function calcSyncCoriolisUi() {
+    const isCo = calc$('fm')?.value === 'co';
+    if (calc$('coBox')) calc$('coBox').style.display = isCo ? 'block' : 'none';
+    const calcRho = calc$('coRhoMode')?.value === 'calc';
+    if (calc$('coRhoLiveRow')) calc$('coRhoLiveRow').style.display = calcRho ? 'none' : 'flex';
+    if (calc$('coRhoCalcRow')) calc$('coRhoCalcRow').style.display = calcRho ? 'flex' : 'none';
+    if (calc$('coCutoffLbl')) {
+      calc$('coCutoffLbl').textContent = `Low-Flow Cutoff (${CO_BASIS_UNIT[calcCoriolisPvBasis()]})`;
+    }
+    if (calc$('coTotSection')) calc$('coTotSection').hidden = !calcIsCoTotEnabled();
+    if (isCo) calcSyncCoriolisUnit();
+    if (!isCo) calcClearCoriolisResult(); else calcUpdateCoriolisUnitWarn();
+  }
+
+  function calcOnCoriolisChange() {
+    calcSyncCoriolisUi();
+    calcOnParamChange();
+    calcSaveStateDebounced();
+  }
+
+  // Satu sumber hitungan turunan Coriolis: dipakai kotak hasil dan popup alur konversi
+  // Konversi satuan HANYA di tepi (t/h -> kg/h); calcCoriolisConvert tetap bekerja di kg/h & m³/h.
+  function calcCoriolisDerive(pvResult) {
+    const basis = calcCoriolisPvBasis();
+    const isMass = basis !== 'vol';                    // 'mass' atau 'mass_th'
+    const scale = basis === 'mass_th' ? 1000 : 1;      // t/h -> kg/h
+    const dens = calcCoriolisRhoActual();
+    const rhoRef = calcToNum(calc$('coRhoRef')?.value);
+    const cutoffRaw = calcToNum(calc$('coCutoff')?.value);      // dalam satuan basis PV
+    const conv = calcCoriolisConvert({
+      value: pvResult * scale,
+      mode: isMass ? 'mass_to_vol' : 'vol_to_mass',
+      rhoActKgM3: dens.rho,
+      rhoRefKgM3: rhoRef,
+      cutoff: cutoffRaw * scale
+    });
+    return { basis, isMass, scale, pvUnit: CO_BASIS_UNIT[basis], dens, rhoRef, cutoffRaw, cutoff: cutoffRaw * scale, conv };
+  }
+
+  function calcRenderCoriolis(pvData) {
+    if (calc$('fm')?.value !== 'co') return;
+    calcClearCoriolisResult();
+    const tRefTxt = calc$('coTref')?.value.trim() || String(CORIOLIS_DEFAULTS.coTref);
+    if (calc$('coVolRefLbl')) calc$('coVolRefLbl').textContent = `Ref Vol @ ${tRefTxt} °C (m³/h)`;
+    if (calc$('coTotVolRefLbl')) calc$('coTotVolRefLbl').textContent = `Total Ref Vol @ ${tRefTxt} °C (m³)`;
+    const note = calc$('coNote');
+    const setNote = txt => { if (note) { note.textContent = txt; note.style.display = txt ? 'block' : 'none'; } };
+
+    const { dens, conv } = calcCoriolisDerive(pvData.result);
+    if (calc$('coRhoUsed')) calc$('coRhoUsed').textContent = coFmt(dens.rho, 2);
+    if (!conv.ok) { setNote(dens.reason || conv.reason); return; }
+
+    // Dua bagian terpisah: angka kg/h di baris atas, padanan t/h di baris bawah (tanpa wrap acak)
+    calc$('coOutMass').innerHTML =
+      `<span class="co-val-main">${coFmt(conv.massKgH, 2)}</span>` +
+      `<span class="co-val-sub">${coFmt(conv.massKgH / 1000, 2)} t/h</span>`;
+    calc$('coOutVolAct').textContent = coFmt(conv.volActM3H, 4);
+    calc$('coOutVolRef').textContent = coFmt(conv.volStdM3H, 4);
+    const lfc = pvData.coLfc || {};
+    if (pvData.lfcActive) {
+      setNote('LFC Clamp aktif: PV & mA dipotong ke 0 (nilai turunan = 0)');
+    } else if (lfc.mode === 'clamp' && !lfc.zeroInRange) {
+      setNote('LFC Clamp tidak aktif: titik nol di luar LRV–URV (perilaku Display' +
+        (conv.clampedByCutoff ? '; nilai turunan = 0, PV & mA tidak berubah)' : ')'));
+    } else if (conv.clampedByCutoff) {
+      setNote('Low-flow cutoff aktif: nilai turunan = 0 (PV & mA tidak berubah)');
+    } else if (!Number.isFinite(conv.volStdM3H)) {
+      setNote('Isi Density Ref untuk Ref Vol');
+    }
+
+    // Estimasi totalizer (laju x durasi, asumsi flow konstan). Durasi kosong -> '---' tanpa pesan.
+    if (!calcIsCoTotEnabled()) return;
+    // Memakai hasil conv apa adanya (0 bila cutoff aktif); PV & mA tidak berubah.
+    const durRaw = (calc$('coDurationMin')?.value || '').trim();
+    if (durRaw === '') return;
+    const tot = calcTotalizerFromRate({
+      massKgH: conv.massKgH, volActM3H: conv.volActM3H, volStdM3H: conv.volStdM3H,
+      durationMin: calcToNum(durRaw)
+    });
+    if (!tot.ok) {
+      const e = calc$('coTotErr');
+      if (e) { e.textContent = tot.reason; e.style.display = 'block'; }
+      return;
+    }
+    calc$('coTotMassKg').textContent = coFmt(tot.totalMassKg, 2);
+    calc$('coTotMassTon').textContent = coFmt(tot.totalMassTon, 4);
+    calc$('coTotVolAct').textContent = coFmt(tot.totalVolActM3, 4);
+    calc$('coTotVolRef').textContent = coFmt(tot.totalVolRefM3, 4);
+  }
+
   function calcTglF() {
     vibrate(15);
     const m = calc$('fm').value;
@@ -1998,6 +2195,7 @@ ATURAN SAAT UPGRADE
     }
     calcSyncEjxUi();
     calcSyncGlobalDpUi();
+    calcSyncCoriolisUi();
     calcSyncActualDpBox();
     calcBuildRegularButtons();
     calcRefreshCustomTable();
@@ -2154,7 +2352,7 @@ ATURAN SAAT UPGRADE
           const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
           const maPctText = spanPct.toFixed(2) + '%';
           const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
-          if (fmMode === 'ln') {
+          if (isLinearMode(fmMode)) {
             const rawSpanPct = ((targetValue - lrv) / span) * 100;
             const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
             mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
@@ -2486,12 +2684,16 @@ ATURAN SAAT UPGRADE
       gDpMw: '28.9647', gDpTc: '132.53', gDpPc: '37.86', gDpOmega: '0.0335',
       gDpKappa: '1.40', gDpMu: '0.0185', gDpPressType: 'gauge',
       gDpPBase: '1.01325', gDpTBase: '0', gDpZBase: '1',
-      gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api'
+      gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api',
+      ...CORIOLIS_DEFAULTS
     };
     Object.entries(defaults).forEach(([id, val]) => {
       const el = calc$(id);
-      if (el) el.value = val;
+      if (!el) return;
+      if (el.type === 'checkbox') el.checked = val === true;
+      else el.value = val;
     });
+    calcSetCoTotInfo(false);
     
     ejxPaBackup = '';
     ejxBenchAutoKey = '';
@@ -2674,12 +2876,155 @@ ATURAN SAAT UPGRADE
     return steps.join('');
   }
 
+  // Alur Coriolis: mA -> PV linear -> densitas -> massa -> Actual Vol & Ref Vol (tanpa VCF API/BBM)
+  function flowPopRenderCoriolis(body) {
+    const mA = calcDamping.current();
+    const lrv = calcToNum(calc$('lrv').value);
+    const urv = calcToNum(calc$('urv').value);
+    if (isNaN(mA)) { body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.'); return; }
+    if (calcNamurStatus(mA).status === 'fault') { body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.'); return; }
+    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) { body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).'); return; }
+    const pv = calcComputePV(mA, lrv, urv, 'co');
+    if (!pv.valid || isNaN(pv.result)) { body.innerHTML = flowPopEmpty('Parameter tidak valid: ' + escapeHtml(pv.reason || 'cek parameter')); return; }
+
+    const pct = v => (v * 100).toFixed(2) + '%';
+    const neg = v => (v < 0 ? `(${v})` : `${v}`);
+    const reverse = isReverseMa();
+    const { basis, isMass, scale, pvUnit, dens, rhoRef, cutoffRaw, cutoff, conv } = calcCoriolisDerive(pv.result);
+    const isTh = basis === 'mass_th';
+    const pvRaw = Number.isFinite(pv.pvRaw) ? pv.pvRaw : pv.result;   // sebelum LFC Clamp
+    const unitSt = calcCoriolisUnitState();
+    const tRefTxt = escapeHtml(calc$('coTref')?.value.trim() || String(CORIOLIS_DEFAULTS.coTref));
+
+    const grid = `<div class="flow-pop-grid">` +
+      flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, reverse ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
+      `<span class="flow-pop-arrow">→</span>` +
+      flowPopStage('SPAN', pct(pv.dpPct), 'linear', 'c-orange') +
+      `<span class="flow-pop-arrow">→</span>` +
+      flowPopStage(isMass ? 'MASS' : 'VOL ACT', pv.result.toFixed(2), pvUnit, 'c-green') +
+      `<span class="flow-pop-arrow">→</span>` +
+      flowPopStage('ACT VOL', conv.ok ? coFmt(conv.volActM3H, 4) : '---', 'm³/h', 'c-gold') +
+      `</div>`;
+
+    const steps = [];
+    steps.push(flowPopStep('mA→%', 'c-blue',
+      reverse
+        ? `Span%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
+        : `Span%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
+    steps.push(flowPopStep('PV', 'c-orange',
+      `PV: ${neg(lrv)} + (${pct(pv.dpPct)} × ${fmtNum(urv - lrv)}) = ${pvRaw.toFixed(2)} ${pvUnit} · linear murni, tanpa kompensasi`));
+    if (unitSt.mismatch) {
+      steps.push(flowPopStep('UNIT', 'c-red',
+        `Kolom UNIT = "${escapeHtml(unitSt.typedRaw)}" ≠ PV Basis (${pvUnit}) — alur konversi ini memakai ${pvUnit}`));
+    }
+
+    // densitas aktual
+    if (!Number.isFinite(dens.rho)) {
+      steps.push(flowPopStep('ρ ACT', 'c-red', escapeHtml(dens.reason)));
+      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+      return;
+    }
+    if (calc$('coRhoMode')?.value === 'calc') {
+      const tAct = calcToNum(calc$('coTempAct')?.value);
+      const tRefN = calcToNum(calc$('coTref')?.value);
+      const tRef = Number.isNaN(tRefN) ? CORIOLIS_DEFAULTS.coTref : tRefN;
+      const slopeN = calcToNum(calc$('coSlope')?.value);
+      const slope = Number.isNaN(slopeN) ? CORIOLIS_DEFAULTS.coSlope : slopeN;
+      steps.push(flowPopStep('ρ ACT', 'c-blue',
+        `ρ act = ρ ref − slope × (T − T ref) = ${fmtNum(rhoRef)} − ${slope} × (${neg(tAct)} − ${neg(tRef)}) = ${dens.rho.toFixed(2)} kg/m³`));
+    } else {
+      steps.push(flowPopStep('ρ ACT', 'c-blue', `ρ act (live) = ${dens.rho.toFixed(2)} kg/m³`));
+    }
+
+    if (!conv.ok) {
+      steps.push(flowPopStep('ERR', 'c-red', escapeHtml(conv.reason)));
+      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+      return;
+    }
+
+    // cutoff: 'display' = hanya nilai turunan; 'clamp' = PV & mA dipotong ke 0 (Promass LFC)
+    if (Number.isFinite(cutoff) && cutoff > 0) {
+      const cutTxt = isTh
+        ? `${fmtNum(cutoffRaw)} t/h × ${scale} = ${fmtNum(cutoff)} kg/h`
+        : `${fmtNum(cutoff)} ${pvUnit}`;
+      const valTxt = isTh
+        ? `|${pvRaw.toFixed(2)} × ${scale}| = ${Math.abs(pvRaw * scale).toFixed(2)} kg/h`
+        : `|${pvRaw.toFixed(2)}|`;
+      const lfcMode = pv.coLfc?.mode || 'clamp';
+      let cutMsg;
+      if (pv.lfcActive) {
+        const mA0 = calcInvertPVtoMA(0, lrv, urv, 'co');
+        cutMsg = `${valTxt} &lt; ${cutTxt} → LFC Clamp: PV &amp; mA dipotong ke 0 (titik nol = ${Number.isFinite(mA0) ? mA0.toFixed(3) : '---'} mA), nilai turunan = 0`;
+      } else if (lfcMode === 'clamp' && !pv.coLfc?.zeroInRange) {
+        cutMsg = `LFC Clamp tidak aktif: titik nol di luar LRV–URV → perilaku Display · ` +
+          (conv.clampedByCutoff ? `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)` : `${valTxt} ≥ ${cutTxt} → lolos`);
+      } else if (conv.clampedByCutoff) {
+        cutMsg = `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)`;
+      } else {
+        cutMsg = `${valTxt} ≥ ${cutTxt} → lolos`;
+      }
+      steps.push(flowPopStep('CUTOFF', 'c-orange', cutMsg));
+    }
+
+    // massa
+    if (isTh) {
+      steps.push(flowPopStep('t/h→kg/h', 'c-orange',
+        `Faktor × ${scale}: ${neg(pv.result.toFixed(2))} t/h × ${scale} = ${(pv.result * scale).toFixed(2)} kg/h`));
+      steps.push(flowPopStep('MASS', 'c-green',
+        `Mass = ${conv.massKgH.toFixed(2)} kg/h (${(conv.massKgH / 1000).toFixed(2)} t/h)`));
+    } else if (isMass) {
+      steps.push(flowPopStep('MASS', 'c-green', `Mass = PV = ${conv.massKgH.toFixed(2)} kg/h`));
+    } else {
+      steps.push(flowPopStep('MASS', 'c-green',
+        `Mass = Vol act × ρ act = ${conv.volActM3H.toFixed(4)} × ${dens.rho.toFixed(2)} = ${conv.massKgH.toFixed(2)} kg/h`));
+    }
+
+    // actual volume & ref volume (terpisah)
+    steps.push(flowPopStep('ACT VOL', 'c-gold', isMass
+      ? `Actual Vol = Mass ÷ ρ act = ${conv.massKgH.toFixed(2)} ÷ ${dens.rho.toFixed(2)} = ${conv.volActM3H.toFixed(4)} m³/h`
+      : `Actual Vol = PV = ${conv.volActM3H.toFixed(4)} m³/h`, true));
+    steps.push(flowPopStep('REF VOL', 'c-gold', Number.isFinite(conv.volStdM3H)
+      ? `Ref Vol @ ${tRefTxt} °C = Mass ÷ ρ ref = ${conv.massKgH.toFixed(2)} ÷ ${fmtNum(rhoRef)} = ${conv.volStdM3H.toFixed(4)} m³/h`
+      : 'Ref Vol: isi Density Ref (kg/m³) untuk menghitung volume referensi', Number.isFinite(conv.volStdM3H)));
+
+    // totalizer: hanya bila Totalizer Sim ON (selaras dengan tampilan utama)
+    if (calcIsCoTotEnabled()) {
+      const durRaw = (calc$('coDurationMin')?.value || '').trim();
+      const durationMin = calcToNum(durRaw);
+      const tot = durRaw === '' ? null : calcTotalizerFromRate({
+        massKgH: conv.massKgH, volActM3H: conv.volActM3H, volStdM3H: conv.volStdM3H, durationMin
+      });
+      if (!tot) {
+        steps.push(flowPopStep('TOTALIZER', 'c-green', 'Isi Duration (min) untuk menghitung total'));
+      } else if (!tot.ok) {
+        steps.push(flowPopStep('TOTALIZER', 'c-red', escapeHtml(tot.reason)));
+      } else {
+        const h = fmtNum(tot.hours);
+        const lines = [
+          `Waktu = ${fmtNum(durationMin)} min ÷ 60 = ${h} h (laju dianggap konstan)`,
+          `Total Mass = ${conv.massKgH.toFixed(2)} kg/h × ${h} h = ${tot.totalMassKg.toFixed(2)} kg (${tot.totalMassTon.toFixed(4)} t)`,
+          `Total Actual Vol = ${conv.volActM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolActM3.toFixed(4)} m³`
+        ];
+        if (Number.isFinite(tot.totalVolRefM3)) {
+          lines.push(`Total Ref Vol @ ${tRefTxt} °C = ${conv.volStdM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolRefM3.toFixed(4)} m³`);
+        }
+        steps.push(flowPopStep('TOTALIZER', 'c-green', lines.join('<br>')));
+      }
+    }
+
+    body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+  }
+
   function flowPopRender() {
     const body = document.getElementById('flowPopupBody');
     if (!body) return;
     const fmMode = calc$('fm').value;
-    if (!isFlowMode(fmMode)) {
+    if (!isFlowMode(fmMode) && fmMode !== 'co') {
       closeFlowPopup();
+      return;
+    }
+    if (fmMode === 'co') {
+      flowPopRenderCoriolis(body);
       return;
     }
     const mA = calcDamping.current();
@@ -2723,10 +3068,12 @@ ATURAN SAAT UPGRADE
   }
 
   function flowPopSyncButton() {
-    const btn = document.getElementById('flowPopOpenBtn');
-    const lbl = document.getElementById('flowPopOpenLabel');
-    if (btn) btn.classList.toggle('open', flowPopupOpen);
-    if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
+    ['', 'co'].forEach(prefix => {
+      const btn = document.getElementById(prefix ? 'coFlowPopOpenBtn' : 'flowPopOpenBtn');
+      const lbl = document.getElementById(prefix ? 'coFlowPopOpenLabel' : 'flowPopOpenLabel');
+      if (btn) btn.classList.toggle('open', flowPopupOpen);
+      if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
+    });
   }
 
   function openFlowPopup() {
@@ -3288,7 +3635,7 @@ ATURAN SAAT UPGRADE
     convertUnit, swapConvUnit,
     // kalkulator
     calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
-    calcOnParamChange, calcOnCjcChange,
+    calcOnParamChange, calcOnCjcChange, calcOnCoriolisChange, calcToggleCoTotInfo,
     calcTglS, calcTglF, calcTglP, calcClr,
     toggleEjxFlowFixed, toggleEjxBenchMode,
     toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,
@@ -3318,7 +3665,8 @@ ATURAN SAAT UPGRADE
         calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
         calcSteamSatPressureBar, calcSteamSatTempC,
         calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor,
-        calcSolveIso5167Point
+        calcSolveIso5167Point,
+        calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
       })
     });
     Object.keys(PUBLIC_API).forEach(name => {

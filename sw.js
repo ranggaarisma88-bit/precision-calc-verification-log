@@ -2,7 +2,7 @@
 // Versi stabil: cache-first untuk aset, network-first untuk HTML
 // Naikkan VERSION setiap deploy agar SW baru ter-install.
 
-const VERSION = 'v7';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v1';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
@@ -22,7 +22,9 @@ const PRECACHE = [
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then(cache => cache.addAll(PRECACHE))
+            // cache: 'reload' -> lewati HTTP cache browser agar flow-engine.js (API_VERSION) dan script.js
+            // yang masuk precache selalu versi terbaru dari jaringan (tidak bentrok API_VERSION).
+            .then(cache => cache.addAll(PRECACHE.map(url => new Request(url, { cache: 'reload' }))))
             .then(() => self.skipWaiting())
     );
 });

@@ -1,0 +1,229 @@
+--- a/index.html
++++ b/index.html
+@@ -873,36 +873,49 @@
+                             <div id="coNote" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+                         </div>
+ 
+-                        <!-- ESTIMASI TOTALIZER (khusus Coriolis): laju x durasi, asumsi flow konstan. Tanpa timer. -->
++                        <!-- ESTIMASI TOTALIZER (khusus Coriolis): laju x durasi, asumsi flow konstan. Tanpa timer. Default OFF (coTotEnable). -->
+                         <div id="coTotBox" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border2);">
+-                            <div class="calc-row">
+-                                <div class="calc-col">
+-                                    <label class="calc-label" for="coDurationMin">Duration (min)</label>
+-                                    <input type="text" id="coDurationMin" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="e.g. 90" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            <div class="co-tot-head">
++                                <div class="co-tot-title">
++                                    <label for="coTotEnable">Totalizer Sim</label>
++                                    <button type="button" class="co-info-btn" id="coTotInfoBtn" onclick="calcToggleCoTotInfo()" aria-label="Info Totalizer Sim" aria-expanded="false" aria-controls="coTotInfo">!</button>
+                                 </div>
++                                <label class="co-switch">
++                                    <input type="checkbox" id="coTotEnable" role="switch" onchange="calcOnCoriolisChange()" autocomplete="off">
++                                    <span class="co-switch-track" aria-hidden="true"></span>
++                                </label>
+                             </div>
+-                            <div class="calc-row">
+-                                <div class="calc-col">
+-                                    <span class="calc-label">Total Mass (kg)</span>
+-                                    <div id="coTotMassKg" class="co-val co-val--mass">---</div>
++                            <div id="coTotInfo" class="co-info-tip" hidden>Hitung totalizer berbasis laju konstan. Cocok untuk uji inject mA/pulse ke DCS atau saat aliran stabil; bukan pengganti totalizer operasional jika flow berubah-ubah.</div>
++                            <div id="coTotSection" hidden>
++                                <div class="calc-row">
++                                    <div class="calc-col">
++                                        <label class="calc-label" for="coDurationMin">Duration (min)</label>
++                                        <input type="text" id="coDurationMin" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="e.g. 90" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                                    </div>
+                                 </div>
+-                                <div class="calc-col">
+-                                    <span class="calc-label">Total Mass (t)</span>
+-                                    <div id="coTotMassTon" class="co-val co-val--mass">---</div>
++                                <div class="calc-row">
++                                    <div class="calc-col">
++                                        <span class="calc-label">Total Mass (kg)</span>
++                                        <div id="coTotMassKg" class="co-val co-val--mass">---</div>
++                                    </div>
++                                    <div class="calc-col">
++                                        <span class="calc-label">Total Mass (t)</span>
++                                        <div id="coTotMassTon" class="co-val co-val--mass">---</div>
++                                    </div>
+                                 </div>
+-                            </div>
+-                            <div class="calc-row calc-row--flush">
+-                                <div class="calc-col">
+-                                    <span class="calc-label">Total Actual Vol (m³)</span>
+-                                    <div id="coTotVolAct" class="co-val co-val--vol">---</div>
+-                                </div>
+-                                <div class="calc-col">
+-                                    <span class="calc-label" id="coTotVolRefLbl">Total Ref Vol @ 50 °C (m³)</span>
+-                                    <div id="coTotVolRef" class="co-val co-val--ref">---</div>
++                                <div class="calc-row calc-row--flush">
++                                    <div class="calc-col">
++                                        <span class="calc-label">Total Actual Vol (m³)</span>
++                                        <div id="coTotVolAct" class="co-val co-val--vol">---</div>
++                                    </div>
++                                    <div class="calc-col">
++                                        <span class="calc-label" id="coTotVolRefLbl">Total Ref Vol @ 50 °C (m³)</span>
++                                        <div id="coTotVolRef" class="co-val co-val--ref">---</div>
++                                    </div>
+                                 </div>
++                                <div id="coTotErr" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
++                                <div class="calc-label" style="margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;opacity:.75;">Asumsi flow konstan (bukan totalizer kumulatif HART)</div>
+                             </div>
+-                            <div id="coTotErr" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+-                            <div class="calc-label" style="margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;opacity:.75;">Asumsi flow konstan (bukan totalizer kumulatif HART)</div>
+                         </div>
+                     </div>
+                 </section>
+--- a/style.css
++++ b/style.css
+@@ -189,6 +189,21 @@
+     #coResult .calc-col:has(> .co-val) > .calc-label,
+     #coTotBox .calc-col:has(> .co-val) > .calc-label { display:flex; align-items:flex-end; justify-content:center; min-height:2.5em; line-height:1.25; }
+ }
++/* ---- Coriolis: header Totalizer Sim (toggle switch + info). Warna cyan/slate ikut tema ---- */
++.co-tot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:30px; }
++#coTotSection { margin-top:8px; }
++.co-tot-title { display:flex; align-items:center; gap:4px; min-width:0; font-size:9.5px; font-weight:700; letter-spacing:0.8px; text-transform:uppercase; color:var(--text3); }
++.co-info-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:0; background:transparent; cursor:pointer; flex-shrink:0; font-size:0; }
++.co-info-btn::before { content:'!'; width:16px; height:16px; border-radius:50%; border:1px solid var(--blue-border); color:var(--blue); font:800 10px/14px var(--font-sans); text-align:center; }
++.co-info-btn[aria-expanded="true"]::before { background:var(--blue); border-color:var(--blue); color:var(--card); }
++.co-info-tip { margin-top:4px; padding:7px 9px; border:1px solid var(--blue-border); border-radius:8px; background:var(--card); color:var(--text3); font-size:10px; font-weight:500; line-height:1.45; text-align:left; }
++.co-switch { position:relative; display:inline-flex; align-items:center; justify-content:flex-end; width:44px; height:30px; flex-shrink:0; cursor:pointer; }
++.co-switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; z-index:1; }
++.co-switch-track { position:relative; width:36px; height:20px; border-radius:10px; background:var(--border2); transition:background 0.2s; }
++.co-switch-track::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.35); transition:transform 0.2s; }
++.co-switch input:checked + .co-switch-track { background:var(--blue); }
++.co-switch input:checked + .co-switch-track::after { transform:translateX(16px); }
++.co-switch input:focus-visible + .co-switch-track { outline:2px solid var(--gold); outline-offset:2px; }
+ .calc-label { font-size:9.5px; color:var(--text3); text-transform:uppercase; display:block; margin-bottom:4px; letter-spacing:0.6px; font-weight:600; }
+ .text-gold { color:var(--gold); }
+ 
+--- a/script.js
++++ b/script.js
+@@ -40,7 +40,7 @@
+   /* ====================================================================
+   1. KONSTANTA
+   ==================================================================== */
+-  const APP_VERSION = '2.5.0';
++  const APP_VERSION = '2.6.0';
+   const DEFAULT_THEME = 'industrial';
+   
+   const THEME_COLORS = {
+@@ -95,7 +95,8 @@
+   const CORIOLIS_DEFAULTS = Object.freeze({
+     coBasis: 'mass', coRhoMode: 'live', coRhoAct: '', coTempAct: '',
+     coSlope: '0.65', coRhoRef: '', coTref: '50', coCutoff: '', coDurationMin: '',
+-    coLfcMode: 'clamp'     // 'clamp' (default) = PV & mA dipotong ke 0 (Promass LFC) | 'display' = PV & mA linear murni
++    coLfcMode: 'clamp',    // 'clamp' (default) = PV & mA dipotong ke 0 (Promass LFC) | 'display' = PV & mA linear murni
++    coTotEnable: false     // checkbox: tampilkan Totalizer Sim (disimpan sebagai boolean)
+   });
+   const CORIOLIS_FIELD_IDS = Object.keys(CORIOLIS_DEFAULTS);
+   // Satuan PV per basis Coriolis (dipakai kolom UNIT, label, tabel, dan popup alur konversi)
+@@ -656,7 +657,7 @@
+       
+       [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
+         const el = calc$(id);
+-        if (el) data[id] = el.value;
++        if (el) data[id] = el.type === 'checkbox' ? el.checked : el.value;
+       });
+       
+       for (let i = 1; i <= 5; i++) {
+@@ -748,7 +749,9 @@
+       [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
+         const el = calc$(id);
+         if (!el || data[id] === undefined) return;
+-        if (el.tagName === 'SELECT') {
++        if (el.type === 'checkbox') {
++          el.checked = data[id] === true;
++        } else if (el.tagName === 'SELECT') {
+           if (Array.from(el.options).some(o => o.value === data[id])) el.value = data[id];
+         } else {
+           el.value = data[id];
+@@ -2072,6 +2075,18 @@
+     calcUpdateCoriolisUnitWarn();
+   }
+ 
++  const calcIsCoTotEnabled = () => calc$('coTotEnable')?.checked === true;
++
++  function calcSetCoTotInfo(open) {
++    const tip = calc$('coTotInfo');
++    if (tip) tip.hidden = !open;
++    calc$('coTotInfoBtn')?.setAttribute('aria-expanded', String(open));
++  }
++  function calcToggleCoTotInfo() {
++    vibrate(10);
++    calcSetCoTotInfo(calc$('coTotInfo')?.hidden === true);
++  }
++
+   function calcSyncCoriolisUi() {
+     const isCo = calc$('fm')?.value === 'co';
+     if (calc$('coBox')) calc$('coBox').style.display = isCo ? 'block' : 'none';
+@@ -2081,6 +2096,7 @@
+     if (calc$('coCutoffLbl')) {
+       calc$('coCutoffLbl').textContent = `Low-Flow Cutoff (${CO_BASIS_UNIT[calcCoriolisPvBasis()]})`;
+     }
++    if (calc$('coTotSection')) calc$('coTotSection').hidden = !calcIsCoTotEnabled();
+     if (isCo) calcSyncCoriolisUnit();
+     if (!isCo) calcClearCoriolisResult(); else calcUpdateCoriolisUnitWarn();
+   }
+@@ -2142,6 +2158,7 @@
+     }
+ 
+     // Estimasi totalizer (laju x durasi, asumsi flow konstan). Durasi kosong -> '---' tanpa pesan.
++    if (!calcIsCoTotEnabled()) return;
+     // Memakai hasil conv apa adanya (0 bila cutoff aktif); PV & mA tidak berubah.
+     const durRaw = (calc$('coDurationMin')?.value || '').trim();
+     if (durRaw === '') return;
+@@ -2672,8 +2689,11 @@
+     };
+     Object.entries(defaults).forEach(([id, val]) => {
+       const el = calc$(id);
+-      if (el) el.value = val;
++      if (!el) return;
++      if (el.type === 'checkbox') el.checked = val === true;
++      else el.value = val;
+     });
++    calcSetCoTotInfo(false);
+     
+     ejxPaBackup = '';
+     ejxBenchAutoKey = '';
+@@ -2967,6 +2987,31 @@
+       ? `Ref Vol @ ${tRefTxt} °C = Mass ÷ ρ ref = ${conv.massKgH.toFixed(2)} ÷ ${fmtNum(rhoRef)} = ${conv.volStdM3H.toFixed(4)} m³/h`
+       : 'Ref Vol: isi Density Ref (kg/m³) untuk menghitung volume referensi', Number.isFinite(conv.volStdM3H)));
+ 
++    // totalizer: hanya bila Totalizer Sim ON (selaras dengan tampilan utama)
++    if (calcIsCoTotEnabled()) {
++      const durRaw = (calc$('coDurationMin')?.value || '').trim();
++      const durationMin = calcToNum(durRaw);
++      const tot = durRaw === '' ? null : calcTotalizerFromRate({
++        massKgH: conv.massKgH, volActM3H: conv.volActM3H, volStdM3H: conv.volStdM3H, durationMin
++      });
++      if (!tot) {
++        steps.push(flowPopStep('TOTALIZER', 'c-green', 'Isi Duration (min) untuk menghitung total'));
++      } else if (!tot.ok) {
++        steps.push(flowPopStep('TOTALIZER', 'c-red', escapeHtml(tot.reason)));
++      } else {
++        const h = fmtNum(tot.hours);
++        const lines = [
++          `Waktu = ${fmtNum(durationMin)} min ÷ 60 = ${h} h (laju dianggap konstan)`,
++          `Total Mass = ${conv.massKgH.toFixed(2)} kg/h × ${h} h = ${tot.totalMassKg.toFixed(2)} kg (${tot.totalMassTon.toFixed(4)} t)`,
++          `Total Actual Vol = ${conv.volActM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolActM3.toFixed(4)} m³`
++        ];
++        if (Number.isFinite(tot.totalVolRefM3)) {
++          lines.push(`Total Ref Vol @ ${tRefTxt} °C = ${conv.volStdM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolRefM3.toFixed(4)} m³`);
++        }
++        steps.push(flowPopStep('TOTALIZER', 'c-green', lines.join('<br>')));
++      }
++    }
++
+     body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
+   }
+ 
+@@ -3590,7 +3635,7 @@
+     convertUnit, swapConvUnit,
+     // kalkulator
+     calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
+-    calcOnParamChange, calcOnCjcChange, calcOnCoriolisChange,
++    calcOnParamChange, calcOnCjcChange, calcOnCoriolisChange, calcToggleCoTotInfo,
+     calcTglS, calcTglF, calcTglP, calcClr,
+     toggleEjxFlowFixed, toggleEjxBenchMode,
+     toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,

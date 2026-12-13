@@ -1,0 +1,1337 @@
+--- a/flow-engine.js
++++ b/flow-engine.js
+@@ -3,13 +3,25 @@
+ 
+    ISI
+      1 Konstanta        3 Termodinamika & ISO 5167 (fungsi murni)
+-     2 Utilitas         4 Skala DP / LFC / pilih output (fungsi murni)
++     2 Utilitas         4 Skala DP / LFC / pilih output / Coriolis (fungsi murni)
+                         5 Pembaca input + orkestrasi (createFlowEngine)
+ 
+    TANGGUNG JAWAB
+    - Semua rumus flow: Peng-Robinson, IAPWS-IF97, ISO 5167-2/3/4/5, EJX910A-MV,
+      kompensasi dasar (suhu/tekanan/Z/densitas), low-flow cutoff, dan
+      invers PV -> mA.
++   - Coriolis (fm = 'co'): jalur PV <-> mA LINEAR murni (sama seperti 'ln').
++     Konversi massa <-> volume (calcCoriolisConvert) hanya turunan untuk
++     tampilan; tidak mengubah PV, tidak memakai VCF API/BBM, dan tidak
++     memotong M&I maupun meter factor.
++   - Estimasi totalizer Coriolis (calcTotalizerFromRate): laju x durasi dengan
++     asumsi flow konstan. Bukan totalizer kumulatif HART, tanpa timer/real-time.
++   - LFC Coriolis (field coLfcMode): 'clamp' (DEFAULT, berlaku bila coLfcMode !== 'display')
++     = |PV| < cutoff dipotong ke 0 pada PV dan titik mA-nya (bila 0 berada di dalam
++     LRV..URV), seperti transmitter lapangan (Promass, Micro Motion, Rotamass);
++     'display' = PV <-> mA linear murni, cutoff hanya mengenolkan nilai turunan.
++     Cutoff kosong / <= 0 selalu linear murni. Cutoff selalu dalam satuan PV
++     (kg/h, t/h atau m3/h) dan dibandingkan langsung dengan PV.
+    - TIDAK menyentuh document / window / localStorage. Tidak ada tampilan.
+    - Bisa dijalankan & diuji di Node:  node flow-engine.test.js
+ 
+@@ -33,7 +45,11 @@
+ (function (root) {
+     'use strict';
+ 
+-    const API_VERSION = 1;
++    // 2: FlowEngine.isLinearMode, math.calcLinearDensityKgM3 & math.calcCoriolisConvert
++    // 3: math.calcTotalizerFromRate (estimasi totalizer Coriolis)
++    // 4: io membaca field 'coLfcMode' & 'coCutoff'; calcComputePV (fm 'co') mengembalikan pvRaw/coLfc
++    //    (script.js memakainya; engine lama dari cache tidak boleh dipasangkan)
++    const API_VERSION = 4;
+ 
+     /* ====================================================================
+        1. KONSTANTA
+@@ -172,6 +188,8 @@
+        2. UTILITAS
+        ==================================================================== */
+     const isFlowMode = fm => fm === 'dp' || fm === 'ol' || fm === 'gs' || fm === 'dn';
++    // Jalur PV <-> mA linear murni: 'ln' (Linear) dan 'co' (Coriolis)
++    const isLinearMode = fm => fm === 'ln' || fm === 'co';
+ 
+     function calcClamp(val, min, max) { return Math.max(min, Math.min(max, val)); }
+ 
+@@ -792,6 +810,56 @@
+         return `${sgn}${e.cFixed} × √(${Number(dpEff.toFixed(3))} × (${e.tBaseK.toFixed(2)} ÷ ${e.tActK.toFixed(2)}) × (${e.pAbsBar.toFixed(5)} ÷ ${e.pBaseBar.toFixed(4)})${zExpr})${advTxt}${ffTxt}`;
+     }
+ 
++    /* ---- Coriolis (fungsi murni) -------------------------------------
++       Densitas linear terhadap suhu, mis. CPO/minyak nabati: rho_ref pada
++       T_ref (default 50 C), turun ~0.65 kg/m3 per kenaikan 1 C.
++       Bukan VCF API/BBM. Input non-finite atau hasil <= 0 -> NaN. */
++    function calcLinearDensityKgM3({ rhoRefKgM3, tempC, tRefC = 50, slopeKgM3PerC = 0.65 } = {}) {
++        if (![rhoRefKgM3, tempC, tRefC, slopeKgM3PerC].every(Number.isFinite)) return NaN;
++        const rho = rhoRefKgM3 - slopeKgM3PerC * (tempC - tRefC);
++        return rho > 0 ? rho : NaN;
++    }
++
++    /* Konversi massa <-> volume Coriolis (hanya turunan tampilan; PV <-> mA tetap linear).
++       mode 'mass_to_vol': value = kg/h ; 'vol_to_mass': value = m3/h (volume aktual).
++       Low-flow cutoff dibandingkan terhadap |value| (satuan sama dengan value):
++       di bawah cutoff -> 0, di atas cutoff tanda negatif (bi-directional) dipertahankan.
++       Tidak ada VCF, tidak ada pemotongan M&I / meter factor. */
++    function calcCoriolisConvert({ value, mode, rhoActKgM3, rhoRefKgM3, cutoff = 0 } = {}) {
++        if (mode !== 'mass_to_vol' && mode !== 'vol_to_mass') {
++            return { ok: false, reason: 'Invalid Coriolis mode' };
++        }
++        if (!Number.isFinite(value)) return { ok: false, reason: 'Flow value must be a finite number' };
++        if (!(Number.isFinite(rhoActKgM3) && rhoActKgM3 > 0)) {
++            return { ok: false, reason: 'Actual density must be > 0' };
++        }
++        const cut = Number.isFinite(cutoff) ? Math.max(0, cutoff) : 0;
++        const clampedByCutoff = Math.abs(value) < cut;
++        const q = clampedByCutoff ? 0 : value;
++        const refOk = Number.isFinite(rhoRefKgM3) && rhoRefKgM3 > 0;
++
++        const massKgH = mode === 'mass_to_vol' ? q : q * rhoActKgM3;
++        const volActM3H = mode === 'mass_to_vol' ? q / rhoActKgM3 : q;
++        const volStdM3H = refOk ? massKgH / rhoRefKgM3 : NaN;
++        return { ok: true, clampedByCutoff, massKgH, volActM3H, volStdM3H };
++    }
++
++    /* Estimasi totalizer dari laju (asumsi flow konstan selama durationMin menit).
++       Masukan = keluaran calcCoriolisConvert (kg/h, m3/h). Tanpa timer / real-time,
++       bukan totalizer kumulatif HART. Laju negatif (aliran balik) -> total negatif.
++       Laju non-finite -> total terkait NaN, total lain tetap dihitung. */
++    function calcTotalizerFromRate({ massKgH, volActM3H, volStdM3H, durationMin } = {}) {
++        if (!Number.isFinite(durationMin) || durationMin < 0) {
++            return { ok: false, reason: 'Duration must be a finite number >= 0 (min)' };
++        }
++        const hours = durationMin / 60;
++        const totalMassKg = Number.isFinite(massKgH) ? massKgH * hours : NaN;
++        const totalMassTon = Number.isFinite(totalMassKg) ? totalMassKg / 1000 : NaN;
++        const totalVolActM3 = Number.isFinite(volActM3H) ? volActM3H * hours : NaN;
++        const totalVolRefM3 = Number.isFinite(volStdM3H) ? volStdM3H * hours : NaN;
++        return { ok: true, hours, totalMassKg, totalMassTon, totalVolActM3, totalVolRefM3 };
++    }
++
+     /* ====================================================================
+        5. PEMBACA INPUT + ORKESTRASI
+        Semua yang perlu membaca field ada di dalam fungsi ini. Selain io,
+@@ -1211,9 +1279,29 @@
+             };
+         }
+ 
++        // LFC Coriolis (hanya fm 'co'). 'clamp' = default (coLfcMode !== 'display'), aktif bila cutoff > 0; zona clamp hanya
++        // bermakna bila titik nol PV berada di dalam LRV..URV (selain itu: perilaku 'display').
++        function calcReadCoriolisLfc(lrv, urv) {
++            const cutoff = calcToNum(S('coCutoff'));
++            const wantClamp = S('coLfcMode') !== 'display' && Number.isFinite(cutoff) && cutoff > 0;
++            const zeroInRange = lrv <= 0 && urv >= 0;
++            return { wantClamp, cutoff, zeroInRange, clamp: wantClamp && zeroInRange };
++        }
++
+         function calcComputePV(mA, lrv, urv, fmMode) {
+             const dpPct = calcMaToDpPct(mA);
+-            if (fmMode === 'ln') {
++            if (fmMode === 'co') {
++                const pvRaw = lrv + dpPct * (urv - lrv);
++                const c = calcReadCoriolisLfc(lrv, urv);
++                const lfcActive = c.clamp && Math.abs(pvRaw) < c.cutoff;
++                return {
++                    result: lfcActive ? 0 : pvRaw, pvRaw,
++                    dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false,
++                    cf: 1, lfcActive, lfcMode: 'zero', valid: true, reason: '',
++                    coLfc: { mode: c.wantClamp ? 'clamp' : 'display', cutoff: c.cutoff, zeroInRange: c.zeroInRange }
++                };
++            }
++            if (isLinearMode(fmMode)) {
+                 return {
+                     result: lrv + dpPct * (urv - lrv),
+                     dpPct, dpNorm: dpPct, flowPct: dpPct, isBiDir: false,
+@@ -1300,7 +1388,7 @@
+             const lfc = calcReadLfcConfig();
+             const lfcLinear = lfc.active && lfc.mode === 'linear';
+ 
+-            if (fmMode !== 'ln' && (isGlobalDpActive() || (isEjxMvActive() && S('ejxAdvComp') === 'on') || lfcLinear)) {
++            if (!isLinearMode(fmMode) && (isGlobalDpActive() || (isEjxMvActive() && S('ejxAdvComp') === 'on') || lfcLinear)) {
+                 return calcInvertByRootFind(pv, lrv, urv, fmMode);
+             }
+ 
+@@ -1335,8 +1423,14 @@
+             if (isNaN(span) || span <= 0) return NaN;
+             let dpPct;
+ 
+-            if (fmMode === 'ln') {
+-                dpPct = (pv - lrv) / span;
++            if (isLinearMode(fmMode)) {
++                let pvEff = pv;
++                if (fmMode === 'co') {
++                    // clamp: |PV| di dalam zona cutoff dipetakan ke titik PV = 0 (mA zero-point)
++                    const c = calcReadCoriolisLfc(lrv, urv);
++                    if (c.clamp && Math.abs(pv) < c.cutoff) pvEff = 0;
++                }
++                dpPct = (pvEff - lrv) / span;
+             } else {
+                 const comp = calcGetFlowCompensation(fmMode);
+                 if (!comp.valid || comp.cf === 0) return NaN;
+@@ -1364,7 +1458,7 @@
+     const FlowEngine = Object.freeze({
+         API_VERSION,
+         create: createFlowEngine,
+-        isFlowMode, calcToNum, calcClamp,
++        isFlowMode, isLinearMode, calcToNum, calcClamp,
+         // dipakai UI untuk mengisi dropdown & label
+         constants: Object.freeze({
+             pressureToBar, DP_UNIT_ALIASES, FLOW_OUT_UNITS, STD_PATM_BAR,
+@@ -1378,7 +1472,8 @@
+             calcSolveIso5167Point,
+             calcDpUnitToBarFactor, calcNormalizeDp, calcDpNormToDpPct,
+             calcScaleFlowToRange, calcUnscaleFlowFromRange, calcApplyLfc,
+-            calcPickIsoFlowOutput, calcMakeIsoPointCfg, ejxFormulaText
++            calcPickIsoFlowOutput, calcMakeIsoPointCfg, ejxFormulaText,
++            calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
+         })
+     });
+ 
+--- a/flow-engine.test.js
++++ b/flow-engine.test.js
+@@ -180,7 +180,465 @@
+     near('Koma desimal', FE.calcToNum('12,5'), 12.5);
+ }
+ 
++// ---- 6. Coriolis (CPO / minyak nabati): helper murni ----
++{   // Densitas linear: rho_ref 890 @ 50 C, slope 0.65 -> 60 C = 883.5
++    const rhoAct = M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60, tRefC: 50, slopeKgM3PerC: 0.65 });
++    near('CPO rhoAct 60C', rhoAct, 883.5, 1e-12);
++    near('CPO rhoAct default tRef & slope', M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60 }), 883.5, 1e-12);
++    near('CPO rho di T_ref = rho_ref', M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 50 }), 890, 1e-12);
++    near('CPO rho T < T_ref naik', M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 40 }), 896.5, 1e-12);
++
++    // Hasil <= 0 atau input non-finite -> NaN
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 2000 })), 'rho hasil < 0 -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 65, tempC: 150 })), 'rho hasil = 0 -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: NaN, tempC: 60 })), 'rhoRef NaN -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: Infinity })), 'tempC Infinity -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60, slopeKgM3PerC: NaN })), 'slope NaN -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60, tRefC: -Infinity })), 'tRef -Infinity -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3({ rhoRefKgM3: 890 })), 'tempC hilang -> NaN'); ok++;
++    assert.ok(Number.isNaN(M.calcLinearDensityKgM3()), 'tanpa argumen -> NaN'); ok++;
++}
++{   // Kasus CPO: 25000 kg/h, rho_ref 890 @ 50 C, T = 60 C
++    const rhoAct = M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60, tRefC: 50, slopeKgM3PerC: 0.65 });
++    const r = M.calcCoriolisConvert({ value: 25000, mode: 'mass_to_vol', rhoActKgM3: rhoAct, rhoRefKgM3: 890 });
++    assert.strictEqual(r.ok, true, 'CPO ok'); ok++;
++    assert.strictEqual(r.clampedByCutoff, false, 'CPO tanpa cutoff'); ok++;
++    near('CPO massKgH', r.massKgH, 25000, 1e-12);
++    near('CPO volActM3H ~28.2965', r.volActM3H, 28.2965, 1e-5);
++    near('CPO volStdM3H ~28.0899', r.volStdM3H, 28.0899, 1e-5);
++    near('CPO volAct = 25000 / 883.5', r.volActM3H, 25000 / 883.5, 1e-12);
++    near('CPO volStd = 25000 / 890', r.volStdM3H, 25000 / 890, 1e-12);
++    assert.ok(r.volActM3H > r.volStdM3H, 'CPO panas: vol aktual > vol ref (rho aktual < rho ref)'); ok++;
++}
++{   // vol_to_mass (m3/h aktual -> kg/h): kebalikan dari CPO di atas
++    const r = M.calcCoriolisConvert({ value: 28.2965, mode: 'vol_to_mass', rhoActKgM3: 883.5, rhoRefKgM3: 890 });
++    assert.strictEqual(r.ok, true, 'vol_to_mass ok'); ok++;
++    near('vol_to_mass massKgH', r.massKgH, 28.2965 * 883.5, 1e-12);
++    near('vol_to_mass massKgH ~25000', r.massKgH, 25000, 1e-5);
++    near('vol_to_mass volActM3H = input', r.volActM3H, 28.2965, 1e-12);
++    near('vol_to_mass volStdM3H ~28.0899', r.volStdM3H, 28.0899, 1e-5);
++
++    // Round-trip mass -> vol -> mass
++    const a = M.calcCoriolisConvert({ value: 12345.678, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890 });
++    const b = M.calcCoriolisConvert({ value: a.volActM3H, mode: 'vol_to_mass', rhoActKgM3: 883.5, rhoRefKgM3: 890 });
++    near('round-trip massa -> vol -> massa', b.massKgH, 12345.678, 1e-12);
++}
++{   // rho_ref tidak valid -> volStd NaN, sisanya tetap dihitung
++    for (const bad of [undefined, NaN, 0, -890, Infinity, null]) {
++        const r = M.calcCoriolisConvert({ value: 25000, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: bad });
++        assert.strictEqual(r.ok, true, `rhoRef ${bad}: ok`); ok++;
++        assert.ok(Number.isNaN(r.volStdM3H), `rhoRef ${bad}: volStd NaN`); ok++;
++        near(`rhoRef ${bad}: volAct tetap`, r.volActM3H, 25000 / 883.5, 1e-12);
++    }
++}
++{   // Low-flow cutoff (satuan sama dengan value)
++    const base = { mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 };
++    const lo = M.calcCoriolisConvert({ ...base, value: 499.9 });
++    assert.strictEqual(lo.clampedByCutoff, true, 'di bawah cutoff -> clamp'); ok++;
++    assert.strictEqual(lo.massKgH, 0, 'mass = 0'); ok++;
++    assert.strictEqual(lo.volActM3H, 0, 'volAct = 0'); ok++;
++    assert.strictEqual(lo.volStdM3H, 0, 'volStd = 0'); ok++;
++
++    const eq = M.calcCoriolisConvert({ ...base, value: 500 });
++    assert.strictEqual(eq.clampedByCutoff, false, 'tepat di cutoff -> lolos (< bukan <=)'); ok++;
++    near('tepat di cutoff massKgH', eq.massKgH, 500);
++
++    const hi = M.calcCoriolisConvert({ ...base, value: 2500 });
++    assert.strictEqual(hi.clampedByCutoff, false, 'di atas cutoff'); ok++;
++    near('di atas cutoff volAct', hi.volActM3H, 2500 / 883.5, 1e-12);
++
++    // cutoff negatif / NaN / 0 dianggap tidak ada cutoff
++    for (const c of [0, -100, NaN, undefined]) {
++        const r = M.calcCoriolisConvert({ ...base, cutoff: c, value: 0.001 });
++        assert.strictEqual(r.clampedByCutoff, false, `cutoff ${c}: tidak clamp`); ok++;
++        near(`cutoff ${c}: massKgH`, r.massKgH, 0.001, 1e-12);
++    }
++    // value = 0 dengan cutoff aktif: nol tetap nol
++    assert.strictEqual(M.calcCoriolisConvert({ ...base, value: 0 }).massKgH, 0, 'value 0 -> 0'); ok++;
++
++    // vol_to_mass: cutoff dalam m3/h
++    const v = M.calcCoriolisConvert({ mode: 'vol_to_mass', value: 0.4, rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 0.5 });
++    assert.strictEqual(v.clampedByCutoff, true, 'vol_to_mass cutoff'); ok++;
++    assert.strictEqual(v.massKgH, 0, 'vol_to_mass cutoff -> massa 0'); ok++;
++    assert.strictEqual(v.volActM3H, 0, 'vol_to_mass cutoff -> vol 0'); ok++;
++}
++{   // Bi-directional: -25000 kg/h (aliran balik); tanda dipertahankan, cutoff memakai |value|
++    const rev = M.calcCoriolisConvert({ value: -25000, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++    assert.strictEqual(rev.ok, true, 'bi-dir ok'); ok++;
++    assert.strictEqual(rev.clampedByCutoff, false, 'bi-dir -25000 melewati cutoff'); ok++;
++    near('bi-dir massKgH', rev.massKgH, -25000);
++    near('bi-dir volActM3H ~-28.2965', rev.volActM3H, -28.2965, 1e-5);
++    near('bi-dir volStdM3H ~-28.0899', rev.volStdM3H, -28.0899, 1e-5);
++
++    const fwd = M.calcCoriolisConvert({ value: 25000, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++    near('bi-dir simetris (volAct)', rev.volActM3H, -fwd.volActM3H, 1e-12);
++
++    const revSmall = M.calcCoriolisConvert({ value: -100, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++    assert.strictEqual(revSmall.clampedByCutoff, true, 'bi-dir -100 di dalam cutoff'); ok++;
++    near('bi-dir clamp massKgH = 0', revSmall.massKgH, 0);
++    near('bi-dir clamp volActM3H = 0', revSmall.volActM3H, 0);
++
++    const revVol = M.calcCoriolisConvert({ value: -28.2965, mode: 'vol_to_mass', rhoActKgM3: 883.5, rhoRefKgM3: 890 });
++    near('bi-dir vol_to_mass ~-25000', revVol.massKgH, -25000, 1e-5);
++}
++{   // Guard: rhoActKgM3 <= 0 / non-finite, value non-finite, mode salah
++    for (const bad of [0, -883.5, NaN, undefined, null, Infinity, '883.5']) {
++        const r = M.calcCoriolisConvert({ value: 25000, mode: 'mass_to_vol', rhoActKgM3: bad, rhoRefKgM3: 890 });
++        assert.strictEqual(r.ok, false, `rhoAct ${String(bad)}: ok=false`); ok++;
++        assert.ok(typeof r.reason === 'string' && r.reason.length > 0, `rhoAct ${String(bad)}: ada reason`); ok++;
++        assert.ok(!('massKgH' in r) && !('volActM3H' in r), `rhoAct ${String(bad)}: tanpa angka hasil`); ok++;
++    }
++    for (const bad of [NaN, Infinity, -Infinity, undefined, null, '25000']) {
++        const r = M.calcCoriolisConvert({ value: bad, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890 });
++        assert.strictEqual(r.ok, false, `value ${String(bad)}: ok=false`); ok++;
++    }
++    assert.strictEqual(M.calcCoriolisConvert({ value: 1, mode: 'ngawur', rhoActKgM3: 883.5 }).ok, false, 'mode ngawur'); ok++;
++    assert.strictEqual(M.calcCoriolisConvert().ok, false, 'tanpa argumen -> ok=false (tidak melempar)'); ok++;
++
++    // Hasil densitas <= 0 dari calcLinearDensityKgM3 (NaN) harus ditolak oleh convert
++    const rhoBad = M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 2000 });
++    assert.ok(Number.isNaN(rhoBad), 'densitas hasil <= 0 -> NaN'); ok++;
++    const rBad = M.calcCoriolisConvert({ value: 25000, mode: 'mass_to_vol', rhoActKgM3: rhoBad, rhoRefKgM3: 890 });
++    assert.strictEqual(rBad.ok, false, 'densitas NaN ditolak convert'); ok++;
++}
++
++// ---- 7. Coriolis: PV <-> mA linear murni (fm = "co"), termasuk bi-directional ----
++{
++    assert.strictEqual(FE.isLinearMode('ln'), true, 'ln linear'); ok++;
++    assert.strictEqual(FE.isLinearMode('co'), true, 'co linear'); ok++;
++    assert.strictEqual(FE.isFlowMode('co'), false, 'co bukan mode flow DP'); ok++;
++    assert.strictEqual(FE.isLinearMode('dp'), false, 'dp bukan linear'); ok++;
++
++    const RANGES = [
++        { name: 'uni 0..50000 kg/h', lrv: 0, urv: 50000 },
++        { name: 'uni 1000..30000 kg/h', lrv: 1000, urv: 30000 },
++        { name: 'bi -25000..+25000 kg/h', lrv: -25000, urv: 25000 },
++        { name: 'bi asimetris -10000..+40000 kg/h', lrv: -10000, urv: 40000 }
++    ];
++    for (const rg of RANGES) {
++        // Field flow DP/kompensasi sengaja diisi: jalur Coriolis harus mengabaikannya
++        const E = mkEngine({
++            fm: 'co', sm: 'ma', dpDir: 'bi', lfcPct: '10', gDpStdMode: 'on', ffm: 'on', ffc: '50',
++            coRhoAct: '883.5', coRhoRef: '890', coCutoff: '500',
++            coLfcMode: 'display'   // bagian ini menguji jalur linear murni; default LFC kini 'clamp'
++        });
++        const span = rg.urv - rg.lrv;
++        near(`${rg.name}: 4 mA = LRV`, E.calcComputePV(4, rg.lrv, rg.urv, 'co').result, rg.lrv, 1e-12);
++        near(`${rg.name}: 20 mA = URV`, E.calcComputePV(20, rg.lrv, rg.urv, 'co').result, rg.urv, 1e-12);
++        near(`${rg.name}: 12 mA = tengah`, E.calcComputePV(12, rg.lrv, rg.urv, 'co').result, rg.lrv + span / 2, 1e-12);
++        const r12 = E.calcComputePV(12, rg.lrv, rg.urv, 'co');
++        assert.strictEqual(r12.valid, true, `${rg.name}: valid`); ok++;
++        assert.strictEqual(r12.lfcActive, false, `${rg.name}: LFC DP tidak ikut campur`); ok++;
++        assert.strictEqual(r12.cf, 1, `${rg.name}: tanpa faktor koreksi (meter factor / M&I tidak dipotong)`); ok++;
++
++        // identik dengan mode 'ln' (jalur linear yang sama)
++        const EL = mkEngine({ fm: 'ln', sm: 'ma' });
++        for (const mA of [4, 4.4, 8, 12.345, 16, 20]) {
++            near(`${rg.name}: co == ln @ ${mA} mA`, E.calcComputePV(mA, rg.lrv, rg.urv, 'co').result,
++                EL.calcComputePV(mA, rg.lrv, rg.urv, 'ln').result, 1e-12);
++        }
++        // round-trip mA -> PV -> mA (termasuk sedikit di luar 4..20 mA)
++        for (const mA of [3.8, 4, 5, 9.5, 12, 14.25, 18, 20, 20.5]) {
++            const pv = E.calcComputePV(mA, rg.lrv, rg.urv, 'co').result;
++            near(`${rg.name}: round-trip mA ${mA}`, E.calcInvertPVtoMA(pv, rg.lrv, rg.urv, 'co'), mA, 1e-9);
++        }
++        // round-trip PV -> mA -> PV
++        for (const frac of [0, 0.1, 0.5, 0.9, 1]) {
++            const pv = rg.lrv + frac * span;
++            const mA = E.calcInvertPVtoMA(pv, rg.lrv, rg.urv, 'co');
++            near(`${rg.name}: round-trip PV ${pv}`, E.calcComputePV(mA, rg.lrv, rg.urv, 'co').result, pv, 1e-9);
++        }
++    }
++    // Bi-directional: PV = 0 jatuh di tengah rentang simetris (12 mA); aliran balik di bawah 12 mA
++    const EBi = mkEngine({ fm: 'co', sm: 'ma' });
++    near('Coriolis bi-dir 0 kg/h = 12 mA', EBi.calcInvertPVtoMA(0, -25000, 25000, 'co'), 12, 1e-9);
++    near('Coriolis bi-dir -25000 kg/h = 4 mA', EBi.calcInvertPVtoMA(-25000, -25000, 25000, 'co'), 4, 1e-9);
++    assert.ok(EBi.calcComputePV(6, -25000, 25000, 'co').result < 0, 'Coriolis bi-dir < 12 mA -> aliran balik'); ok++;
++
++    // Mode mA terbalik (20..4) tetap linear & round-trip
++    const ERev = mkEngine({ fm: 'co', sm: 'ma-rev' });
++    near('Coriolis ma-rev 20 mA = LRV', ERev.calcComputePV(20, 0, 50000, 'co').result, 0, 1e-12);
++    near('Coriolis ma-rev 4 mA = URV', ERev.calcComputePV(4, 0, 50000, 'co').result, 50000, 1e-12);
++    near('Coriolis ma-rev round-trip 7 mA', ERev.calcInvertPVtoMA(ERev.calcComputePV(7, 0, 50000, 'co').result, 0, 50000, 'co'), 7, 1e-9);
++
++    // Span nol / terbalik -> NaN
++    assert.ok(Number.isNaN(EBi.calcInvertPVtoMA(10, 100, 100, 'co')), 'Coriolis span nol -> NaN'); ok++;
++
++    // PV (dari mA) -> konversi: alur lengkap CPO
++    const ECpo = mkEngine({ fm: 'co', sm: 'ma' });
++    const pvKgh = ECpo.calcComputePV(4 + 16 * 0.5, 0, 50000, 'co').result;      // 50% span = 25000 kg/h
++    near('Coriolis PV 12 mA = 25000 kg/h', pvKgh, 25000, 1e-12);
++    const conv = M.calcCoriolisConvert({
++        value: pvKgh, mode: 'mass_to_vol', rhoRefKgM3: 890,
++        rhoActKgM3: M.calcLinearDensityKgM3({ rhoRefKgM3: 890, tempC: 60 })
++    });
++    near('Alur CPO: volAct', conv.volActM3H, 28.2965, 1e-5);
++    near('Alur CPO: volStd', conv.volStdM3H, 28.0899, 1e-5);
++}
++
++// ---- 8. Coriolis: MASS (t/h) di tepi & estimasi Totalizer (asumsi flow konstan) ----
++{
++    const conv = (kgh, rAct, rRef) => M.calcCoriolisConvert({ value: kgh, mode: 'mass_to_vol', rhoActKgM3: rAct, rhoRefKgM3: rRef });
++    const tot = (c, durationMin) => M.calcTotalizerFromRate({ massKgH: c.massKgH, volActM3H: c.volActM3H, volStdM3H: c.volStdM3H, durationMin });
++
++    // CPO 90 menit: 25000 kg/h, rhoAct 883.5, rhoRef 890
++    const c = { massKgH: 25000, volActM3H: 25000 / 883.5, volStdM3H: 25000 / 890 };
++    const r = M.calcTotalizerFromRate({ ...c, durationMin: 90 });
++    assert.strictEqual(r.ok, true, 'totalizer CPO ok'); ok++;
++    near('totalizer hours', r.hours, 1.5, 1e-12);
++    near('totalizer totalMassKg = 37500', r.totalMassKg, 37500, 1e-12);
++    near('totalizer totalMassTon = 37.5', r.totalMassTon, 37.5, 1e-12);
++    near('totalizer totalVolActM3 ~42.4448', r.totalVolActM3, 42.4448, 1e-5);
++    near('totalizer totalVolRefM3 ~42.1348', r.totalVolRefM3, 42.1348, 1e-5);
++    near('totalizer totalVolAct = 25000/883.5 x 1.5', r.totalVolActM3, 25000 / 883.5 * 1.5, 1e-12);
++
++    // Dari hasil calcCoriolisConvert (tidak ada rumus konversi kedua)
++    const rc = tot(conv(25000, 883.5, 890), 90);
++    near('totalizer dari convert: massa', rc.totalMassKg, 37500, 1e-12);
++    near('totalizer dari convert: vol act', rc.totalVolActM3, 42.4448, 1e-5);
++
++    // Kasus t/h dikonversi di tepi: PV = 37.5 t/h -> 37500 kg/h, rhoAct 884.3, rhoRef 891
++    const th = conv(37.5 * 1000, 884.3, 891);
++    near('t/h: massKgH = 37500', th.massKgH, 37500, 1e-12);
++    near('t/h: volActM3H ~42.4064', th.volActM3H, 42.4064, 1e-5);
++    near('t/h: volStdM3H ~42.0875', th.volStdM3H, 42.0875, 1e-5);
++    // cutoff di t/h diskalakan x1000 di tepi: 30 t/h -> 30000 kg/h
++    const thCut = M.calcCoriolisConvert({ value: 37.5 * 1000, mode: 'mass_to_vol', rhoActKgM3: 884.3, rhoRefKgM3: 891, cutoff: 40 * 1000 });
++    assert.strictEqual(thCut.clampedByCutoff, true, 't/h: 37.5 t/h < cutoff 40 t/h'); ok++;
++    assert.strictEqual(thCut.massKgH, 0, 't/h cutoff -> massa 0'); ok++;
++    const thTot = tot(thCut, 60);
++    near('t/h cutoff: total massa = 0', thTot.totalMassKg, 0);
++    near('t/h cutoff: total vol act = 0', thTot.totalVolActM3, 0);
++
++    // durasi 0 -> semua total 0
++    const z = tot(conv(25000, 883.5, 890), 0);
++    assert.strictEqual(z.ok, true, 'durasi 0 ok'); ok++;
++    for (const k of ['hours', 'totalMassKg', 'totalMassTon', 'totalVolActM3', 'totalVolRefM3']) near(`durasi 0: ${k} = 0`, z[k], 0);
++
++    // aliran balik (bi-directional): tanda negatif dipertahankan
++    const rev = tot(conv(-25000, 883.5, 890), 90);
++    near('bi-dir total massa = -37500', rev.totalMassKg, -37500, 1e-12);
++    near('bi-dir total ton = -37.5', rev.totalMassTon, -37.5, 1e-12);
++    near('bi-dir total vol act ~ -42.4448', rev.totalVolActM3, -42.4448, 1e-5);
++    near('bi-dir total vol ref ~ -42.1348', rev.totalVolRefM3, -42.1348, 1e-5);
++    near('bi-dir simetris', rev.totalVolActM3, -r.totalVolActM3, 1e-12);
++
++    // volStdM3H = NaN -> hanya totalVolRefM3 NaN
++    const noRef = tot(conv(25000, 883.5, undefined), 90);
++    assert.strictEqual(noRef.ok, true, 'rhoRef hilang: ok'); ok++;
++    assert.ok(Number.isNaN(noRef.totalVolRefM3), 'rhoRef hilang: totalVolRefM3 NaN'); ok++;
++    near('rhoRef hilang: total massa tetap', noRef.totalMassKg, 37500, 1e-12);
++    near('rhoRef hilang: total ton tetap', noRef.totalMassTon, 37.5, 1e-12);
++    near('rhoRef hilang: total vol act tetap', noRef.totalVolActM3, 42.4448, 1e-5);
++
++    // massKgH / volActM3H non-finite -> total terkait NaN (totalMassTon ikut NaN)
++    const noMass = M.calcTotalizerFromRate({ volActM3H: 10, durationMin: 60 });
++    assert.strictEqual(noMass.ok, true, 'massa hilang: ok'); ok++;
++    assert.ok(Number.isNaN(noMass.totalMassKg) && Number.isNaN(noMass.totalMassTon), 'massa hilang: kg & ton NaN'); ok++;
++    near('massa hilang: vol act tetap', noMass.totalVolActM3, 10);
++
++    // guard durasi
++    for (const bad of [-1, -0.001, NaN, Infinity, -Infinity, undefined, null, '90']) {
++        const g = tot(conv(25000, 883.5, 890), bad);
++        assert.strictEqual(g.ok, false, `durationMin ${String(bad)}: ok=false`); ok++;
++        assert.ok(typeof g.reason === 'string' && g.reason.length > 0, `durationMin ${String(bad)}: ada reason`); ok++;
++        assert.ok(!('totalMassKg' in g), `durationMin ${String(bad)}: tanpa angka total`); ok++;
++    }
++    assert.strictEqual(M.calcTotalizerFromRate().ok, false, 'tanpa argumen -> ok=false (tidak melempar)'); ok++;
++
++    // linear: total proporsional durasi
++    const a = tot(conv(12000, 883.5, 890), 10), b = tot(conv(12000, 883.5, 890), 30);
++    near('total proporsional durasi', b.totalMassKg, a.totalMassKg * 3, 1e-12);
++}
++
++// ---- 9. Coriolis: mode LFC (coLfcMode = display | clamp) ----
++{
++    const co = extra => mkEngine({ fm: 'co', sm: 'ma', ...extra });
++    const fwd = (E, mA, lrv, urv) => E.calcComputePV(mA, lrv, urv, 'co');
++    const inv = (E, pv, lrv, urv) => E.calcInvertPVtoMA(pv, lrv, urv, 'co');
++
++    // -- DEFAULT = clamp: coLfcMode kosong / tidak dikirim / nilai tak dikenal (bukan 'display') memakai clamp
++    for (const [label, extra] of [['default (coLfcMode kosong)', { coCutoff: '500' }], ['coLfcMode string kosong', { coLfcMode: '', coCutoff: '500' }], ['coLfcMode tak dikenal', { coLfcMode: 'xyz', coCutoff: '500' }]]) {
++        const E = co(extra);
++        const r = fwd(E, 4.1, 0, 50000);                     // PV mentah = 312.5 (< cutoff 500)
++        assert.strictEqual(r.result, 0, `LFC ${label}: PV dipotong ke 0`); ok++;
++        assert.strictEqual(r.lfcActive, true, `LFC ${label}: lfcActive=true`); ok++;
++        near(`LFC ${label}: pvRaw tetap 312.5`, r.pvRaw, 312.5, 1e-12);
++        assert.strictEqual(r.coLfc.mode, 'clamp', `LFC ${label}: mode = clamp`); ok++;
++        near(`LFC ${label}: invers 312.5 -> 4 mA (zero-point)`, inv(E, 312.5, 0, 50000), 4, 1e-9);
++        near(`LFC ${label}: invers 1000 -> 4.32 mA (di luar zona, linear)`, inv(E, 1000, 0, 50000), 4.32, 1e-9);
++        near(`LFC ${label}: 12 mA = 25000 (di luar zona)`, fwd(E, 12, 0, 50000).result, 25000, 1e-12);
++        // PV 0 -> convert & totalizer ikut 0 (PV, mA, dan totalizer dipotong bersamaan)
++        const cv = M.calcCoriolisConvert({ value: r.result, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++        const tt = M.calcTotalizerFromRate({ massKgH: cv.massKgH, volActM3H: cv.volActM3H, volStdM3H: cv.volStdM3H, durationMin: 90 });
++        assert.strictEqual(tt.totalMassKg, 0, `LFC ${label}: total massa 0`); ok++;
++        assert.strictEqual(tt.totalVolActM3, 0, `LFC ${label}: total vol act 0`); ok++;
++        assert.strictEqual(tt.totalVolRefM3, 0, `LFC ${label}: total vol ref 0`); ok++;
++    }
++    // default + cutoff kosong / 0 / negatif / bukan angka: tetap linear murni
++    for (const c of [undefined, '', '0', '-100', 'abc']) {
++        const E = co(c === undefined ? {} : { coCutoff: c });
++        const r = fwd(E, 4.1, 0, 50000);
++        near(`default cutoff ${JSON.stringify(c)}: PV linear 312.5`, r.result, 312.5, 1e-12);
++        assert.strictEqual(r.lfcActive, false, `default cutoff ${JSON.stringify(c)}: lfcActive=false`); ok++;
++        assert.strictEqual(r.coLfc.mode, 'display', `default cutoff ${JSON.stringify(c)}: tanpa cutoff = display`); ok++;
++        near(`default cutoff ${JSON.stringify(c)}: invers linear`, inv(E, 312.5, 0, 50000), 4.1, 1e-9);
++    }
++    // default: bi-directional & ma-rev ikut clamp tanpa coLfcMode
++    near('default bi-dir: invers 100 -> 12 mA', inv(co({ coCutoff: '500' }), 100, -25000, 25000), 12, 1e-9);
++    assert.strictEqual(fwd(co({ coCutoff: '500' }), 12.1, -25000, 25000).result, 0, 'default bi-dir: 12.1 mA -> 0'); ok++;
++    near('default ma-rev: invers 100 -> 20 mA', inv(co({ sm: 'ma-rev', coCutoff: '500' }), 100, 0, 50000), 20, 1e-9);
++    // default: titik nol di luar rentang -> linear (clamp tidak bisa dipetakan)
++    near('default nol di luar rentang: PV tetap 1000', fwd(co({ coCutoff: '2000' }), 4, 1000, 30000).result, 1000, 1e-12);
++
++    // -- display eksplisit: PV <-> mA linear murni; cutoff hanya memotong nilai turunan
++    for (const [label, extra] of [['display eksplisit', { coLfcMode: 'display', coCutoff: '500' }]]) {
++        const E = co(extra);
++        const r = fwd(E, 4.1, 0, 50000);                     // PV mentah = 312.5 (< cutoff 500)
++        near(`LFC ${label}: PV tetap linear 312.5`, r.result, 312.5, 1e-12);
++        assert.strictEqual(r.lfcActive, false, `LFC ${label}: lfcActive=false`); ok++;
++        near(`LFC ${label}: invers 312.5 -> 4.1 mA`, inv(E, 312.5, 0, 50000), 4.1, 1e-9);
++        near(`LFC ${label}: invers 100 -> linear`, inv(E, 100, 0, 50000), 4 + 100 / 50000 * 16, 1e-9);
++        // nilai turunan di bawah cutoff menjadi 0 (calcCoriolisConvert & calcTotalizerFromRate)
++        const cv = M.calcCoriolisConvert({ value: r.result, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++        assert.strictEqual(cv.clampedByCutoff, true, `LFC ${label}: convert clamp`); ok++;
++        assert.strictEqual(cv.massKgH, 0, `LFC ${label}: massa turunan 0`); ok++;
++        const tt = M.calcTotalizerFromRate({ massKgH: cv.massKgH, volActM3H: cv.volActM3H, volStdM3H: cv.volStdM3H, durationMin: 90 });
++        assert.strictEqual(tt.totalMassKg, 0, `LFC ${label}: total massa 0`); ok++;
++        assert.strictEqual(tt.totalVolActM3, 0, `LFC ${label}: total vol act 0`); ok++;
++        assert.strictEqual(tt.totalVolRefM3, 0, `LFC ${label}: total vol ref 0`); ok++;
++    }
++    // cutoff kosong / 0 / negatif: clamp tidak aktif (sama dengan display)
++    for (const c of ['', '0', '-100', 'abc']) {
++        const E = co({ coLfcMode: 'clamp', coCutoff: c });
++        const r = fwd(E, 4.1, 0, 50000);
++        near(`clamp cutoff '${c}': PV linear`, r.result, 312.5, 1e-12);
++        assert.strictEqual(r.lfcActive, false, `clamp cutoff '${c}': lfcActive=false`); ok++;
++        near(`clamp cutoff '${c}': invers linear`, inv(E, 312.5, 0, 50000), 4.1, 1e-9);
++    }
++
++    // -- clamp, uni-directional 0..50000 kg/h, cutoff 500
++    {
++        const E = co({ coLfcMode: 'clamp', coCutoff: '500' });
++        for (const mA of [4, 4.05, 4.1, 4.15]) {
++            const r = fwd(E, mA, 0, 50000);
++            assert.strictEqual(r.result, 0, `clamp uni ${mA} mA: PV = 0`); ok++;
++            assert.strictEqual(r.lfcActive, true, `clamp uni ${mA} mA: lfcActive`); ok++;
++        }
++        near('clamp uni: pvRaw 4.1 mA tetap tersedia', fwd(E, 4.1, 0, 50000).pvRaw, 312.5, 1e-12);
++        near('clamp uni: 4.2 mA (625) di luar zona', fwd(E, 4.2, 0, 50000).result, 625, 1e-9);
++        assert.strictEqual(fwd(E, 4.2, 0, 50000).lfcActive, false, 'clamp uni: 4.2 mA lfc tidak aktif'); ok++;
++        near('clamp uni: 12 mA = 25000', fwd(E, 12, 0, 50000).result, 25000, 1e-12);
++        near('clamp uni: 20 mA = 50000', fwd(E, 20, 0, 50000).result, 50000, 1e-12);
++        // invers: zona cutoff -> titik nol (4 mA)
++        for (const pv of [0, 1, 100, 499.9]) near(`clamp uni invers PV ${pv} -> 4 mA`, inv(E, pv, 0, 50000), 4, 1e-9);
++        near('clamp uni invers PV 500 (tepat cutoff, lolos) -> linear', inv(E, 500, 0, 50000), 4.16, 1e-9);
++        near('clamp uni invers PV 1000 -> 4.32 mA', inv(E, 1000, 0, 50000), 4.32, 1e-9);
++        // round-trip PV -> mA -> PV di luar zona cutoff; mA -> PV -> mA di luar zona
++        for (const pv of [500, 1000, 12345.6, 25000, 49999, 50000]) {
++            near(`clamp uni round-trip PV ${pv}`, fwd(E, inv(E, pv, 0, 50000), 0, 50000).result, pv, 1e-9);
++        }
++        for (const mA of [4.2, 5, 9.5, 14, 18.7, 20]) {
++            near(`clamp uni round-trip mA ${mA}`, inv(E, fwd(E, mA, 0, 50000).result, 0, 50000), mA, 1e-9);
++        }
++    }
++    // -- clamp, bi-directional -25000..+25000 kg/h, cutoff 500 (zona simetris di sekitar 12 mA)
++    {
++        const E = co({ coLfcMode: 'clamp', coCutoff: '500' });
++        for (const mA of [12, 12.1, 11.9, 12.15, 11.85]) {     // 3125 kg/h per mA -> |PV| = 0..468.75
++            const r = fwd(E, mA, -25000, 25000);
++            assert.strictEqual(r.result, 0, `clamp bi ${mA} mA: PV = 0`); ok++;
++            assert.strictEqual(r.lfcActive, true, `clamp bi ${mA} mA: lfcActive`); ok++;
++        }
++        near('clamp bi: 12.2 mA (625) di luar zona', fwd(E, 12.2, -25000, 25000).result, 625, 1e-9);
++        near('clamp bi: 11.8 mA (-625) di luar zona', fwd(E, 11.8, -25000, 25000).result, -625, 1e-9);
++        near('clamp bi: 4 mA = -25000', fwd(E, 4, -25000, 25000).result, -25000, 1e-12);
++        near('clamp bi: 20 mA = +25000', fwd(E, 20, -25000, 25000).result, 25000, 1e-12);
++        for (const pv of [0, 300, -300, 499.9, -499.9]) near(`clamp bi invers PV ${pv} -> 12 mA`, inv(E, pv, -25000, 25000), 12, 1e-9);
++        for (const pv of [-25000, -12500, -625, 500, 625, 3000, 25000]) {
++            near(`clamp bi round-trip PV ${pv}`, fwd(E, inv(E, pv, -25000, 25000), -25000, 25000).result, pv, 1e-9);
++        }
++        // bi-directional asimetris -10000..40000: titik nol di 4 + 16*0.2 = 7.2 mA
++        near('clamp bi asimetris: invers 100 -> 7.2 mA', inv(E, 100, -10000, 40000), 7.2, 1e-9);
++        assert.strictEqual(fwd(E, 7.2, -10000, 40000).result, 0, 'clamp bi asimetris: 7.2 mA -> 0'); ok++;
++    }
++    // -- clamp, ma-rev (20-4 mA)
++    {
++        const E = co({ sm: 'ma-rev', coLfcMode: 'clamp', coCutoff: '500' });
++        for (const mA of [20, 19.9, 19.85]) {
++            const r = fwd(E, mA, 0, 50000);
++            assert.strictEqual(r.result, 0, `clamp ma-rev ${mA} mA: PV = 0`); ok++;
++            assert.strictEqual(r.lfcActive, true, `clamp ma-rev ${mA} mA: lfcActive`); ok++;
++        }
++        near('clamp ma-rev: 12 mA = 25000', fwd(E, 12, 0, 50000).result, 25000, 1e-12);
++        near('clamp ma-rev: 4 mA = 50000', fwd(E, 4, 0, 50000).result, 50000, 1e-12);
++        near('clamp ma-rev invers PV 100 -> 20 mA', inv(E, 100, 0, 50000), 20, 1e-9);
++        near('clamp ma-rev invers PV 25000 -> 12 mA', inv(E, 25000, 0, 50000), 12, 1e-9);
++        for (const pv of [500, 5000, 25000, 50000]) near(`clamp ma-rev round-trip PV ${pv}`, fwd(E, inv(E, pv, 0, 50000), 0, 50000).result, pv, 1e-9);
++        // bi-directional + ma-rev: nol di 12 mA
++        const EB = co({ sm: 'ma-rev', coLfcMode: 'clamp', coCutoff: '500' });
++        near('clamp ma-rev bi invers PV 100 -> 12 mA', inv(EB, 100, -25000, 25000), 12, 1e-9);
++        near('clamp ma-rev bi invers PV -100 -> 12 mA', inv(EB, -100, -25000, 25000), 12, 1e-9);
++        for (const pv of [-20000, -1000, 1000, 20000]) near(`clamp ma-rev bi round-trip PV ${pv}`, fwd(EB, inv(EB, pv, -25000, 25000), -25000, 25000).result, pv, 1e-9);
++    }
++    // -- basis mass_th: cutoff (t/h) dibandingkan LANGSUNG dengan PV (t/h), tanpa faktor 1000
++    {
++        const E = co({ coBasis: 'mass_th', coLfcMode: 'clamp', coCutoff: '30' });    // range 0..75 t/h
++        near('mass_th: 8 mA = 18.75 t/h (< 30) -> 0', fwd(E, 8, 0, 75).result, 0);
++        assert.strictEqual(fwd(E, 8, 0, 75).lfcActive, true, 'mass_th: lfcActive di 8 mA'); ok++;
++        near('mass_th: pvRaw 8 mA = 18.75', fwd(E, 8, 0, 75).pvRaw, 18.75, 1e-12);
++        near('mass_th: 12 mA = 37.5 t/h (> 30) tetap', fwd(E, 12, 0, 75).result, 37.5, 1e-12);
++        assert.strictEqual(fwd(E, 12, 0, 75).lfcActive, false, 'mass_th: 12 mA lfc tidak aktif'); ok++;
++        near('mass_th: invers 20 t/h -> 4 mA (zero)', inv(E, 20, 0, 75), 4, 1e-9);
++        near('mass_th: invers 37.5 t/h -> 12 mA', inv(E, 37.5, 0, 75), 12, 1e-9);
++        for (const pv of [30, 37.5, 60, 75]) near(`mass_th round-trip PV ${pv}`, fwd(E, inv(E, pv, 0, 75), 0, 75).result, pv, 1e-9);
++        // coBasis tidak dibaca engine: hasil identik dengan basis 'mass' & cutoff numerik yang sama
++        const EM = co({ coBasis: 'mass', coLfcMode: 'clamp', coCutoff: '30' });
++        for (const mA of [4, 8, 9.9, 12, 20]) near(`mass_th == mass @ ${mA} mA (cutoff dibandingkan langsung)`, fwd(E, mA, 0, 75).result, fwd(EM, mA, 0, 75).result, 1e-12);
++        // alur tepi: PV 37.5 t/h dikali 1000 untuk konversi; cutoff 30 t/h -> 30000 kg/h
++        const cv = M.calcCoriolisConvert({ value: 37.5 * 1000, mode: 'mass_to_vol', rhoActKgM3: 884.3, rhoRefKgM3: 891, cutoff: 30 * 1000 });
++        assert.strictEqual(cv.clampedByCutoff, false, 'mass_th: convert 37.5 t/h lolos cutoff 30 t/h'); ok++;
++    }
++    // -- titik nol di luar LRV..URV: clamp tidak bisa dipetakan -> perilaku display (linear)
++    {
++        const E = co({ coLfcMode: 'clamp', coCutoff: '2000' });
++        const r = fwd(E, 4, 1000, 30000);                  // PV = 1000 (< cutoff, tapi 0 di luar rentang)
++        near('nol di luar rentang: PV tetap 1000', r.result, 1000, 1e-12);
++        assert.strictEqual(r.lfcActive, false, 'nol di luar rentang: lfcActive=false'); ok++;
++        assert.strictEqual(r.coLfc.mode, 'clamp', 'nol di luar rentang: mode clamp tercatat'); ok++;
++        assert.strictEqual(r.coLfc.zeroInRange, false, 'nol di luar rentang: zeroInRange=false'); ok++;
++        near('nol di luar rentang: invers 1000 -> 4 mA', inv(E, 1000, 1000, 30000), 4, 1e-9);
++        near('nol di luar rentang: round-trip 1500', fwd(E, inv(E, 1500, 1000, 30000), 1000, 30000).result, 1500, 1e-9);
++        // batas: lrv = 0 atau urv = 0 masih dianggap di dalam rentang
++        assert.strictEqual(fwd(co({ coLfcMode: 'clamp', coCutoff: '500' }), 4.1, 0, 50000).coLfc.zeroInRange, true, 'lrv = 0: nol di dalam'); ok++;
++        assert.strictEqual(fwd(co({ coLfcMode: 'clamp', coCutoff: '500' }), 19.9, -50000, 0).coLfc.zeroInRange, true, 'urv = 0: nol di dalam'); ok++;
++    }
++    // -- Span nol / invalid tetap NaN pada jalur clamp
++    assert.ok(Number.isNaN(co({ coLfcMode: 'clamp', coCutoff: '500' }).calcInvertPVtoMA(10, 100, 100, 'co')), 'clamp span nol -> NaN'); ok++;
++    assert.ok(Number.isNaN(co({ coLfcMode: 'clamp', coCutoff: '500' }).calcInvertPVtoMA(NaN, 0, 100, 'co')), 'clamp PV NaN -> NaN'); ok++;
++}
++{   // Isolasi: field coLfcMode/coCutoff tidak memengaruhi mode ln dan mode flow DP (dp, ol, gs, dn)
++    const LFC_EXTRA = { coLfcMode: 'clamp', coCutoff: '500', coBasis: 'mass_th' };
++    for (const [name, c] of Object.entries(CASES)) {
++        const E0 = mkEngine(c.fields), E1 = mkEngine({ ...c.fields, ...LFC_EXTRA });
++        for (const mA of [4, 4.4, 8, 12, 20]) {
++            const a = E0.calcComputePV(mA, 0, c.urv, c.fields.fm), b = E1.calcComputePV(mA, 0, c.urv, c.fields.fm);
++            assert.ok(Object.is(a.result, b.result), `isolasi ${name} @ ${mA} mA: PV identik`); ok++;
++            assert.strictEqual(a.lfcActive, b.lfcActive, `isolasi ${name} @ ${mA} mA: lfcActive identik`); ok++;
++        }
++        const r12 = E0.calcComputePV(12, 0, c.urv, c.fields.fm);
++        assert.ok(Object.is(E0.calcInvertPVtoMA(r12.result, 0, c.urv, c.fields.fm), E1.calcInvertPVtoMA(r12.result, 0, c.urv, c.fields.fm)), `isolasi ${name}: invers identik`); ok++;
++    }
++    const EDn = mkEngine({ fm: 'dn', dpLrv: '0', dpUrv: '100', dpDir: 'uni', sm: 'ma', ...LFC_EXTRA });
++    const EDn0 = mkEngine({ fm: 'dn', dpLrv: '0', dpUrv: '100', dpDir: 'uni', sm: 'ma' });
++    assert.ok(Object.is(EDn.calcComputePV(6, 0, 100, 'dn').result, EDn0.calcComputePV(6, 0, 100, 'dn').result), 'isolasi dn: PV identik'); ok++;
++    const ELn = mkEngine({ fm: 'ln', sm: 'ma', ...LFC_EXTRA });
++    near('isolasi ln: 4.1 mA tetap linear (312.5)', ELn.calcComputePV(4.1, 0, 50000, 'ln').result, 312.5, 1e-12);
++    assert.strictEqual(ELn.calcComputePV(4.1, 0, 50000, 'ln').lfcActive, false, 'isolasi ln: lfcActive=false'); ok++;
++    near('isolasi ln: invers 312.5 -> 4.1', ELn.calcInvertPVtoMA(312.5, 0, 50000, 'ln'), 4.1, 1e-9);
++}
++
+ assert.throws(() => FE.create({}), /io\.str/); ok++;       // io wajib lengkap
+-assert.strictEqual(FE.API_VERSION, 1); ok++;                 // sinkron dengan EXPECTED_FLOW_API di script.js
++assert.strictEqual(FE.API_VERSION, 4); ok++;                 // sinkron dengan EXPECTED_FLOW_API di script.js
+ 
+ console.log(`OK: ${ok} pemeriksaan lulus`);
+\ No newline at end of file
+--- a/index.html
++++ b/index.html
+@@ -355,6 +355,7 @@
+                         <option value="ol">OIL THERMAL</option>
+                         <option value="gs">GAS / STEAM (P,T,Z)</option>
+                         <option value="dn">DENSITY COMP (ρ)</option>
++                        <option value="co">CORIOLIS (MASS / VOL)</option>
+                     </select>
+                     <div id="ca" class="calc-comp-box">
+                         <button type="button" class="flow-pop-open-btn" id="flowPopOpenBtn" onclick="toggleFlowPopup()">
+@@ -779,6 +780,131 @@
+                             </div>
+                         </div>
+                     </div>
++
++                    <!-- CORIOLIS (fm = co): PV <-> mA linear murni. Konversi massa/volume hanya tampilan,
++                         tanpa VCF API/BBM, tanpa pemotongan M&I / meter factor. -->
++                    <div id="coBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
++                        <button type="button" class="flow-pop-open-btn" id="coFlowPopOpenBtn" onclick="toggleFlowPopup()">
++                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
++                                <path d="M3 12h4l3-8 4 16 3-8h4"/>
++                            </svg>
++                            <span id="coFlowPopOpenLabel">ALUR KONVERSI FLOW</span>
++                        </button>
++                        <div class="calc-row">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coBasis">PV Basis</label>
++                                <select id="coBasis" onchange="calcOnCoriolisChange()" class="calc-select">
++                                    <option value="mass">MASS (kg/h)</option>
++                                    <option value="mass_th">MASS (t/h)</option>
++                                    <option value="vol">ACTUAL VOL (m³/h)</option>
++                                </select>
++                            </div>
++                            <div class="calc-col">
++                                <label class="calc-label" for="coRhoMode">Density Source</label>
++                                <select id="coRhoMode" onchange="calcOnCoriolisChange()" class="calc-select">
++                                    <option value="live">LIVE</option>
++                                    <option value="calc">REF + T</option>
++                                </select>
++                            </div>
++                        </div>
++                        <div id="coUnitWarn" class="calc-label" style="display:none;margin:-2px 0 8px;text-align:center;text-transform:none;letter-spacing:0;color:var(--orange);"></div>
++                        <div id="coRhoLiveRow" class="calc-row">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coRhoAct">Density Actual (kg/m³)</label>
++                                <input type="text" id="coRhoAct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Live density" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                        </div>
++                        <div id="coRhoCalcRow" class="calc-row" style="display:none;">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coTempAct">Actual T (°C)</label>
++                                <input type="text" id="coTempAct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Actual" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                            <div class="calc-col">
++                                <label class="calc-label" for="coSlope" title="Penurunan densitas (kg/m³) per kenaikan 1 °C">Slope (kg/m³/°C)</label>
++                                <input type="text" id="coSlope" value="0.65" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0.65" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                        </div>
++                        <div class="calc-row">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coRhoRef">Density Ref (kg/m³)</label>
++                                <input type="text" id="coRhoRef" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Optional" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                            <div class="calc-col">
++                                <label class="calc-label" for="coTref">T Ref (°C)</label>
++                                <input type="text" id="coTref" value="50" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="50" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                        </div>
++                        <div class="calc-row">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coCutoff" id="coCutoffLbl" title="Low-flow cutoff (hanya konversi tampilan; PV dan mA tidak berubah)">Low-Flow Cutoff (kg/h)</label>
++                                <input type="text" id="coCutoff" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Optional" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                            </div>
++                        </div>
++                        <div class="calc-row">
++                            <div class="calc-col">
++                                <label class="calc-label" for="coLfcMode" title="Clamp (default): PV, mA, dan totalizer dipotong ke 0 di bawah cutoff seperti transmitter lapangan (mis. Promass). Display: hanya nilai turunan yang dinolkan; PV dan mA tetap linear. Cutoff kosong/0 = linear murni.">LFC Mode</label>
++                                <select id="coLfcMode" onchange="calcOnCoriolisChange()" class="calc-select">
++                                    <option value="clamp" selected>Clamp PV &amp; mA (Promass LFC)</option>
++                                    <option value="display">Display Only (PV &amp; mA tetap linear)</option>
++                                </select>
++                            </div>
++                        </div>
++                        <div id="coResult">
++                            <div class="calc-row">
++                                <div class="calc-col">
++                                    <span class="calc-label">Mass (kg/h)</span>
++                                    <div id="coOutMass" class="co-val co-val--mass">---</div>
++                                </div>
++                                <div class="calc-col">
++                                    <span class="calc-label">Density Actual (kg/m³)</span>
++                                    <div id="coRhoUsed" class="co-val co-val--rho">---</div>
++                                </div>
++                            </div>
++                            <div class="calc-row calc-row--flush">
++                                <div class="calc-col">
++                                    <span class="calc-label">Actual Vol (m³/h)</span>
++                                    <div id="coOutVolAct" class="co-val co-val--vol">---</div>
++                                </div>
++                                <div class="calc-col">
++                                    <span class="calc-label" id="coVolRefLbl">Ref Vol @ 50 °C (m³/h)</span>
++                                    <div id="coOutVolRef" class="co-val co-val--ref">---</div>
++                                </div>
++                            </div>
++                            <div id="coNote" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
++                        </div>
++
++                        <!-- ESTIMASI TOTALIZER (khusus Coriolis): laju x durasi, asumsi flow konstan. Tanpa timer. -->
++                        <div id="coTotBox" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border2);">
++                            <div class="calc-row">
++                                <div class="calc-col">
++                                    <label class="calc-label" for="coDurationMin">Duration (min)</label>
++                                    <input type="text" id="coDurationMin" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="e.g. 90" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
++                                </div>
++                            </div>
++                            <div class="calc-row">
++                                <div class="calc-col">
++                                    <span class="calc-label">Total Mass (kg)</span>
++                                    <div id="coTotMassKg" class="co-val co-val--mass">---</div>
++                                </div>
++                                <div class="calc-col">
++                                    <span class="calc-label">Total Mass (t)</span>
++                                    <div id="coTotMassTon" class="co-val co-val--mass">---</div>
++                                </div>
++                            </div>
++                            <div class="calc-row calc-row--flush">
++                                <div class="calc-col">
++                                    <span class="calc-label">Total Actual Vol (m³)</span>
++                                    <div id="coTotVolAct" class="co-val co-val--vol">---</div>
++                                </div>
++                                <div class="calc-col">
++                                    <span class="calc-label" id="coTotVolRefLbl">Total Ref Vol @ 50 °C (m³)</span>
++                                    <div id="coTotVolRef" class="co-val co-val--ref">---</div>
++                                </div>
++                            </div>
++                            <div id="coTotErr" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
++                            <div class="calc-label" style="margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;opacity:.75;">Asumsi flow konstan (bukan totalizer kumulatif HART)</div>
++                        </div>
++                    </div>
+                 </section>
+ 
+                 <!-- 6. PLC REGISTER (TOGGLE) -->
+--- a/script.js
++++ b/script.js
+@@ -40,7 +40,7 @@
+   /* ====================================================================
+   1. KONSTANTA
+   ==================================================================== */
+-  const APP_VERSION = '2.2.2';
++  const APP_VERSION = '2.5.0';
+   const DEFAULT_THEME = 'industrial';
+   
+   const THEME_COLORS = {
+@@ -54,7 +54,7 @@
+ 
+   // Mesin flow dipisah ke flow-engine.js (harus dimuat SEBELUM script.js).
+   // Naikkan EXPECTED_FLOW_API bersama API_VERSION di flow-engine.js bila bentuk io / ekspor berubah.
+-  const EXPECTED_FLOW_API = 1;
++  const EXPECTED_FLOW_API = 4;
+   const FE = window.FlowEngine;
+   if (!FE || FE.API_VERSION !== EXPECTED_FLOW_API) {
+     throw new Error('flow-engine.js belum dimuat atau versinya tidak cocok (butuh API ' + EXPECTED_FLOW_API + '). ' +
+@@ -70,7 +70,7 @@
+       'Pastikan <script src="./verification-log.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
+   }
+ 
+-  const { calcToNum, calcClamp, isFlowMode } = FE;
++  const { calcToNum, calcClamp, isFlowMode, isLinearMode } = FE;
+   const { pressureToBar, FLOW_OUT_UNITS, STD_PATM_BAR, PIPE_MATERIALS, DP_ELEMENTS, FLUID_LIBRARY } = FE.constants;
+ 
+   // Fungsi murni engine yang ikut diekspos di InstrumentApp.math (bagian 23) dan dipakai UI
+@@ -78,7 +78,8 @@
+     calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
+     calcSteamSatPressureBar, calcSteamSatTempC,
+     calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor, calcSolveIso5167Point,
+-    calcDpUnitToBarFactor, ejxFormulaText
++    calcDpUnitToBarFactor, ejxFormulaText,
++    calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
+   } = FE.math;
+ 
+   const GLOBAL_DP_FIELD_IDS = [
+@@ -90,6 +91,16 @@
+     'gDpZBase', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'
+   ];
+ 
++  // Coriolis (fm = 'co'): PV <-> mA linear murni; field di bawah hanya untuk konversi massa/volume (tampilan)
++  const CORIOLIS_DEFAULTS = Object.freeze({
++    coBasis: 'mass', coRhoMode: 'live', coRhoAct: '', coTempAct: '',
++    coSlope: '0.65', coRhoRef: '', coTref: '50', coCutoff: '', coDurationMin: '',
++    coLfcMode: 'clamp'     // 'clamp' (default) = PV & mA dipotong ke 0 (Promass LFC) | 'display' = PV & mA linear murni
++  });
++  const CORIOLIS_FIELD_IDS = Object.keys(CORIOLIS_DEFAULTS);
++  // Satuan PV per basis Coriolis (dipakai kolom UNIT, label, tabel, dan popup alur konversi)
++  const CO_BASIS_UNIT = Object.freeze({ mass: 'kg/h', mass_th: 't/h', vol: 'm³/h' });
++
+   const CALC_MA_MIN = 4, CALC_MA_MAX = 20, CALC_MA_SPAN = 16;
+   const CALC_TABLE_POINTS = [0, 25, 50, 75, 100];
+   const CALC_SIEMENS_MAX = 27648, CALC_AB_MAX = 32767, CALC_MITSUBISHI_MAX = 4000, CALC_AB_RAW_LOW = 3277, CALC_AB_RAW_HIGH = 16384;
+@@ -643,7 +654,7 @@
+         convTo: document.getElementById('convTo')?.value || 'kPa'
+       };
+       
+-      GLOBAL_DP_FIELD_IDS.forEach(id => {
++      [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
+         const el = calc$(id);
+         if (el) data[id] = el.value;
+       });
+@@ -734,7 +745,7 @@
+       setVal('calibTarget');
+       setVal('calibSensorMv');
+       
+-      GLOBAL_DP_FIELD_IDS.forEach(id => {
++      [...GLOBAL_DP_FIELD_IDS, ...CORIOLIS_FIELD_IDS].forEach(id => {
+         const el = calc$(id);
+         if (!el || data[id] === undefined) return;
+         if (el.tagName === 'SELECT') {
+@@ -924,6 +935,10 @@
+   }
+ 
+   function calcActiveFlowUnit() {
++    if (calc$('fm')?.value === 'co') {
++      // Coriolis: satuan mengikuti kolom UNIT; bila kosong, pakai satuan PV Basis
++      return (calc$('unit')?.value || '').trim() || CO_BASIS_UNIT[calcCoriolisPvBasis()];
++    }
+     if (isFlowMode(calc$('fm')?.value) && isGlobalDpActive()) {
+       const ot = calc$('gDpOutType')?.value || 'ratio';
+       if (ot !== 'ratio' && FLOW_OUT_UNITS[ot]) return FLOW_OUT_UNITS[ot];
+@@ -1108,6 +1123,7 @@
+     const dispUnit = (pvData.iso && pvData.iso.mode === 'abs') ? pvData.iso.outLabel : unit;
+     calcEl.pvVal.innerText = pvData.result.toFixed(2);
+     calcEl.pvUnit.innerText = dispUnit;
++    calcRenderCoriolis(pvData);
+     
+     const progressLinear = document.getElementById('progressLinear');
+     const progressFlow = document.getElementById('progressFlow');
+@@ -1153,7 +1169,7 @@
+     calcUpdateGlobalDiagnostics(pvData);
+     
+     const dpShowMode = calc$('dpShowMode')?.value || 'off';
+-    if (fmMode !== 'ln' && dpShowMode === 'on') {
++    if (!isLinearMode(fmMode) && dpShowMode === 'on') {
+       const dpRng = calcGetDpRange(pvData.isBiDir);
+       const dpActualInfo = dpRng.lrv + pvData.dpPct * (dpRng.urv - dpRng.lrv);
+       if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'block';
+@@ -1200,7 +1216,7 @@
+       const iso = pvData.iso;
+       return `${pvPrefix} ISO 5167 (Cd=${iso.Cd.toFixed(4)}, E=${iso.E.toFixed(3)}, Y=${iso.Y.toFixed(4)}, ρ=${iso.rhoF.toFixed(3)}, ΔP=${iso.dpActual.toFixed(2)} ${escapeHtml(iso.dpUnit)}) = ${pvData.result.toFixed(2)} ${unitSafe}${lfcTag}`;
+     }
+-    if (fmMode === 'ln') {
++    if (isLinearMode(fmMode)) {
+       const dpPctStr = (pvData.dpPct * 100).toFixed(2) + '%';
+       if (lrv === 0) return `${pvPrefix} 0 + (${dpPctStr} × ${span}) = ${pvData.result.toFixed(2)} ${unitSafe}`;
+       return `${pvPrefix} ${lrv} + (${dpPctStr} × ${span}) = ${lrv} ${fmtSignedTerm(pvData.dpPct * span, 2)} = ${pvData.result.toFixed(2)} ${unitSafe}`;
+@@ -1466,6 +1482,7 @@
+           absPhysics = isAbsPhysicsFlowActive();
+           
+     calcEl.actualUnitLbl.textContent = unit;
++    calcClearCoriolisResult(); // diisi ulang oleh calcUpdateFinalPV bila Coriolis aktif & valid
+     calcSyncEjxBenchPa(mA);
+     calcSyncUndoState();
+     calcEl.rangeError.style.display = (!absPhysics && !isNaN(lrv) && !isNaN(urv) && urv <= lrv) ? 'block' : 'none';
+@@ -1577,7 +1594,8 @@
+     const fm = calc$('fm')?.value;
+     const isFlow = isFlowMode(fm);
+     const box = calc$('gDpStdBox');
+-    if (box) box.style.display = isFlow ? 'block' : 'none';
++    // Coriolis bukan meter DP: Global DP Standard disembunyikan (pengaturannya tetap tersimpan, muncul lagi di mode DP)
++    if (box) box.style.display = (isFlow && fm !== 'co') ? 'block' : 'none';
+     const isOn = isFlow && calc$('gDpStdMode')?.value === 'on';
+     setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
+     
+@@ -1980,6 +1998,168 @@
+     calcOnParamChange();
+   }
+ 
++  /* ====================================================================
++  Coriolis (fm = 'co')
++  PV <-> mA tetap linear murni (engine). Di sini hanya input densitas dan tampilan
++  turunan: Mass, Actual Vol, dan Ref Vol ditampilkan terpisah (tidak digabung "Volume").
++  Tanpa VCF API/BBM; M&I dan meter factor tidak dipotong.
++  ==================================================================== */
++  const coFmt = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '---');
++
++  // Basis PV Coriolis: 'mass' (kg/h) | 'mass_th' (t/h) | 'vol' (m³/h aktual)
++  function calcCoriolisPvBasis() {
++    const v = calc$('coBasis')?.value;
++    return v === 'vol' || v === 'mass_th' ? v : 'mass';
++  }
++
++  // ρ actual: input live (default) atau diturunkan dari ρ ref @ T ref + suhu aktual
++  function calcCoriolisRhoActual() {
++    if (calc$('coRhoMode')?.value === 'calc') {
++      const rhoRef = calcToNum(calc$('coRhoRef')?.value);
++      const tAct = calcToNum(calc$('coTempAct')?.value);
++      const tRef = calcToNum(calc$('coTref')?.value);
++      const slope = calcToNum(calc$('coSlope')?.value);
++      const rho = calcLinearDensityKgM3({
++        rhoRefKgM3: rhoRef,
++        tempC: tAct,
++        tRefC: Number.isNaN(tRef) ? undefined : tRef,          // kosong -> default 50 °C
++        slopeKgM3PerC: Number.isNaN(slope) ? undefined : slope  // kosong -> default 0.65
++      });
++      return Number.isFinite(rho) ? { rho, reason: '' } : { rho: NaN, reason: 'Enter Density Ref & Actual T (density must be > 0)' };
++    }
++    const rho = calcToNum(calc$('coRhoAct')?.value);
++    return rho > 0 ? { rho, reason: '' } : { rho: NaN, reason: 'Enter Density Actual (> 0)' };
++  }
++
++  // ---- Sinkronisasi satuan PV Basis <-> kolom UNIT ----
++  const coNormUnit = u => String(u || '').trim().toLowerCase().replace(/\s+/g, '').replace(/m3\/h/g, 'm³/h');
++  function calcCoriolisUnitState() {
++    const typedRaw = (calc$('unit')?.value || '').trim();
++    const typed = coNormUnit(typedRaw);
++    const want = CO_BASIS_UNIT[calcCoriolisPvBasis()];
++    return {
++      typedRaw, want,
++      isDefault: typed === '' || Object.values(CO_BASIS_UNIT).includes(typed),  // kosong / satuan bawaan Coriolis
++      mismatch: typed !== '' && typed !== want
++    };
++  }
++  // Isi otomatis #unit sesuai PV Basis bila kosong / masih satuan bawaan Coriolis (satuan kustom dibiarkan)
++  function calcSyncCoriolisUnit() {
++    const el = calc$('unit');
++    if (!el) return;
++    const st = calcCoriolisUnitState();
++    if (st.isDefault && st.typedRaw !== st.want) el.value = st.want;
++  }
++  function calcUpdateCoriolisUnitWarn() {
++    const w = calc$('coUnitWarn');
++    if (!w) return;
++    const st = calcCoriolisUnitState();
++    const show = calc$('fm')?.value === 'co' && st.mismatch;
++    w.textContent = show ? `UNIT "${st.typedRaw}" ≠ PV Basis (${st.want}). Konversi memakai ${st.want}.` : '';
++    w.style.display = show ? 'block' : 'none';
++  }
++
++  function calcClearCoriolisResult() {
++    ['coOutMass', 'coRhoUsed', 'coOutVolAct', 'coOutVolRef',
++     'coTotMassKg', 'coTotMassTon', 'coTotVolAct', 'coTotVolRef'].forEach(id => {
++      const el = calc$(id);
++      if (el) el.textContent = '---';
++    });
++    ['coNote', 'coTotErr'].forEach(id => {
++      const n = calc$(id);
++      if (n) { n.textContent = ''; n.style.display = 'none'; }
++    });
++    calcUpdateCoriolisUnitWarn();
++  }
++
++  function calcSyncCoriolisUi() {
++    const isCo = calc$('fm')?.value === 'co';
++    if (calc$('coBox')) calc$('coBox').style.display = isCo ? 'block' : 'none';
++    const calcRho = calc$('coRhoMode')?.value === 'calc';
++    if (calc$('coRhoLiveRow')) calc$('coRhoLiveRow').style.display = calcRho ? 'none' : 'flex';
++    if (calc$('coRhoCalcRow')) calc$('coRhoCalcRow').style.display = calcRho ? 'flex' : 'none';
++    if (calc$('coCutoffLbl')) {
++      calc$('coCutoffLbl').textContent = `Low-Flow Cutoff (${CO_BASIS_UNIT[calcCoriolisPvBasis()]})`;
++    }
++    if (isCo) calcSyncCoriolisUnit();
++    if (!isCo) calcClearCoriolisResult(); else calcUpdateCoriolisUnitWarn();
++  }
++
++  function calcOnCoriolisChange() {
++    calcSyncCoriolisUi();
++    calcOnParamChange();
++    calcSaveStateDebounced();
++  }
++
++  // Satu sumber hitungan turunan Coriolis: dipakai kotak hasil dan popup alur konversi
++  // Konversi satuan HANYA di tepi (t/h -> kg/h); calcCoriolisConvert tetap bekerja di kg/h & m³/h.
++  function calcCoriolisDerive(pvResult) {
++    const basis = calcCoriolisPvBasis();
++    const isMass = basis !== 'vol';                    // 'mass' atau 'mass_th'
++    const scale = basis === 'mass_th' ? 1000 : 1;      // t/h -> kg/h
++    const dens = calcCoriolisRhoActual();
++    const rhoRef = calcToNum(calc$('coRhoRef')?.value);
++    const cutoffRaw = calcToNum(calc$('coCutoff')?.value);      // dalam satuan basis PV
++    const conv = calcCoriolisConvert({
++      value: pvResult * scale,
++      mode: isMass ? 'mass_to_vol' : 'vol_to_mass',
++      rhoActKgM3: dens.rho,
++      rhoRefKgM3: rhoRef,
++      cutoff: cutoffRaw * scale
++    });
++    return { basis, isMass, scale, pvUnit: CO_BASIS_UNIT[basis], dens, rhoRef, cutoffRaw, cutoff: cutoffRaw * scale, conv };
++  }
++
++  function calcRenderCoriolis(pvData) {
++    if (calc$('fm')?.value !== 'co') return;
++    calcClearCoriolisResult();
++    const tRefTxt = calc$('coTref')?.value.trim() || String(CORIOLIS_DEFAULTS.coTref);
++    if (calc$('coVolRefLbl')) calc$('coVolRefLbl').textContent = `Ref Vol @ ${tRefTxt} °C (m³/h)`;
++    if (calc$('coTotVolRefLbl')) calc$('coTotVolRefLbl').textContent = `Total Ref Vol @ ${tRefTxt} °C (m³)`;
++    const note = calc$('coNote');
++    const setNote = txt => { if (note) { note.textContent = txt; note.style.display = txt ? 'block' : 'none'; } };
++
++    const { dens, conv } = calcCoriolisDerive(pvData.result);
++    if (calc$('coRhoUsed')) calc$('coRhoUsed').textContent = coFmt(dens.rho, 2);
++    if (!conv.ok) { setNote(dens.reason || conv.reason); return; }
++
++    // Dua bagian terpisah: angka kg/h di baris atas, padanan t/h di baris bawah (tanpa wrap acak)
++    calc$('coOutMass').innerHTML =
++      `<span class="co-val-main">${coFmt(conv.massKgH, 2)}</span>` +
++      `<span class="co-val-sub">${coFmt(conv.massKgH / 1000, 2)} t/h</span>`;
++    calc$('coOutVolAct').textContent = coFmt(conv.volActM3H, 4);
++    calc$('coOutVolRef').textContent = coFmt(conv.volStdM3H, 4);
++    const lfc = pvData.coLfc || {};
++    if (pvData.lfcActive) {
++      setNote('LFC Clamp aktif: PV & mA dipotong ke 0 (nilai turunan = 0)');
++    } else if (lfc.mode === 'clamp' && !lfc.zeroInRange) {
++      setNote('LFC Clamp tidak aktif: titik nol di luar LRV–URV (perilaku Display' +
++        (conv.clampedByCutoff ? '; nilai turunan = 0, PV & mA tidak berubah)' : ')'));
++    } else if (conv.clampedByCutoff) {
++      setNote('Low-flow cutoff aktif: nilai turunan = 0 (PV & mA tidak berubah)');
++    } else if (!Number.isFinite(conv.volStdM3H)) {
++      setNote('Isi Density Ref untuk Ref Vol');
++    }
++
++    // Estimasi totalizer (laju x durasi, asumsi flow konstan). Durasi kosong -> '---' tanpa pesan.
++    // Memakai hasil conv apa adanya (0 bila cutoff aktif); PV & mA tidak berubah.
++    const durRaw = (calc$('coDurationMin')?.value || '').trim();
++    if (durRaw === '') return;
++    const tot = calcTotalizerFromRate({
++      massKgH: conv.massKgH, volActM3H: conv.volActM3H, volStdM3H: conv.volStdM3H,
++      durationMin: calcToNum(durRaw)
++    });
++    if (!tot.ok) {
++      const e = calc$('coTotErr');
++      if (e) { e.textContent = tot.reason; e.style.display = 'block'; }
++      return;
++    }
++    calc$('coTotMassKg').textContent = coFmt(tot.totalMassKg, 2);
++    calc$('coTotMassTon').textContent = coFmt(tot.totalMassTon, 4);
++    calc$('coTotVolAct').textContent = coFmt(tot.totalVolActM3, 4);
++    calc$('coTotVolRef').textContent = coFmt(tot.totalVolRefM3, 4);
++  }
++
+   function calcTglF() {
+     vibrate(15);
+     const m = calc$('fm').value;
+@@ -1998,6 +2178,7 @@
+     }
+     calcSyncEjxUi();
+     calcSyncGlobalDpUi();
++    calcSyncCoriolisUi();
+     calcSyncActualDpBox();
+     calcBuildRegularButtons();
+     calcRefreshCustomTable();
+@@ -2154,7 +2335,7 @@
+           const lrvStr = lrv < 0 ? `(${lrv})` : `${lrv}`;
+           const maPctText = spanPct.toFixed(2) + '%';
+           const isBiDir = isFlowMode(fmMode) && calc$('dpDir')?.value === 'bi';
+-          if (fmMode === 'ln') {
++          if (isLinearMode(fmMode)) {
+             const rawSpanPct = ((targetValue - lrv) / span) * 100;
+             const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
+             mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+@@ -2486,7 +2667,8 @@
+       gDpMw: '28.9647', gDpTc: '132.53', gDpPc: '37.86', gDpOmega: '0.0335',
+       gDpKappa: '1.40', gDpMu: '0.0185', gDpPressType: 'gauge',
+       gDpPBase: '1.01325', gDpTBase: '0', gDpZBase: '1',
+-      gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api'
++      gDpExpOn: 'on', gDpFaOn: 'on', gDpLfcMode: 'zero', gDpVcfMode: 'api',
++      ...CORIOLIS_DEFAULTS
+     };
+     Object.entries(defaults).forEach(([id, val]) => {
+       const el = calc$(id);
+@@ -2674,14 +2856,132 @@
+     return steps.join('');
+   }
+ 
++  // Alur Coriolis: mA -> PV linear -> densitas -> massa -> Actual Vol & Ref Vol (tanpa VCF API/BBM)
++  function flowPopRenderCoriolis(body) {
++    const mA = calcDamping.current();
++    const lrv = calcToNum(calc$('lrv').value);
++    const urv = calcToNum(calc$('urv').value);
++    if (isNaN(mA)) { body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.'); return; }
++    if (calcNamurStatus(mA).status === 'fault') { body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.'); return; }
++    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) { body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).'); return; }
++    const pv = calcComputePV(mA, lrv, urv, 'co');
++    if (!pv.valid || isNaN(pv.result)) { body.innerHTML = flowPopEmpty('Parameter tidak valid: ' + escapeHtml(pv.reason || 'cek parameter')); return; }
++
++    const pct = v => (v * 100).toFixed(2) + '%';
++    const neg = v => (v < 0 ? `(${v})` : `${v}`);
++    const reverse = isReverseMa();
++    const { basis, isMass, scale, pvUnit, dens, rhoRef, cutoffRaw, cutoff, conv } = calcCoriolisDerive(pv.result);
++    const isTh = basis === 'mass_th';
++    const pvRaw = Number.isFinite(pv.pvRaw) ? pv.pvRaw : pv.result;   // sebelum LFC Clamp
++    const unitSt = calcCoriolisUnitState();
++    const tRefTxt = escapeHtml(calc$('coTref')?.value.trim() || String(CORIOLIS_DEFAULTS.coTref));
++
++    const grid = `<div class="flow-pop-grid">` +
++      flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, reverse ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
++      `<span class="flow-pop-arrow">→</span>` +
++      flowPopStage('SPAN', pct(pv.dpPct), 'linear', 'c-orange') +
++      `<span class="flow-pop-arrow">→</span>` +
++      flowPopStage(isMass ? 'MASS' : 'VOL ACT', pv.result.toFixed(2), pvUnit, 'c-green') +
++      `<span class="flow-pop-arrow">→</span>` +
++      flowPopStage('ACT VOL', conv.ok ? coFmt(conv.volActM3H, 4) : '---', 'm³/h', 'c-gold') +
++      `</div>`;
++
++    const steps = [];
++    steps.push(flowPopStep('mA→%', 'c-blue',
++      reverse
++        ? `Span%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
++        : `Span%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
++    steps.push(flowPopStep('PV', 'c-orange',
++      `PV: ${neg(lrv)} + (${pct(pv.dpPct)} × ${fmtNum(urv - lrv)}) = ${pvRaw.toFixed(2)} ${pvUnit} · linear murni, tanpa kompensasi`));
++    if (unitSt.mismatch) {
++      steps.push(flowPopStep('UNIT', 'c-red',
++        `Kolom UNIT = "${escapeHtml(unitSt.typedRaw)}" ≠ PV Basis (${pvUnit}) — alur konversi ini memakai ${pvUnit}`));
++    }
++
++    // densitas aktual
++    if (!Number.isFinite(dens.rho)) {
++      steps.push(flowPopStep('ρ ACT', 'c-red', escapeHtml(dens.reason)));
++      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
++      return;
++    }
++    if (calc$('coRhoMode')?.value === 'calc') {
++      const tAct = calcToNum(calc$('coTempAct')?.value);
++      const tRefN = calcToNum(calc$('coTref')?.value);
++      const tRef = Number.isNaN(tRefN) ? CORIOLIS_DEFAULTS.coTref : tRefN;
++      const slopeN = calcToNum(calc$('coSlope')?.value);
++      const slope = Number.isNaN(slopeN) ? CORIOLIS_DEFAULTS.coSlope : slopeN;
++      steps.push(flowPopStep('ρ ACT', 'c-blue',
++        `ρ act = ρ ref − slope × (T − T ref) = ${fmtNum(rhoRef)} − ${slope} × (${neg(tAct)} − ${neg(tRef)}) = ${dens.rho.toFixed(2)} kg/m³`));
++    } else {
++      steps.push(flowPopStep('ρ ACT', 'c-blue', `ρ act (live) = ${dens.rho.toFixed(2)} kg/m³`));
++    }
++
++    if (!conv.ok) {
++      steps.push(flowPopStep('ERR', 'c-red', escapeHtml(conv.reason)));
++      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
++      return;
++    }
++
++    // cutoff: 'display' = hanya nilai turunan; 'clamp' = PV & mA dipotong ke 0 (Promass LFC)
++    if (Number.isFinite(cutoff) && cutoff > 0) {
++      const cutTxt = isTh
++        ? `${fmtNum(cutoffRaw)} t/h × ${scale} = ${fmtNum(cutoff)} kg/h`
++        : `${fmtNum(cutoff)} ${pvUnit}`;
++      const valTxt = isTh
++        ? `|${pvRaw.toFixed(2)} × ${scale}| = ${Math.abs(pvRaw * scale).toFixed(2)} kg/h`
++        : `|${pvRaw.toFixed(2)}|`;
++      const lfcMode = pv.coLfc?.mode || 'clamp';
++      let cutMsg;
++      if (pv.lfcActive) {
++        const mA0 = calcInvertPVtoMA(0, lrv, urv, 'co');
++        cutMsg = `${valTxt} &lt; ${cutTxt} → LFC Clamp: PV &amp; mA dipotong ke 0 (titik nol = ${Number.isFinite(mA0) ? mA0.toFixed(3) : '---'} mA), nilai turunan = 0`;
++      } else if (lfcMode === 'clamp' && !pv.coLfc?.zeroInRange) {
++        cutMsg = `LFC Clamp tidak aktif: titik nol di luar LRV–URV → perilaku Display · ` +
++          (conv.clampedByCutoff ? `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)` : `${valTxt} ≥ ${cutTxt} → lolos`);
++      } else if (conv.clampedByCutoff) {
++        cutMsg = `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)`;
++      } else {
++        cutMsg = `${valTxt} ≥ ${cutTxt} → lolos`;
++      }
++      steps.push(flowPopStep('CUTOFF', 'c-orange', cutMsg));
++    }
++
++    // massa
++    if (isTh) {
++      steps.push(flowPopStep('t/h→kg/h', 'c-orange',
++        `Faktor × ${scale}: ${neg(pv.result.toFixed(2))} t/h × ${scale} = ${(pv.result * scale).toFixed(2)} kg/h`));
++      steps.push(flowPopStep('MASS', 'c-green',
++        `Mass = ${conv.massKgH.toFixed(2)} kg/h (${(conv.massKgH / 1000).toFixed(2)} t/h)`));
++    } else if (isMass) {
++      steps.push(flowPopStep('MASS', 'c-green', `Mass = PV = ${conv.massKgH.toFixed(2)} kg/h`));
++    } else {
++      steps.push(flowPopStep('MASS', 'c-green',
++        `Mass = Vol act × ρ act = ${conv.volActM3H.toFixed(4)} × ${dens.rho.toFixed(2)} = ${conv.massKgH.toFixed(2)} kg/h`));
++    }
++
++    // actual volume & ref volume (terpisah)
++    steps.push(flowPopStep('ACT VOL', 'c-gold', isMass
++      ? `Actual Vol = Mass ÷ ρ act = ${conv.massKgH.toFixed(2)} ÷ ${dens.rho.toFixed(2)} = ${conv.volActM3H.toFixed(4)} m³/h`
++      : `Actual Vol = PV = ${conv.volActM3H.toFixed(4)} m³/h`, true));
++    steps.push(flowPopStep('REF VOL', 'c-gold', Number.isFinite(conv.volStdM3H)
++      ? `Ref Vol @ ${tRefTxt} °C = Mass ÷ ρ ref = ${conv.massKgH.toFixed(2)} ÷ ${fmtNum(rhoRef)} = ${conv.volStdM3H.toFixed(4)} m³/h`
++      : 'Ref Vol: isi Density Ref (kg/m³) untuk menghitung volume referensi', Number.isFinite(conv.volStdM3H)));
++
++    body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
++  }
++
+   function flowPopRender() {
+     const body = document.getElementById('flowPopupBody');
+     if (!body) return;
+     const fmMode = calc$('fm').value;
+-    if (!isFlowMode(fmMode)) {
++    if (!isFlowMode(fmMode) && fmMode !== 'co') {
+       closeFlowPopup();
+       return;
+     }
++    if (fmMode === 'co') {
++      flowPopRenderCoriolis(body);
++      return;
++    }
+     const mA = calcDamping.current();
+     const lrv = calcToNum(calc$('lrv').value);
+     const urv = calcToNum(calc$('urv').value);
+@@ -2723,10 +3023,12 @@
+   }
+ 
+   function flowPopSyncButton() {
+-    const btn = document.getElementById('flowPopOpenBtn');
+-    const lbl = document.getElementById('flowPopOpenLabel');
+-    if (btn) btn.classList.toggle('open', flowPopupOpen);
+-    if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
++    ['', 'co'].forEach(prefix => {
++      const btn = document.getElementById(prefix ? 'coFlowPopOpenBtn' : 'flowPopOpenBtn');
++      const lbl = document.getElementById(prefix ? 'coFlowPopOpenLabel' : 'flowPopOpenLabel');
++      if (btn) btn.classList.toggle('open', flowPopupOpen);
++      if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
++    });
+   }
+ 
+   function openFlowPopup() {
+@@ -3288,7 +3590,7 @@
+     convertUnit, swapConvUnit,
+     // kalkulator
+     calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
+-    calcOnParamChange, calcOnCjcChange,
++    calcOnParamChange, calcOnCjcChange, calcOnCoriolisChange,
+     calcTglS, calcTglF, calcTglP, calcClr,
+     toggleEjxFlowFixed, toggleEjxBenchMode,
+     toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,
+@@ -3318,7 +3620,8 @@
+         calcPengRobinsonZ, calcRealGasDensityKgM3, calcIf97Region2V, calcIf97Steam,
+         calcSteamSatPressureBar, calcSteamSatTempC,
+         calcIsoGeometry, calcIsoDischargeCoeff, calcIsoExpansionFactor,
+-        calcSolveIso5167Point
++        calcSolveIso5167Point,
++        calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
+       })
+     });
+     Object.keys(PUBLIC_API).forEach(name => {
+--- a/style.css
++++ b/style.css
+@@ -174,6 +174,21 @@
+ .calc-row--flush { margin-bottom:0; }
+ .calc-col { flex:1; text-align:center; min-width:0; }
+ .calc-col-2 { flex:2; text-align:center; min-width:0; }
++
++/* ---- Coriolis: hasil Mass / Actual Vol / Ref Vol / Totalizer (ringkas, sejajar, HP-friendly) ---- */
++.co-val { font-family:var(--font-mono); font-size:12.5px; line-height:1.2; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
++.co-val-main { display:block; }
++.co-val-sub { display:block; margin-top:2px; font-size:10px; font-weight:600; color:var(--text3); }
++.co-val--mass { color:var(--green); }
++.co-val--rho  { color:var(--blue); }
++.co-val--vol  { color:var(--gold); }
++.co-val--ref  { color:var(--orange); }
++#coResult .calc-row, #coTotBox .calc-row { align-items:start; }
++@media (max-width:480px) {
++    /* label 1-2 baris dibuat setinggi 2 baris & rata bawah, sehingga nilai di kedua kolom sejajar presisi */
++    #coResult .calc-col:has(> .co-val) > .calc-label,
++    #coTotBox .calc-col:has(> .co-val) > .calc-label { display:flex; align-items:flex-end; justify-content:center; min-height:2.5em; line-height:1.25; }
++}
+ .calc-label { font-size:9.5px; color:var(--text3); text-transform:uppercase; display:block; margin-bottom:4px; letter-spacing:0.6px; font-weight:600; }
+ .text-gold { color:var(--gold); }
+ 
+--- a/sw.js
++++ b/sw.js
+@@ -2,7 +2,7 @@
+ // Versi stabil: cache-first untuk aset, network-first untuk HTML
+ // Naikkan VERSION setiap deploy agar SW baru ter-install.
+ 
+-const VERSION = 'v7';                          // ← NAIKKAN SETIAP DEPLOY
++const VERSION = 'v12';                          // ← NAIKKAN SETIAP DEPLOY
+ const CACHE_NAME = 'precision-calc-' + VERSION;
+ const PRECACHE = [
+     './',
+@@ -22,7 +22,9 @@
+ self.addEventListener('install', event => {
+     event.waitUntil(
+         caches.open(CACHE_NAME)
+-            .then(cache => cache.addAll(PRECACHE))
++            // cache: 'reload' -> lewati HTTP cache browser agar flow-engine.js (API_VERSION) dan script.js
++            // yang masuk precache selalu versi terbaru dari jaringan (tidak bentrok API_VERSION).
++            .then(cache => cache.addAll(PRECACHE.map(url => new Request(url, { cache: 'reload' }))))
+             .then(() => self.skipWaiting())
+     );
+ });

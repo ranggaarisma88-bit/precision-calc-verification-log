@@ -355,6 +355,7 @@
                         <option value="ol">OIL THERMAL</option>
                         <option value="gs">GAS / STEAM (P,T,Z)</option>
                         <option value="dn">DENSITY COMP (ρ)</option>
+                        <option value="co">CORIOLIS (MASS / VOL)</option>
                     </select>
                     <div id="ca" class="calc-comp-box">
                         <button type="button" class="flow-pop-open-btn" id="flowPopOpenBtn" onclick="toggleFlowPopup()">
@@ -776,6 +777,144 @@
                                 </div>
 
                                 <div id="gDpDiagBox" class="gdp-diag"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- CORIOLIS (fm = co): PV <-> mA linear murni. Konversi massa/volume hanya tampilan,
+                         tanpa VCF API/BBM, tanpa pemotongan M&I / meter factor. -->
+                    <div id="coBox" class="sensor-sub-box" style="display:none;margin-top:8px;">
+                        <button type="button" class="flow-pop-open-btn" id="coFlowPopOpenBtn" onclick="toggleFlowPopup()">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+                            </svg>
+                            <span id="coFlowPopOpenLabel">ALUR KONVERSI FLOW</span>
+                        </button>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coBasis">PV Basis</label>
+                                <select id="coBasis" onchange="calcOnCoriolisChange()" class="calc-select">
+                                    <option value="mass">MASS (kg/h)</option>
+                                    <option value="mass_th">MASS (t/h)</option>
+                                    <option value="vol">ACTUAL VOL (m³/h)</option>
+                                </select>
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="coRhoMode">Density Source</label>
+                                <select id="coRhoMode" onchange="calcOnCoriolisChange()" class="calc-select">
+                                    <option value="live">LIVE</option>
+                                    <option value="calc">REF + T</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="coUnitWarn" class="calc-label" style="display:none;margin:-2px 0 8px;text-align:center;text-transform:none;letter-spacing:0;color:var(--orange);"></div>
+                        <div id="coRhoLiveRow" class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coRhoAct">Density Actual (kg/m³)</label>
+                                <input type="text" id="coRhoAct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Live density" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div id="coRhoCalcRow" class="calc-row" style="display:none;">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coTempAct">Actual T (°C)</label>
+                                <input type="text" id="coTempAct" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Actual" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="coSlope" title="Penurunan densitas (kg/m³) per kenaikan 1 °C">Slope (kg/m³/°C)</label>
+                                <input type="text" id="coSlope" value="0.65" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="0.65" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coRhoRef">Density Ref (kg/m³)</label>
+                                <input type="text" id="coRhoRef" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Optional" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                            <div class="calc-col">
+                                <label class="calc-label" for="coTref">T Ref (°C)</label>
+                                <input type="text" id="coTref" value="50" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="50" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coCutoff" id="coCutoffLbl" title="Low-flow cutoff (hanya konversi tampilan; PV dan mA tidak berubah)">Low-Flow Cutoff (kg/h)</label>
+                                <input type="text" id="coCutoff" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="Optional" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                            </div>
+                        </div>
+                        <div class="calc-row">
+                            <div class="calc-col">
+                                <label class="calc-label" for="coLfcMode" title="Clamp (default): PV, mA, dan totalizer dipotong ke 0 di bawah cutoff seperti transmitter lapangan (mis. Promass). Display: hanya nilai turunan yang dinolkan; PV dan mA tetap linear. Cutoff kosong/0 = linear murni.">LFC Mode</label>
+                                <select id="coLfcMode" onchange="calcOnCoriolisChange()" class="calc-select">
+                                    <option value="clamp" selected>Clamp PV &amp; mA (Promass LFC)</option>
+                                    <option value="display">Display Only (PV &amp; mA tetap linear)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="coResult">
+                            <div class="calc-row">
+                                <div class="calc-col">
+                                    <span class="calc-label">Mass (kg/h)</span>
+                                    <div id="coOutMass" class="co-val co-val--mass">---</div>
+                                </div>
+                                <div class="calc-col">
+                                    <span class="calc-label">Density Actual (kg/m³)</span>
+                                    <div id="coRhoUsed" class="co-val co-val--rho">---</div>
+                                </div>
+                            </div>
+                            <div class="calc-row calc-row--flush">
+                                <div class="calc-col">
+                                    <span class="calc-label">Actual Vol (m³/h)</span>
+                                    <div id="coOutVolAct" class="co-val co-val--vol">---</div>
+                                </div>
+                                <div class="calc-col">
+                                    <span class="calc-label" id="coVolRefLbl">Ref Vol @ 50 °C (m³/h)</span>
+                                    <div id="coOutVolRef" class="co-val co-val--ref">---</div>
+                                </div>
+                            </div>
+                            <div id="coNote" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+                        </div>
+
+                        <!-- ESTIMASI TOTALIZER (khusus Coriolis): laju x durasi, asumsi flow konstan. Tanpa timer. Default OFF (coTotEnable). -->
+                        <div id="coTotBox" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border2);">
+                            <div class="co-tot-head">
+                                <div class="co-tot-title">
+                                    <label for="coTotEnable">Totalizer Sim</label>
+                                    <button type="button" class="co-info-btn" id="coTotInfoBtn" onclick="calcToggleCoTotInfo()" aria-label="Info Totalizer Sim" aria-expanded="false" aria-controls="coTotInfo">!</button>
+                                </div>
+                                <label class="co-switch">
+                                    <input type="checkbox" id="coTotEnable" role="switch" onchange="calcOnCoriolisChange()" autocomplete="off">
+                                    <span class="co-switch-track" aria-hidden="true"></span>
+                                </label>
+                            </div>
+                            <div id="coTotInfo" class="co-info-tip" hidden>Hitung totalizer berbasis laju konstan. Cocok untuk uji inject mA/pulse ke DCS atau saat aliran stabil; bukan pengganti totalizer operasional jika flow berubah-ubah.</div>
+                            <div id="coTotSection" hidden>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <label class="calc-label" for="coDurationMin">Duration (min)</label>
+                                        <input type="text" id="coDurationMin" oninput="calcSanitizeInput(this);calcOnParamChange()" placeholder="e.g. 90" lang="en" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" class="calc-input">
+                                    </div>
+                                </div>
+                                <div class="calc-row">
+                                    <div class="calc-col">
+                                        <span class="calc-label">Total Mass (kg)</span>
+                                        <div id="coTotMassKg" class="co-val co-val--mass">---</div>
+                                    </div>
+                                    <div class="calc-col">
+                                        <span class="calc-label">Total Mass (t)</span>
+                                        <div id="coTotMassTon" class="co-val co-val--mass">---</div>
+                                    </div>
+                                </div>
+                                <div class="calc-row calc-row--flush">
+                                    <div class="calc-col">
+                                        <span class="calc-label">Total Actual Vol (m³)</span>
+                                        <div id="coTotVolAct" class="co-val co-val--vol">---</div>
+                                    </div>
+                                    <div class="calc-col">
+                                        <span class="calc-label" id="coTotVolRefLbl">Total Ref Vol @ 50 °C (m³)</span>
+                                        <div id="coTotVolRef" class="co-val co-val--ref">---</div>
+                                    </div>
+                                </div>
+                                <div id="coTotErr" class="calc-label" style="display:none;margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;"></div>
+                                <div class="calc-label" style="margin:6px 0 0;text-align:center;text-transform:none;letter-spacing:0;opacity:.75;">Asumsi flow konstan (bukan totalizer kumulatif HART)</div>
                             </div>
                         </div>
                     </div>

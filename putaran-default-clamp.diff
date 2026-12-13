@@ -1,0 +1,136 @@
+--- a/flow-engine.js
++++ b/flow-engine.js
+@@ -16,10 +16,12 @@
+      memotong M&I maupun meter factor.
+    - Estimasi totalizer Coriolis (calcTotalizerFromRate): laju x durasi dengan
+      asumsi flow konstan. Bukan totalizer kumulatif HART, tanpa timer/real-time.
+-   - LFC Coriolis (field coLfcMode): 'display' (default) = PV <-> mA linear murni,
+-     cutoff hanya mengenolkan nilai turunan; 'clamp' = |PV| < cutoff dipotong ke 0
+-     pada PV dan titik mA-nya (bila 0 berada di dalam LRV..URV). Cutoff selalu dalam
+-     satuan PV (kg/h, t/h atau m3/h) dan dibandingkan langsung dengan PV.
++   - LFC Coriolis (field coLfcMode): 'clamp' (DEFAULT, berlaku bila coLfcMode !== 'display')
++     = |PV| < cutoff dipotong ke 0 pada PV dan titik mA-nya (bila 0 berada di dalam
++     LRV..URV), seperti transmitter lapangan (Promass, Micro Motion, Rotamass);
++     'display' = PV <-> mA linear murni, cutoff hanya mengenolkan nilai turunan.
++     Cutoff kosong / <= 0 selalu linear murni. Cutoff selalu dalam satuan PV
++     (kg/h, t/h atau m3/h) dan dibandingkan langsung dengan PV.
+    - TIDAK menyentuh document / window / localStorage. Tidak ada tampilan.
+    - Bisa dijalankan & diuji di Node:  node flow-engine.test.js
+ 
+@@ -1277,11 +1279,11 @@
+             };
+         }
+ 
+-        // LFC Coriolis (hanya fm 'co'). 'clamp' aktif bila cutoff > 0; zona clamp hanya
++        // LFC Coriolis (hanya fm 'co'). 'clamp' = default (coLfcMode !== 'display'), aktif bila cutoff > 0; zona clamp hanya
+         // bermakna bila titik nol PV berada di dalam LRV..URV (selain itu: perilaku 'display').
+         function calcReadCoriolisLfc(lrv, urv) {
+             const cutoff = calcToNum(S('coCutoff'));
+-            const wantClamp = S('coLfcMode') === 'clamp' && Number.isFinite(cutoff) && cutoff > 0;
++            const wantClamp = S('coLfcMode') !== 'display' && Number.isFinite(cutoff) && cutoff > 0;
+             const zeroInRange = lrv <= 0 && urv >= 0;
+             return { wantClamp, cutoff, zeroInRange, clamp: wantClamp && zeroInRange };
+         }
+--- a/flow-engine.test.js
++++ b/flow-engine.test.js
+@@ -319,7 +319,8 @@
+         // Field flow DP/kompensasi sengaja diisi: jalur Coriolis harus mengabaikannya
+         const E = mkEngine({
+             fm: 'co', sm: 'ma', dpDir: 'bi', lfcPct: '10', gDpStdMode: 'on', ffm: 'on', ffc: '50',
+-            coRhoAct: '883.5', coRhoRef: '890', coCutoff: '500'
++            coRhoAct: '883.5', coRhoRef: '890', coCutoff: '500',
++            coLfcMode: 'display'   // bagian ini menguji jalur linear murni; default LFC kini 'clamp'
+         });
+         const span = rg.urv - rg.lrv;
+         near(`${rg.name}: 4 mA = LRV`, E.calcComputePV(4, rg.lrv, rg.urv, 'co').result, rg.lrv, 1e-12);
+@@ -456,8 +457,42 @@
+     const fwd = (E, mA, lrv, urv) => E.calcComputePV(mA, lrv, urv, 'co');
+     const inv = (E, pv, lrv, urv) => E.calcInvertPVtoMA(pv, lrv, urv, 'co');
+ 
+-    // -- display (default & eksplisit): PV <-> mA linear murni; cutoff hanya memotong nilai turunan
+-    for (const [label, extra] of [['default (coLfcMode kosong)', { coCutoff: '500' }], ['display eksplisit', { coLfcMode: 'display', coCutoff: '500' }]]) {
++    // -- DEFAULT = clamp: coLfcMode kosong / tidak dikirim / nilai tak dikenal (bukan 'display') memakai clamp
++    for (const [label, extra] of [['default (coLfcMode kosong)', { coCutoff: '500' }], ['coLfcMode string kosong', { coLfcMode: '', coCutoff: '500' }], ['coLfcMode tak dikenal', { coLfcMode: 'xyz', coCutoff: '500' }]]) {
++        const E = co(extra);
++        const r = fwd(E, 4.1, 0, 50000);                     // PV mentah = 312.5 (< cutoff 500)
++        assert.strictEqual(r.result, 0, `LFC ${label}: PV dipotong ke 0`); ok++;
++        assert.strictEqual(r.lfcActive, true, `LFC ${label}: lfcActive=true`); ok++;
++        near(`LFC ${label}: pvRaw tetap 312.5`, r.pvRaw, 312.5, 1e-12);
++        assert.strictEqual(r.coLfc.mode, 'clamp', `LFC ${label}: mode = clamp`); ok++;
++        near(`LFC ${label}: invers 312.5 -> 4 mA (zero-point)`, inv(E, 312.5, 0, 50000), 4, 1e-9);
++        near(`LFC ${label}: invers 1000 -> 4.32 mA (di luar zona, linear)`, inv(E, 1000, 0, 50000), 4.32, 1e-9);
++        near(`LFC ${label}: 12 mA = 25000 (di luar zona)`, fwd(E, 12, 0, 50000).result, 25000, 1e-12);
++        // PV 0 -> convert & totalizer ikut 0 (PV, mA, dan totalizer dipotong bersamaan)
++        const cv = M.calcCoriolisConvert({ value: r.result, mode: 'mass_to_vol', rhoActKgM3: 883.5, rhoRefKgM3: 890, cutoff: 500 });
++        const tt = M.calcTotalizerFromRate({ massKgH: cv.massKgH, volActM3H: cv.volActM3H, volStdM3H: cv.volStdM3H, durationMin: 90 });
++        assert.strictEqual(tt.totalMassKg, 0, `LFC ${label}: total massa 0`); ok++;
++        assert.strictEqual(tt.totalVolActM3, 0, `LFC ${label}: total vol act 0`); ok++;
++        assert.strictEqual(tt.totalVolRefM3, 0, `LFC ${label}: total vol ref 0`); ok++;
++    }
++    // default + cutoff kosong / 0 / negatif / bukan angka: tetap linear murni
++    for (const c of [undefined, '', '0', '-100', 'abc']) {
++        const E = co(c === undefined ? {} : { coCutoff: c });
++        const r = fwd(E, 4.1, 0, 50000);
++        near(`default cutoff ${JSON.stringify(c)}: PV linear 312.5`, r.result, 312.5, 1e-12);
++        assert.strictEqual(r.lfcActive, false, `default cutoff ${JSON.stringify(c)}: lfcActive=false`); ok++;
++        assert.strictEqual(r.coLfc.mode, 'display', `default cutoff ${JSON.stringify(c)}: tanpa cutoff = display`); ok++;
++        near(`default cutoff ${JSON.stringify(c)}: invers linear`, inv(E, 312.5, 0, 50000), 4.1, 1e-9);
++    }
++    // default: bi-directional & ma-rev ikut clamp tanpa coLfcMode
++    near('default bi-dir: invers 100 -> 12 mA', inv(co({ coCutoff: '500' }), 100, -25000, 25000), 12, 1e-9);
++    assert.strictEqual(fwd(co({ coCutoff: '500' }), 12.1, -25000, 25000).result, 0, 'default bi-dir: 12.1 mA -> 0'); ok++;
++    near('default ma-rev: invers 100 -> 20 mA', inv(co({ sm: 'ma-rev', coCutoff: '500' }), 100, 0, 50000), 20, 1e-9);
++    // default: titik nol di luar rentang -> linear (clamp tidak bisa dipetakan)
++    near('default nol di luar rentang: PV tetap 1000', fwd(co({ coCutoff: '2000' }), 4, 1000, 30000).result, 1000, 1e-12);
++
++    // -- display eksplisit: PV <-> mA linear murni; cutoff hanya memotong nilai turunan
++    for (const [label, extra] of [['display eksplisit', { coLfcMode: 'display', coCutoff: '500' }]]) {
+         const E = co(extra);
+         const r = fwd(E, 4.1, 0, 50000);                     // PV mentah = 312.5 (< cutoff 500)
+         near(`LFC ${label}: PV tetap linear 312.5`, r.result, 312.5, 1e-12);
+--- a/index.html
++++ b/index.html
+@@ -842,10 +842,10 @@
+                         </div>
+                         <div class="calc-row">
+                             <div class="calc-col">
+-                                <label class="calc-label" for="coLfcMode" title="Display: hanya nilai turunan yang dinolkan. Clamp: PV dan mA dipotong ke 0 seperti LFC transmitter (mis. Promass).">LFC Mode</label>
++                                <label class="calc-label" for="coLfcMode" title="Clamp (default): PV, mA, dan totalizer dipotong ke 0 di bawah cutoff seperti transmitter lapangan (mis. Promass). Display: hanya nilai turunan yang dinolkan; PV dan mA tetap linear. Cutoff kosong/0 = linear murni.">LFC Mode</label>
+                                 <select id="coLfcMode" onchange="calcOnCoriolisChange()" class="calc-select">
++                                    <option value="clamp" selected>Clamp PV &amp; mA (Promass LFC)</option>
+                                     <option value="display">Display Only (PV &amp; mA tetap linear)</option>
+-                                    <option value="clamp">Clamp PV &amp; mA (Promass LFC)</option>
+                                 </select>
+                             </div>
+                         </div>
+--- a/script.js
++++ b/script.js
+@@ -95,7 +95,7 @@
+   const CORIOLIS_DEFAULTS = Object.freeze({
+     coBasis: 'mass', coRhoMode: 'live', coRhoAct: '', coTempAct: '',
+     coSlope: '0.65', coRhoRef: '', coTref: '50', coCutoff: '', coDurationMin: '',
+-    coLfcMode: 'display'   // 'display' = PV & mA linear murni | 'clamp' = PV & mA dipotong ke 0 (Promass LFC)
++    coLfcMode: 'clamp'     // 'clamp' (default) = PV & mA dipotong ke 0 (Promass LFC) | 'display' = PV & mA linear murni
+   });
+   const CORIOLIS_FIELD_IDS = Object.keys(CORIOLIS_DEFAULTS);
+   // Satuan PV per basis Coriolis (dipakai kolom UNIT, label, tabel, dan popup alur konversi)
+@@ -2930,7 +2930,7 @@
+       const valTxt = isTh
+         ? `|${pvRaw.toFixed(2)} × ${scale}| = ${Math.abs(pvRaw * scale).toFixed(2)} kg/h`
+         : `|${pvRaw.toFixed(2)}|`;
+-      const lfcMode = pv.coLfc?.mode || 'display';
++      const lfcMode = pv.coLfc?.mode || 'clamp';
+       let cutMsg;
+       if (pv.lfcActive) {
+         const mA0 = calcInvertPVtoMA(0, lrv, urv, 'co');
+--- a/sw.js
++++ b/sw.js
+@@ -2,7 +2,7 @@
+ // Versi stabil: cache-first untuk aset, network-first untuk HTML
+ // Naikkan VERSION setiap deploy agar SW baru ter-install.
+ 
+-const VERSION = 'v11';                          // ← NAIKKAN SETIAP DEPLOY
++const VERSION = 'v12';                          // ← NAIKKAN SETIAP DEPLOY
+ const CACHE_NAME = 'precision-calc-' + VERSION;
+ const PRECACHE = [
+     './',
