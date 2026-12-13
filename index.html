@@ -1453,6 +1453,32 @@
             <div class="spec-item-sub">Bench Test (SP = DP): P_gauge = SP Offset + ΔP dalam bar·g</div>
             <div class="spec-formula">Density Comp: ρ_a / ρ_d = ρ_actual / ρ_design</div>
             <div class="spec-formula">Flow Fix (ON): Q_final = Q_comp × (FF/100)</div>
+            <div class="spec-section">Coriolis Mass Flow (CORIOLIS: MASS / VOL)</div>
+            <div class="spec-item">PV ↔ mA linear murni (sama seperti mode Linear) · tanpa DP, tanpa kompensasi, tanpa M&amp;I / meter factor (CF = 1)</div>
+            <div class="spec-formula">PV = LRV + (mA-4)/16 × (URV-LRV) · mA terbalik: (20-mA)/16</div>
+            <div class="spec-item-sub">Bi-directional: LRV &lt; 0 (mis. -25000…+25000 kg/h), PV = 0 jatuh di titik mA tengah; mA di bawah titik nol = aliran balik</div>
+            <div class="spec-item-sub">PV Basis: MASS (kg/h) · MASS (t/h) · ACTUAL VOL (m³/h)</div>
+            <div class="spec-item">Densitas Aktual (Density Source)</div>
+            <div class="spec-formula">LIVE: ρ_act = input densitas dari meter (kg/m³, harus &gt; 0)</div>
+            <div class="spec-formula">REF + T: ρ_act = ρ_ref − slope × (T_act − T_ref)</div>
+            <div class="spec-item-sub">Default T_ref = 50 °C · slope = 0.65 kg/m³/°C (CPO / minyak nabati) · hasil ρ ≤ 0 atau input tidak valid → ditolak</div>
+            <div class="spec-item-sub">Linear sederhana, bukan VCF API MPMS 11.1 / tabel BBM</div>
+            <div class="spec-item">Konversi Massa ↔ Volume (nilai turunan, hanya tampilan)</div>
+            <div class="spec-formula">MASS: Q_vol,act = ṁ / ρ_act · Q_vol,ref = ṁ / ρ_ref</div>
+            <div class="spec-formula">VOL: ṁ = Q_vol,act × ρ_act · Q_vol,ref = ṁ / ρ_ref</div>
+            <div class="spec-item-sub">Basis t/h dikonversi ×1000 di tepi (t/h → kg/h); engine bekerja dalam kg/h &amp; m³/h</div>
+            <div class="spec-item-sub">ρ_ref kosong / ≤ 0 → Ref Vol = '---' (massa &amp; volume aktual tetap dihitung) · tanda negatif (aliran balik) dipertahankan</div>
+            <div class="spec-item">Low-Flow Cutoff (LFC Mode)</div>
+            <div class="spec-formula">Cutoff aktif bila |PV| &lt; cutoff (satuan = PV Basis, dibandingkan langsung; tepat di cutoff lolos)</div>
+            <div class="spec-formula">Clamp (default): PV = 0, mA = titik nol: mA₀ = 4 + 16 × (0 − LRV)/(URV − LRV)</div>
+            <div class="spec-item-sub">Clamp: PV, mA, dan totalizer dipotong bersamaan seperti transmitter lapangan (Promass / Micro Motion / Rotamass)</div>
+            <div class="spec-item-sub">Clamp hanya berlaku bila titik nol di dalam LRV…URV; di luar rentang berperilaku Display</div>
+            <div class="spec-formula">Display: PV ↔ mA tetap linear; hanya nilai turunan (massa, volume, totalizer) menjadi 0</div>
+            <div class="spec-item-sub">Cutoff kosong / 0 / negatif / bukan angka → linear murni (tanpa LFC)</div>
+            <div class="spec-item">Totalizer Sim (estimasi, default OFF)</div>
+            <div class="spec-formula">t = Duration/60 · Total = laju × t (kg, t = kg/1000, m³ aktual, m³ ref)</div>
+            <div class="spec-item-sub">Asumsi flow konstan selama durasi · bukan totalizer kumulatif HART · tanpa timer / real-time</div>
+            <div class="spec-item-sub">Aliran balik → total negatif · di bawah cutoff → total 0 · Duration &lt; 0 / bukan angka → ditolak</div>
             <div class="spec-section">Damping Simulation (Analog &amp; Simulation → DAMP)</div>
             <div class="spec-item">First-order Low Pass Filter</div>
             <div class="spec-formula">α = 1 - e^(-Δt/τ)</div>
