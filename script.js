@@ -8,7 +8,7 @@ PETA ISI
  5 Konverter tekanan  13 Tabel referensi     21 UI tambahan & HUD  
  6 Sensor (adapter)   14 Reset               22 PWA
  7 Simpan & muat      8  Flow engine         23 API publik
-(adapter saja)       24 Init
+(adapter saja)       (adapter saja)          24 Init
 
 ATURAN SAAT UPGRADE
 - Semua kode ada di dalam satu fungsi pembungkus (tidak bocor ke global).
@@ -492,6 +492,7 @@ ATURAN SAAT UPGRADE
         srcMode: calcSrcMode,
         damping: calc$('damping').value,
         dampingMode: calc$('dampingMode').value,
+        adcDacMode: calc$('adcDacMode') ? calc$('adcDacMode').value : 'off',
         fm: calc$('fm').value,
         ejxFixedMode: calc$('ejxFixedMode') ? calc$('ejxFixedMode').value : 'off',
         flowCalcFixed: calc$('flowCalcFixed') ? calc$('flowCalcFixed').value : '',
@@ -588,6 +589,7 @@ ATURAN SAAT UPGRADE
       if (['ma', 'dp', 'pv'].includes(data.srcMode)) calcSrcMode = data.srcMode;
       setVal('damping');
       if (data.dampingMode) calc$('dampingMode').value = data.dampingMode;
+      if (calc$('adcDacMode')) calc$('adcDacMode').value = data.adcDacMode === 'on' ? 'on' : 'off';
       setSelect('fm');
       
       if (calc$('ejxFixedMode')) calc$('ejxFixedMode').value = data.ejxFixedMode === 'on' ? 'on' : 'off';
@@ -1666,7 +1668,7 @@ ATURAN SAAT UPGRADE
   function calcTglS() {
     vibrate(15);
     const mode = calc$('sm').value;
-    const adcDacBox = document.getElementById('adcDacInfoBox');
+    const adcDacWrapper = document.getElementById('adcDacWrapper');
     const calibModeSensorBtn = document.getElementById('calibModeSensor');
     const calibSensorLbl = document.getElementById('calibSensorInputLabel');
     const calibSensorInp = calc$('calibSensorMv');
@@ -1679,7 +1681,11 @@ ATURAN SAAT UPGRADE
       calcEl.actualPV.disabled = false;
       if (calcEl.actualDP) calcEl.actualDP.disabled = false;
       calc$('calibBox').style.display = 'none';
-      if (adcDacBox) adcDacBox.style.display = 'none';
+      const guideInfo = calc$('sensorGuideInfo');
+      if (guideInfo) guideInfo.hidden = true;
+      const guideBtn = calc$('sensorGuideBtn');
+      if (guideBtn) guideBtn.setAttribute('aria-expanded', 'false');
+      if (adcDacWrapper) adcDacWrapper.style.display = 'none';
       updateADCDisplay(NaN, NaN);
       updateSensorRangeDisplay('');
     } else {
@@ -1690,7 +1696,8 @@ ATURAN SAAT UPGRADE
       calcClearActualDP();
       calcEl.mi.disabled = true;
       calc$('calibBox').style.display = 'block';
-      if (adcDacBox) adcDacBox.style.display = 'block';
+      if (adcDacWrapper) adcDacWrapper.style.display = 'block';
+      syncAdcDacPanelUI();
       calcUpdateCalibUnitLabel();
       if (calibModeSensorBtn) {
         calibModeSensorBtn.style.display = 'block';
@@ -2122,6 +2129,29 @@ ATURAN SAAT UPGRADE
   /* ====================================================================
   12. KALKULATOR - KALIBRASI SENSOR
   ==================================================================== */
+  function toggleSensorGuide() {
+    vibrate(10);
+    const tip = calc$('sensorGuideInfo');
+    if (!tip) return;
+    const isOpen = tip.hidden === true;
+    tip.hidden = !isOpen;
+    calc$('sensorGuideBtn')?.setAttribute('aria-expanded', String(isOpen));
+  }
+
+  function syncAdcDacPanelUI() {
+    const isOn = calc$('adcDacMode')?.value === 'on';
+    setPanelOpen('adcDacInfoBox', 'adcDacToggle', 'adcDacToggleLabel', isOn);
+  }
+
+  function toggleAdcDacPanel() {
+    vibrate(15);
+    const modeEl = calc$('adcDacMode');
+    if (!modeEl) return;
+    modeEl.value = modeEl.value === 'on' ? 'off' : 'on';
+    syncAdcDacPanelUI();
+    calcSaveStateDebounced();
+  }
+
   function ensureAdcFlowDisplay(adcBox) {
     let flowEl = document.getElementById('adcDacFlowDisplay');
     if (!flowEl && adcBox) {
@@ -2368,8 +2398,7 @@ ATURAN SAAT UPGRADE
     updateADCDisplay(raw, target);
     calcScheduleUpdate();
   }
-
-  /* ====================================================================
+/* ====================================================================
   13. KALKULATOR - TABEL REFERENSI
   ==================================================================== */
   function calcRefreshCustomTable() {
@@ -2551,6 +2580,7 @@ ATURAN SAAT UPGRADE
     
     const defaults = {
       oilBeta: '0.00085', pAtm: '1.01325', flowBasis: 'mass', dpDir: 'uni', leadOhm: '0',
+      adcDacMode: 'off',
       ejxFixedMode: 'off', ejxBenchMode: 'off', ejxSpOffset: '0', ejxBaseTemp: '0',
       ejxPBase: '1.01325', ejxZBase: '1', ejxPressType: 'gauge', ejxAdvComp: 'off',
       gDpStdMode: 'off', gDpOutType: 'ratio', gDpElement: 'orifice_flange',
@@ -2569,6 +2599,11 @@ ATURAN SAAT UPGRADE
       else el.value = val;
     });
     calcSetCoTotInfo(false);
+    syncAdcDacPanelUI();
+    const guideInfo = calc$('sensorGuideInfo');
+    if (guideInfo) guideInfo.hidden = true;
+    const guideBtn = calc$('sensorGuideBtn');
+    if (guideBtn) guideBtn.setAttribute('aria-expanded', 'false');
     
     ejxPaBackup = '';
     ejxBenchAutoKey = '';
@@ -2631,8 +2666,8 @@ ATURAN SAAT UPGRADE
 
   /* ====================================================================
   15-20. LOG VERIFIKASI - adapter ke verification-log.js
-  Seluruh kode log (pengaturan, range & PV, tabel, import, auto step, grafik,
-  cetak / PDF) ada di verification-log.js. Di sini hanya menyuntikkan helper
+  Seluruh kode log (pengaturan, range & PV, tabel, import, auto step,
+  grafik, cetak / PDF) ada di verification-log.js. Di sini hanya menyuntikkan helper
   bersama dan menerima fungsi yang dipakai bagian lain atau PUBLIC_API.
   ==================================================================== */
   const logModule = VL.create({
@@ -3056,6 +3091,7 @@ ATURAN SAAT UPGRADE
     toggleDampingPanel, calcResetDamping, calcStartDampingLoop, calcStopDampingLoop,
     calcScheduleUpdate, calcUpd, calcSaveState, calcSaveStateDebounced,
     calcSetCalibMode, calcCalibToRaw, calcMvToTarget, calcApplyCalib,
+    toggleSensorGuide, toggleAdcDacPanel,
     calcToggleRefTable, calcSetRefMode, calcBuildCustomInputs, calcApplyCustomPoints,
     // log verifikasi
     logSetDir, logSetState, logSetTolMode, logChgMode, logUpd, logConvLive,
