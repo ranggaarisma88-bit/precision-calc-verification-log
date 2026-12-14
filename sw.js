@@ -1,28 +1,41 @@
 // sw.js - Precision Calc & Verification Log
 // Versi stabil: cache-first untuk aset, network-first untuk HTML
 // Naikkan VERSION setiap deploy agar SW baru ter-install.
+//
+// PENTING: urutan & isi PRECACHE harus sama dengan <script> di index.html.
+// script.js memeriksa versi API semua modul (EXPECTED_*_API) saat dimuat; bila
+// salah satu modul tidak ada di cache / beda versi, script.js langsung error.
+// Menambah / mengganti nama file JS => update PRECACHE DAN naikkan VERSION.
 
-const VERSION = 'v2';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v4';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
     './index.html',
+    // modul JS (dimuat SEBELUM script.js)
     './flow-engine.js',
     './verification-log.js',
+    './sensor-math.js',
+    './flow-popup.js',
+    './global-dp-ui.js',
+    // aplikasi utama & tambahan
     './script.js',
     './oleo-density.js',
+    // aset
     './style.css',
     './manifest.json',
     './icon-192.png',
     './icon-512.png'
 ];
 // Catatan: Jika file icon.svg benar-benar ada di folder project, Anda boleh menambahkannya ke PRECACHE.
+// Catatan: cache.addAll() bersifat atomik. Satu file di PRECACHE yang 404 (salah nama / belum di-upload)
+// membatalkan seluruh install SW baru, dan SW lama tetap berjalan. Pastikan semua file sudah ter-upload.
 
 /* ==================== INSTALL ==================== */
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_NAME)
-            // cache: 'reload' -> lewati HTTP cache browser agar flow-engine.js (API_VERSION) dan script.js
+            // cache: 'reload' -> lewati HTTP cache browser agar semua modul JS (API_VERSION) dan script.js
             // yang masuk precache selalu versi terbaru dari jaringan (tidak bentrok API_VERSION).
             .then(cache => cache.addAll(PRECACHE.map(url => new Request(url, { cache: 'reload' }))))
             .then(() => self.skipWaiting())

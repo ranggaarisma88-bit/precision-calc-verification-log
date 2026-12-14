@@ -4,9 +4,9 @@ PETA ISI
  1 Konstanta          9  Damping             15-20 Log verifikasi
  2 State              10 Tampilan hasil            (adapter saja ->
  3 Utilitas           11 Mode & input               verification-log.js)
- 4 Tema & modal       12 Kalibrasi sensor    20b Popup alur flow
- 5 Konverter tekanan  13 Tabel referensi     21 UI tambahan & Global DP
- 6 Matematika sensor  14 Reset               22 PWA
+ 4 Tema & modal       12 Kalibrasi sensor    20b Popup (adapter)
+ 5 Konverter tekanan  13 Tabel referensi     21 UI tambahan & HUD  
+ 6 Sensor (adapter)   14 Reset               22 PWA
  7 Simpan & muat      8  Flow engine         23 API publik
 (adapter saja)       24 Init
 
@@ -17,13 +17,28 @@ ATURAN SAAT UPGRADE
   PV -> mA) ada di flow-engine.js, BUKAN di sini. Bagian 8 hanya
   menyambungkan engine ke field HTML. Ubah rumus di flow-engine.js lalu
   jalankan: node flow-engine.test.js
+- RUMUS SENSOR (PT100 IEC 60751, Thermocouple K & S NIST ITS-90, batas sensor
+  CALC_SENSOR_LIMITS) ada di sensor-math.js, BUKAN di sini. Bagian 6 hanya
+  adapter. Ubah rumus / konstanta di sensor-math.js, lalu naikkan API_VERSION
+  di sana bersama EXPECTED_SENSOR_API di sini bila bentuk ekspor berubah.
+- POPUP ALUR KONVERSI FLOW (render langkah DP / ISO 5167 / EJX-MV / Coriolis,
+  buka-tutup, ESC, state terbuka) ada di flow-popup.js, BUKAN di sini. Bagian
+  20b hanya adapter: menyuntikkan helper lewat FlowPopup.create(deps).
+  Helper baru yang dibutuhkan popup: tambahkan ke deps DAN ke REQUIRED_DEPS
+  di flow-popup.js. Naikkan API_VERSION / EXPECTED_POPUP_API bila bentuk
+  deps atau hasil create() berubah.
+- UI PANEL GLOBAL DP STANDARD & ekstensi EJX-MV (pembuatan field / select /
+  kotak #gDpStdBox, listener-nya) ada di global-dp-ui.js, BUKAN di sini.
+  Logika hitung & baca field tetap di script.js; handler-nya disuntikkan lewat
+  GlobalDpUi.init(deps) di bagian INIT, SEBELUM initCalculator(). Field baru:
+  tambahkan di global-dp-ui.js DAN ke GLOBAL_DP_FIELD_IDS (bagian 1).
 - FITUR LOG VERIFIKASI (pengaturan, range & PV, tabel, import, auto step,
   grafik, cetak / PDF, state log, kunci localStorage log_*) ada di
   verification-log.js, BUKAN di sini. Bagian 15-20 hanya menyuntikkan
   helper bersama (VerificationLog.create) dan menerima fungsi log yang
   dipakai bagian lain. State log privat di modul itu.
 - Urutan <script> di index.html:
-  flow-engine.js -> verification-log.js -> script.js -> oleo-density.js
+  flow-engine.js -> verification-log.js -> sensor-math.js -> flow-popup.js -> global-dp-ui.js -> script.js -> oleo-density.js
 - Damping (termasuk tombol ON/OFF) hanya diubah di bagian 9.
 - File lain yang perlu ikut RESET ALL DATA: dengarkan event 'app:reset'.
   JANGAN membungkus atau menimpa calcClr.
@@ -70,6 +85,33 @@ ATURAN SAAT UPGRADE
       'Pastikan <script src="./verification-log.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
   }
 
+  // Matematika sensor dipisah ke sensor-math.js (dimuat SEBELUM script.js).
+  // Naikkan EXPECTED_SENSOR_API bersama API_VERSION di sensor-math.js bila bentuk ekspor (constants / math) berubah.
+  const EXPECTED_SENSOR_API = 1;
+  const SM = window.SensorMath;
+  if (!SM || SM.API_VERSION !== EXPECTED_SENSOR_API) {
+    throw new Error('sensor-math.js belum dimuat atau versinya tidak cocok (butuh API ' + EXPECTED_SENSOR_API + '). ' +
+      'Pastikan <script src="./sensor-math.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
+  }
+
+  // Popup alur konversi flow dipisah ke flow-popup.js (dimuat SEBELUM script.js).
+  // Naikkan EXPECTED_POPUP_API bersama API_VERSION di flow-popup.js bila bentuk deps / hasil create() berubah.
+  const EXPECTED_POPUP_API = 1;
+  const FP = window.FlowPopup;
+  if (!FP || FP.API_VERSION !== EXPECTED_POPUP_API) {
+    throw new Error('flow-popup.js belum dimuat atau versinya tidak cocok (butuh API ' + EXPECTED_POPUP_API + '). ' +
+      'Pastikan <script src="./flow-popup.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
+  }
+
+  // Pembuat UI panel Global DP dipisah ke global-dp-ui.js (dimuat SEBELUM script.js).
+  // Naikkan EXPECTED_GDPUI_API bersama API_VERSION di global-dp-ui.js bila bentuk deps / hasil init() berubah.
+  const EXPECTED_GDPUI_API = 1;
+  const GDPUI = window.GlobalDpUi;
+  if (!GDPUI || GDPUI.API_VERSION !== EXPECTED_GDPUI_API) {
+    throw new Error('global-dp-ui.js belum dimuat atau versinya tidak cocok (butuh API ' + EXPECTED_GDPUI_API + '). ' +
+      'Pastikan <script src="./global-dp-ui.js"> ada SEBELUM script.js dan ikut di-cache sw.js.');
+  }
+
   const { calcToNum, calcClamp, isFlowMode, isLinearMode } = FE;
   const { pressureToBar, FLOW_OUT_UNITS, STD_PATM_BAR, PIPE_MATERIALS, DP_ELEMENTS, FLUID_LIBRARY } = FE.constants;
 
@@ -81,6 +123,15 @@ ATURAN SAAT UPGRADE
     calcDpUnitToBarFactor, ejxFormulaText,
     calcLinearDensityKgM3, calcCoriolisConvert, calcTotalizerFromRate
   } = FE.math;
+
+  // Fungsi murni sensor yang ikut diekspos di InstrumentApp.math (bagian 23) dan dipakai UI
+  const { CALC_SENSOR_LIMITS } = SM.constants;
+  const {
+    calcTcK_TtoV, calcTcK_mVToTemp, calcTcS_TtoV, calcTcS_VtoT,
+    calcPT100_RtoT, calcPT100_TtoR,
+    calcClampSensorTemp, calcIsOutOfSensorRange,
+    calcSensorTempToRaw, calcSensorRawToTemp
+  } = SM.math;
 
   const GLOBAL_DP_FIELD_IDS = [
     'ejxPBase', 'ejxZBase', 'ejxPressType', 'ejxAdvComp',
@@ -113,56 +164,8 @@ ATURAN SAAT UPGRADE
   // Undo mA: jendela satu rangkaian perubahan (ms) & toleransi "nilai sama" (mA)
   const CALC_UNDO_WINDOW_MS = 700, CALC_UNDO_EPS = 0.0005;
 
-  // Konstanta sensor temperatur (IEC 60751 & NIST ITS-90)
-  const CALC_PT100_A = 3.9083e-3, CALC_PT100_B = -5.775e-7, CALC_PT100_C = -4.183e-12, CALC_PT100_R0 = 100;
-
-  const CALC_TC_S_LOW = [
-    0, 5.40313308631e-3, 1.25934289740e-5, -2.32477968689e-8,
-    3.22028823036e-11, -3.31465196389e-14, 2.55744251786e-17,
-    -1.25068871393e-20, 2.71443176145e-24
-  ];
-  // NIST ITS-90 Type S: semua rentang memakai pangkat T (bukan T - 1064.18)
-  const CALC_TC_S_MID = [
-    1.32900444085, 3.34509311344e-3, 6.54805192818e-6,
-    -1.64856259209e-9, 1.29989605174e-14
-  ];
-  const CALC_TC_S_HIGH = [
-    1.46628232636e2, -2.58430516752e-1, 1.63693574641e-4,
-    -3.30439046987e-8, -9.43223690612e-15
-  ];
-
-  const CALC_TC_K_LOW = [
-    0.0, 3.94501280250e-2, 2.36223735980e-5, -3.28589067840e-7,
-    -4.99048287770e-9, -6.75090591730e-11, -5.74103274280e-13,
-    -3.10888728940e-15, -1.04516093650e-17, -1.98892668780e-20,
-    -1.63226974860e-23
-  ];
-  const CALC_TC_K_HIGH = [
-    -1.76004136860e-2, 3.89212049750e-2, 1.85587700320e-5,
-    -9.94575928740e-8, 3.18409457190e-10, -5.60728448890e-13,
-    5.60750590590e-16, -3.20207200030e-19, 9.71511471520e-23,
-    -1.21047212750e-26
-  ];
-  const CALC_TC_K_HIGH_A = [1.18597600000e-1, -1.18343200000e-4, 1.26968600000e2];
-
-  const CALC_TC_K_INV_LOW = [
-    0.0, 2.5173462e1, -1.1662878, -1.0833638, -8.9773540e-1,
-    -3.7342377e-1, -8.6632643e-2, -1.0450598e-2, -5.1920577e-4
-  ];
-  const CALC_TC_K_INV_MID = [
-    0.0, 2.508355e1, 7.860106e-2, -2.503131e-1, 8.315270e-2,
-    -1.228034e-2, 9.804036e-4, -4.413030e-5, 1.057734e-6, -1.052755e-8
-  ];
-  const CALC_TC_K_INV_HIGH = [
-    -1.318058e2, 4.830222e1, -1.646031, 5.464731e-2,
-    -9.650715e-4, 8.802193e-6, -3.110810e-8
-  ];
-
-  const CALC_SENSOR_LIMITS = {
-    pt: { minT: -200, maxT: 850,  unit: 'Ω'  },
-    tk: { minT: -270, maxT: 1372, unit: 'mV' },
-    ts: { minT: -50,  maxT: 1768, unit: 'mV' }
-  };
+  // Konstanta sensor temperatur (CALC_PT100_*, CALC_TC_*) dan CALC_SENSOR_LIMITS
+  // pindah ke sensor-math.js (diambil lewat window.SensorMath di atas).
 
   // Konstanta & state log pindah ke verification-log.js
   const CALC_PCT_BUTTONS = {
@@ -189,7 +192,6 @@ ATURAN SAAT UPGRADE
   let calcSaveTimer = null;
   let calcClrArmed = false;
   let calcClrTimer = null;
-  let flowPopupOpen = false; // status popup alur konversi flow
 
   // Undo mA: satu langkah, tidak disimpan ke localStorage
   let calcPrevMa = null;       // mA sebelum satu rangkaian perubahan terakhir
@@ -465,138 +467,11 @@ ATURAN SAAT UPGRADE
   }
 
   /* ====================================================================
-  6. MATEMATIKA SENSOR (PT100, Thermocouple K & S) - tanpa akses tampilan
+  6. MATEMATIKA SENSOR - adapter ke sensor-math.js
+  Rumus PT100 (IEC 60751) dan Thermocouple K & S (NIST ITS-90) ada di
+  sensor-math.js. Fungsi & CALC_SENSOR_LIMITS diambil di bagian atas file
+  ini (setelah validasi EXPECTED_SENSOR_API). Tidak ada kode di bagian ini.
   ==================================================================== */
-  function calcPoly(coef, x) {
-    return coef.reduce((sum, c, i) => sum + c * Math.pow(x, i), 0);
-  }
-
-  function calcTcK_TtoV(T) {
-    T = calcClamp(T, -270, 1372);
-    if (T <= 0) return calcPoly(CALC_TC_K_LOW, T);
-    const poly = calcPoly(CALC_TC_K_HIGH, T);
-    const [a0, a1, a2] = CALC_TC_K_HIGH_A;
-    return poly + a0 * Math.exp(a1 * (T - a2) * (T - a2));
-  }
-
-  function calcTcK_mVToTemp(mV) {
-    mV = calcClamp(mV, -6.458, 54.886);
-    let T;
-    if (mV < 0) T = calcPoly(CALC_TC_K_INV_LOW, mV);
-    else if (mV <= 20.644) T = calcPoly(CALC_TC_K_INV_MID, mV);
-    else T = calcPoly(CALC_TC_K_INV_HIGH, mV);
-    
-    for (let i = 0; i < 6; i++) {
-      const Vc = calcTcK_TtoV(T), dV = (calcTcK_TtoV(T + 0.01) - Vc) / 0.01;
-      if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-      const delta = (Vc - mV) / dV;
-      T -= delta;
-      if (Math.abs(delta) < 0.0001) break;
-    }
-    return calcClamp(T, -270, 1372);
-  }
-
-  function calcTcS_TtoV(T) {
-    T = calcClamp(T, -50, 1768);
-    const coef = T <= 1064.18 ? CALC_TC_S_LOW : T <= 1664.5 ? CALC_TC_S_MID : CALC_TC_S_HIGH;
-    return calcPoly(coef, T);
-  }
-
-  function calcTcS_VtoT(mV) {
-    mV = calcClamp(mV, -0.236, 18.693);
-    let T = mV <= 0 ? -10 : 600;
-    
-    for (let i = 0; i < 50; i++) {
-      const Vc = calcTcS_TtoV(T), step = T > 1767.5 ? -0.05 : 0.05;
-      const dV = (calcTcS_TtoV(T + step) - Vc) / step;
-      if (!isFinite(dV) || Math.abs(dV) < 1e-12) break;
-      const delta = (Vc - mV) / dV;
-      T -= calcClamp(delta, -50, 50);
-      if (!isFinite(T)) break;
-      if (Math.abs(delta) < 0.0001 && T >= -50 && T <= 1768) return T;
-    }
-    
-    let lo = -50, hi = 1768;
-    for (let i = 0; i < 60; i++) {
-      T = (lo + hi) / 2;
-      const Vc = calcTcS_TtoV(T);
-      if (Math.abs(Vc - mV) < 1e-6) return T;
-      if (Vc < mV) lo = T; else hi = T;
-    }
-    return calcClamp(T, -50, 1768);
-  }
-
-  function calcPT100_RtoT(measuredR, leadOhm) {
-    const lead = isFinite(leadOhm) ? leadOhm : 0;
-    const R = measuredR - lead;
-    if (!isFinite(R) || R <= 0) return NaN;
-    
-    if (R >= CALC_PT100_R0) {
-      const disc = CALC_PT100_A * CALC_PT100_A - 4 * CALC_PT100_B * (1 - R / CALC_PT100_R0);
-      if (disc < 0) return NaN;
-      return calcClamp((-CALC_PT100_A + Math.sqrt(disc)) / (2 * CALC_PT100_B), 0, 850);
-    }
-    
-    let T = (R - CALC_PT100_R0) / (CALC_PT100_R0 * CALC_PT100_A);
-    for (let i = 0; i < 50; i++) {
-      const T100 = T - 100,
-            Rt = CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T),
-            dRt = CALC_PT100_R0 * (CALC_PT100_A + 2 * CALC_PT100_B * T + CALC_PT100_C * T * T * (4 * T - 300));
-      if (!isFinite(dRt) || Math.abs(dRt) < 1e-12) break;
-      const delta = (Rt - R) / dRt;
-      T -= calcClamp(delta, -50, 50);
-      if (!isFinite(T) || Math.abs(delta) < 1e-6) break;
-    }
-    
-    if (!isFinite(T) || T < -250 || T > 900) return NaN;
-    return calcClamp(T, -200, 850);
-  }
-
-  function calcPT100_TtoR(T, leadOhm) {
-    T = calcClamp(T, -200, 850);
-    const T100 = T - 100;
-    const baseR = T >= 0
-      ? CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T)
-      : CALC_PT100_R0 * (1 + CALC_PT100_A * T + CALC_PT100_B * T * T + CALC_PT100_C * T100 * T * T * T);
-    return baseR + (isFinite(leadOhm) ? leadOhm : 0);
-  }
-
-  function calcClampSensorTemp(mode, tempC) {
-    const lim = CALC_SENSOR_LIMITS[mode];
-    if (!lim || !isFinite(tempC)) return tempC;
-    return calcClamp(tempC, lim.minT, lim.maxT);
-  }
-
-  // true bila nilai mentah efektif (sudah dikoreksi lead / CJC) di luar rentang sensor
-  function calcIsOutOfSensorRange(mode, raw, cjcC, leadOhm) {
-    const lim = CALC_SENSOR_LIMITS[mode];
-    if (!lim || !isFinite(raw)) return false;
-    const cj = isFinite(cjcC) ? cjcC : 0;
-    const eff = mode === 'pt'
-      ? raw - (isFinite(leadOhm) ? leadOhm : 0)
-      : raw + (mode === 'tk' ? calcTcK_TtoV(cj) : calcTcS_TtoV(cj));
-    const EPS = 0.0005; // toleransi pembulatan 3 desimal
-    return eff < calcSensorTempToRaw(mode, lim.minT, 0, 0) - EPS ||
-           eff > calcSensorTempToRaw(mode, lim.maxT, 0, 0) + EPS;
-  }
-
-  function calcSensorTempToRaw(mode, tempC, cjcC, leadOhm) {
-    if (!isFinite(tempC)) return NaN;
-    const cj = isFinite(cjcC) ? cjcC : 0;
-    if (mode === 'pt') return calcPT100_TtoR(tempC, leadOhm);
-    if (mode === 'tk') return calcTcK_TtoV(tempC) - calcTcK_TtoV(cj);
-    if (mode === 'ts') return calcTcS_TtoV(tempC) - calcTcS_TtoV(cj);
-    return NaN;
-  }
-
-  function calcSensorRawToTemp(mode, raw, cjcC, leadOhm) {
-    if (!isFinite(raw)) return NaN;
-    const cj = isFinite(cjcC) ? cjcC : 0;
-    if (mode === 'pt') return calcPT100_RtoT(raw, leadOhm);
-    if (mode === 'tk') return calcTcK_mVToTemp(raw + calcTcK_TtoV(cj));
-    if (mode === 'ts') return calcTcS_VtoT(raw + calcTcS_TtoV(cj));
-    return NaN;
-  }
 
   /* ====================================================================
   7. KALKULATOR - SIMPAN & MUAT
@@ -1325,7 +1200,7 @@ ATURAN SAAT UPGRADE
   function calcUpd() {
     calcUpdMain();
     calcSyncMaFlowHint();
-    if (flowPopupOpen) flowPopRender();
+    if (isFlowPopupOpen()) flowPopRender();
   }
 
   /* ---- SOURCE: mA | DP | FLOW(PV) ----
@@ -2779,332 +2654,29 @@ ATURAN SAAT UPGRADE
   } = logModule;
 
   /* ====================================================================
-  20b. POPUP ALUR KONVERSI FLOW (mA -> DP% -> Flow% -> ISO 5167 / EJX -> PV)
+  20b. POPUP ALUR KONVERSI FLOW - adapter ke flow-popup.js
+  Seluruh kode popup (render alur flow DP / ISO 5167 / EJX-MV, alur Coriolis,
+  buka / tutup / ESC, state terbuka) ada di flow-popup.js. Di sini hanya
+  menyuntikkan helper & state kalkulator lewat deps dan menerima fungsi yang
+  dipakai PUBLIC_API, calcUpd() dan init.
   ==================================================================== */
-  function flowPopStage(title, val, sub, cls) {
-    return `<div class="flow-pop-stage">` +
-           `<div class="flow-pop-stage-t ${cls}">${title}</div>` +
-           `<div class="flow-pop-stage-v ${cls}">${val}</div>` +
-           `<div class="flow-pop-stage-s">${sub}</div>` +
-           `</div>`;
-  }
+  const popupModule = FP.create({
+    calc$, calcToNum, escapeHtml, fmtNum, vibrate,
+    isFlowMode, isReverseMa, calcDamping, calcNamurStatus,
+    calcActiveFlowUnit, isAbsPhysicsFlowActive, calcIsCoTotEnabled,
+    calcComputePV, calcInvertPVtoMA, calcGetDpRange,
+    calcCoriolisDerive, calcCoriolisUnitState, coFmt, calcTotalizerFromRate,
+    ejxFormulaText,
+    CALC_MA_MIN, CALC_MA_MAX, CALC_MA_SPAN, CORIOLIS_DEFAULTS
+  });
 
-  function flowPopStep(tag, cls, html, isResult) {
-    return `<div class="flow-pop-step">` +
-           `<span class="flow-pop-tag ${cls}">${tag}</span>` +
-           `<span class="flow-pop-txt${isResult ? ' flow-pop-res ' + cls : ''}">${html}</span>` +
-           `</div>`;
-  }
-
-  function flowPopEmpty(msg) {
-    return `<div class="flow-pop-empty">${msg}</div>`;
-  }
-
-  function flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt) {
-    const pct = v => (v * 100).toFixed(2) + '%';
-    const neg = v => (v < 0 ? `(${v})` : `${v}`);
-    const reverse = isReverseMa();
-    const mA = calcDamping.current();
-    const steps = [];
-    
-    steps.push(flowPopStep('mA→DP', 'c-blue',
-      reverse
-        ? `DP%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
-        : `DP%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
-        
-    const dpRng = calcGetDpRange(pv.isBiDir);
-    const dpSpan = fmtNum(dpRng.urv - dpRng.lrv);
-    const dpActual = dpRng.lrv + pv.dpPct * (dpRng.urv - dpRng.lrv);
-    steps.push(flowPopStep('ΔP', 'c-orange',
-      `ΔP: ${neg(dpRng.lrv)} + (${pct(pv.dpPct)} × ${dpSpan}) = ${dpActual.toFixed(2)} ${escapeHtml(dpRng.unit)}`));
-      
-    if (pv.isBiDir) {
-      steps.push(flowPopStep('√', 'c-green',
-        `Flow%: ${pv.dpNorm < 0 ? '−' : '+'}√|${pct(pv.dpNorm)}| = ${pv.flowPct < 0 ? '−' : ''}${pct(Math.abs(pv.flowPct))}${lfcTxt}`));
-    } else {
-      steps.push(flowPopStep('√', 'c-green',
-        `Flow%: √${pct(Math.max(0, pv.dpNorm))} = ${pct(pv.flowPct)}${lfcTxt}`));
-    }
-    
-    if (pv.ejx) {
-      const e = pv.ejx;
-      const dpUnitTxt = escapeHtml(e.dpUnit);
-      steps.push(flowPopStep('RUMUS', 'c-blue',
-        `Yokogawa EJX910A: Q = C × Y × Fa × √(ΔP × (T_base ÷ T_act) × (P_act ÷ P_base) × (Z_base ÷ Z_act)) · ΔP dalam ${dpUnitTxt}`));
-      steps.push(flowPopStep('T', 'c-blue',
-        `T_base: ${neg(e.tBaseC)} + 273.15 = ${e.tBaseK.toFixed(2)} K · T_act: ${neg(e.tActC)} + 273.15 = ${e.tActK.toFixed(2)} K`));
-      steps.push(flowPopStep('P BASE', 'c-blue',
-        `P_base = ${e.pBaseBar.toFixed(5)} bar abs (${fmtNum(e.pBaseKpa)} kPa abs) · Z_base = ${e.zBase.toFixed(4)}`));
-      const benchPaTxt = e.spOffset !== 0
-        ? `Bench SP=DP: Offset ${e.spOffset.toFixed(5)} + ΔP ${e.dpInBar.toFixed(5)} = ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`
-        : `Bench SP=DP: ΔP ${e.dpActual.toFixed(2)} ${dpUnitTxt} → ${e.paGauge.toFixed(5)} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs`;
-      const normalPaTxt = e.pressType === 'abs'
-        ? `P_act (Abs): ${e.pAbsBar.toFixed(5)} bar abs · Z_act = ${e.zAct.toFixed(4)}`
-        : `P_act: ${neg(fmtNum(e.paGauge))} bar·g + Patm ${e.patmBar} = ${e.pAbsBar.toFixed(5)} bar abs · Z_act = ${e.zAct.toFixed(4)}`;
-      steps.push(flowPopStep('P ACT', 'c-orange', e.bench ? benchPaTxt : normalPaTxt));
-      steps.push(flowPopStep('EJX-MV', 'c-gold',
-        `Q = ${ejxFormulaText(e, pv.isBiDir)}${pv.lfcActive && pv.lfcMode === 'zero' ? ' → LFC = 0' : ''}`));
-    } else if (pv.iso) {
-      const iso = pv.iso;
-      steps.push(flowPopStep('ISO 5167', 'c-blue',
-        `Master: qm = Cd · E · Y · (π/4)·d²_eff · √(2 · ρf · ΔP) · Elem: ${escapeHtml(iso.geom.elem.label)}`));
-      steps.push(flowPopStep('GEOM', 'c-green',
-        `β = ${iso.beta.toFixed(4)} · E = ${iso.E.toFixed(4)} · Fa = ${iso.Fa.toFixed(5)} · Cd = ${iso.Cd.toFixed(5)} (ReD = ${Math.round(iso.ReD).toLocaleString()})`));
-      steps.push(flowPopStep('TERMO', 'c-orange',
-        `ρf = ${iso.rhoF.toFixed(4)} kg/m³ · Zf = ${iso.zF.toFixed(4)} · Y = ${iso.Y.toFixed(5)} · Loss Δϖ = ${(iso.dpLossBar * 1000).toFixed(2)} mbar`));
-      steps.push(flowPopStep('DEBIT', 'c-gold',
-        `Massa: ${iso.qm_kgh.toFixed(2)} kg/h · Base: ${iso.qb_m3h.toFixed(2)} m³/h · Aktual: ${iso.qa_m3h.toFixed(2)} m³/h`));
-    } else {
-      const cfOk = pv.cf !== 0 && isFinite(pv.cf);
-      const baseFlow = cfOk ? pv.result / pv.cf : pv.result;
-      let baseTxt;
-      if (pv.isBiDir && lrv < 0 && urv > 0) {
-        const ref = pv.flowPct >= 0 ? urv : Math.abs(lrv);
-        baseTxt = `Base: ${pct(pv.flowPct)} × ${ref} = ${baseFlow.toFixed(2)} ${unit}`;
-      } else if (pv.isBiDir) {
-        baseTxt = `Base: ${fmtNum((lrv + urv) / 2)} + (${pct(pv.flowPct)} × ${fmtNum(fmtNum(urv - lrv) / 2)}) = ${baseFlow.toFixed(2)} ${unit}`;
-      } else {
-        baseTxt = `Base: ${neg(lrv)} + (${pct(pv.flowPct)} × ${fmtNum(urv - lrv)}) = ${baseFlow.toFixed(2)} ${unit}`;
-      }
-      steps.push(flowPopStep('BASE', 'c-gold', baseTxt));
-      if (Math.abs(pv.cf - 1) > 1e-4) {
-        steps.push(flowPopStep('CF', 'c-orange',
-          `Kompensasi: ${baseFlow.toFixed(2)} × ${pv.cf.toFixed(4)} = ${pv.result.toFixed(2)} ${unit}`));
-      }
-    }
-    steps.push(flowPopStep('PV', 'c-gold', `PV = ${pv.result.toFixed(2)} ${unit}`, true));
-    return steps.join('');
-  }
-
-  // Alur Coriolis: mA -> PV linear -> densitas -> massa -> Actual Vol & Ref Vol (tanpa VCF API/BBM)
-  function flowPopRenderCoriolis(body) {
-    const mA = calcDamping.current();
-    const lrv = calcToNum(calc$('lrv').value);
-    const urv = calcToNum(calc$('urv').value);
-    if (isNaN(mA)) { body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.'); return; }
-    if (calcNamurStatus(mA).status === 'fault') { body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.'); return; }
-    if (isNaN(lrv) || isNaN(urv) || urv <= lrv) { body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).'); return; }
-    const pv = calcComputePV(mA, lrv, urv, 'co');
-    if (!pv.valid || isNaN(pv.result)) { body.innerHTML = flowPopEmpty('Parameter tidak valid: ' + escapeHtml(pv.reason || 'cek parameter')); return; }
-
-    const pct = v => (v * 100).toFixed(2) + '%';
-    const neg = v => (v < 0 ? `(${v})` : `${v}`);
-    const reverse = isReverseMa();
-    const { basis, isMass, scale, pvUnit, dens, rhoRef, cutoffRaw, cutoff, conv } = calcCoriolisDerive(pv.result);
-    const isTh = basis === 'mass_th';
-    const pvRaw = Number.isFinite(pv.pvRaw) ? pv.pvRaw : pv.result;   // sebelum LFC Clamp
-    const unitSt = calcCoriolisUnitState();
-    const tRefTxt = escapeHtml(calc$('coTref')?.value.trim() || String(CORIOLIS_DEFAULTS.coTref));
-
-    const grid = `<div class="flow-pop-grid">` +
-      flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, reverse ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
-      `<span class="flow-pop-arrow">→</span>` +
-      flowPopStage('SPAN', pct(pv.dpPct), 'linear', 'c-orange') +
-      `<span class="flow-pop-arrow">→</span>` +
-      flowPopStage(isMass ? 'MASS' : 'VOL ACT', pv.result.toFixed(2), pvUnit, 'c-green') +
-      `<span class="flow-pop-arrow">→</span>` +
-      flowPopStage('ACT VOL', conv.ok ? coFmt(conv.volActM3H, 4) : '---', 'm³/h', 'c-gold') +
-      `</div>`;
-
-    const steps = [];
-    steps.push(flowPopStep('mA→%', 'c-blue',
-      reverse
-        ? `Span%: (${CALC_MA_MAX} − ${mA.toFixed(3)}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`
-        : `Span%: (${mA.toFixed(3)} − ${CALC_MA_MIN}) ÷ ${CALC_MA_SPAN} = ${pct(pv.dpPct)}`));
-    steps.push(flowPopStep('PV', 'c-orange',
-      `PV: ${neg(lrv)} + (${pct(pv.dpPct)} × ${fmtNum(urv - lrv)}) = ${pvRaw.toFixed(2)} ${pvUnit} · linear murni, tanpa kompensasi`));
-    if (unitSt.mismatch) {
-      steps.push(flowPopStep('UNIT', 'c-red',
-        `Kolom UNIT = "${escapeHtml(unitSt.typedRaw)}" ≠ PV Basis (${pvUnit}) — alur konversi ini memakai ${pvUnit}`));
-    }
-
-    // densitas aktual
-    if (!Number.isFinite(dens.rho)) {
-      steps.push(flowPopStep('ρ ACT', 'c-red', escapeHtml(dens.reason)));
-      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
-      return;
-    }
-    if (calc$('coRhoMode')?.value === 'calc') {
-      const tAct = calcToNum(calc$('coTempAct')?.value);
-      const tRefN = calcToNum(calc$('coTref')?.value);
-      const tRef = Number.isNaN(tRefN) ? CORIOLIS_DEFAULTS.coTref : tRefN;
-      const slopeN = calcToNum(calc$('coSlope')?.value);
-      const slope = Number.isNaN(slopeN) ? CORIOLIS_DEFAULTS.coSlope : slopeN;
-      steps.push(flowPopStep('ρ ACT', 'c-blue',
-        `ρ act = ρ ref − slope × (T − T ref) = ${fmtNum(rhoRef)} − ${slope} × (${neg(tAct)} − ${neg(tRef)}) = ${dens.rho.toFixed(2)} kg/m³`));
-    } else {
-      steps.push(flowPopStep('ρ ACT', 'c-blue', `ρ act (live) = ${dens.rho.toFixed(2)} kg/m³`));
-    }
-
-    if (!conv.ok) {
-      steps.push(flowPopStep('ERR', 'c-red', escapeHtml(conv.reason)));
-      body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
-      return;
-    }
-
-    // cutoff: 'display' = hanya nilai turunan; 'clamp' = PV & mA dipotong ke 0 (Promass LFC)
-    if (Number.isFinite(cutoff) && cutoff > 0) {
-      const cutTxt = isTh
-        ? `${fmtNum(cutoffRaw)} t/h × ${scale} = ${fmtNum(cutoff)} kg/h`
-        : `${fmtNum(cutoff)} ${pvUnit}`;
-      const valTxt = isTh
-        ? `|${pvRaw.toFixed(2)} × ${scale}| = ${Math.abs(pvRaw * scale).toFixed(2)} kg/h`
-        : `|${pvRaw.toFixed(2)}|`;
-      const lfcMode = pv.coLfc?.mode || 'clamp';
-      let cutMsg;
-      if (pv.lfcActive) {
-        const mA0 = calcInvertPVtoMA(0, lrv, urv, 'co');
-        cutMsg = `${valTxt} &lt; ${cutTxt} → LFC Clamp: PV &amp; mA dipotong ke 0 (titik nol = ${Number.isFinite(mA0) ? mA0.toFixed(3) : '---'} mA), nilai turunan = 0`;
-      } else if (lfcMode === 'clamp' && !pv.coLfc?.zeroInRange) {
-        cutMsg = `LFC Clamp tidak aktif: titik nol di luar LRV–URV → perilaku Display · ` +
-          (conv.clampedByCutoff ? `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)` : `${valTxt} ≥ ${cutTxt} → lolos`);
-      } else if (conv.clampedByCutoff) {
-        cutMsg = `${valTxt} &lt; ${cutTxt} → nilai turunan = 0 (PV &amp; mA tidak berubah)`;
-      } else {
-        cutMsg = `${valTxt} ≥ ${cutTxt} → lolos`;
-      }
-      steps.push(flowPopStep('CUTOFF', 'c-orange', cutMsg));
-    }
-
-    // massa
-    if (isTh) {
-      steps.push(flowPopStep('t/h→kg/h', 'c-orange',
-        `Faktor × ${scale}: ${neg(pv.result.toFixed(2))} t/h × ${scale} = ${(pv.result * scale).toFixed(2)} kg/h`));
-      steps.push(flowPopStep('MASS', 'c-green',
-        `Mass = ${conv.massKgH.toFixed(2)} kg/h (${(conv.massKgH / 1000).toFixed(2)} t/h)`));
-    } else if (isMass) {
-      steps.push(flowPopStep('MASS', 'c-green', `Mass = PV = ${conv.massKgH.toFixed(2)} kg/h`));
-    } else {
-      steps.push(flowPopStep('MASS', 'c-green',
-        `Mass = Vol act × ρ act = ${conv.volActM3H.toFixed(4)} × ${dens.rho.toFixed(2)} = ${conv.massKgH.toFixed(2)} kg/h`));
-    }
-
-    // actual volume & ref volume (terpisah)
-    steps.push(flowPopStep('ACT VOL', 'c-gold', isMass
-      ? `Actual Vol = Mass ÷ ρ act = ${conv.massKgH.toFixed(2)} ÷ ${dens.rho.toFixed(2)} = ${conv.volActM3H.toFixed(4)} m³/h`
-      : `Actual Vol = PV = ${conv.volActM3H.toFixed(4)} m³/h`, true));
-    steps.push(flowPopStep('REF VOL', 'c-gold', Number.isFinite(conv.volStdM3H)
-      ? `Ref Vol @ ${tRefTxt} °C = Mass ÷ ρ ref = ${conv.massKgH.toFixed(2)} ÷ ${fmtNum(rhoRef)} = ${conv.volStdM3H.toFixed(4)} m³/h`
-      : 'Ref Vol: isi Density Ref (kg/m³) untuk menghitung volume referensi', Number.isFinite(conv.volStdM3H)));
-
-    // totalizer: hanya bila Totalizer Sim ON (selaras dengan tampilan utama)
-    if (calcIsCoTotEnabled()) {
-      const durRaw = (calc$('coDurationMin')?.value || '').trim();
-      const durationMin = calcToNum(durRaw);
-      const tot = durRaw === '' ? null : calcTotalizerFromRate({
-        massKgH: conv.massKgH, volActM3H: conv.volActM3H, volStdM3H: conv.volStdM3H, durationMin
-      });
-      if (!tot) {
-        steps.push(flowPopStep('TOTALIZER', 'c-green', 'Isi Duration (min) untuk menghitung total'));
-      } else if (!tot.ok) {
-        steps.push(flowPopStep('TOTALIZER', 'c-red', escapeHtml(tot.reason)));
-      } else {
-        const h = fmtNum(tot.hours);
-        const lines = [
-          `Waktu = ${fmtNum(durationMin)} min ÷ 60 = ${h} h (laju dianggap konstan)`,
-          `Total Mass = ${conv.massKgH.toFixed(2)} kg/h × ${h} h = ${tot.totalMassKg.toFixed(2)} kg (${tot.totalMassTon.toFixed(4)} t)`,
-          `Total Actual Vol = ${conv.volActM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolActM3.toFixed(4)} m³`
-        ];
-        if (Number.isFinite(tot.totalVolRefM3)) {
-          lines.push(`Total Ref Vol @ ${tRefTxt} °C = ${conv.volStdM3H.toFixed(4)} m³/h × ${h} h = ${tot.totalVolRefM3.toFixed(4)} m³`);
-        }
-        steps.push(flowPopStep('TOTALIZER', 'c-green', lines.join('<br>')));
-      }
-    }
-
-    body.innerHTML = `${grid}<div class="flow-pop-steps">${steps.join('')}</div>`;
-  }
-
-  function flowPopRender() {
-    const body = document.getElementById('flowPopupBody');
-    if (!body) return;
-    const fmMode = calc$('fm').value;
-    if (!isFlowMode(fmMode) && fmMode !== 'co') {
-      closeFlowPopup();
-      return;
-    }
-    if (fmMode === 'co') {
-      flowPopRenderCoriolis(body);
-      return;
-    }
-    const mA = calcDamping.current();
-    const lrv = calcToNum(calc$('lrv').value);
-    const urv = calcToNum(calc$('urv').value);
-    const unit = escapeHtml(calcActiveFlowUnit());
-    const absPhysics = isAbsPhysicsFlowActive();
-    
-    if (isNaN(mA)) {
-      body.innerHTML = flowPopEmpty('Masukkan sinyal mA (4–20 mA) untuk melihat alur konversi.');
-      return;
-    }
-    if (calcNamurStatus(mA).status === 'fault') {
-      body.innerHTML = flowPopEmpty('Sinyal di luar NAMUR NE43 — alur konversi tidak dihitung.');
-      return;
-    }
-    if (!absPhysics && (isNaN(lrv) || isNaN(urv) || urv <= lrv)) {
-      body.innerHTML = flowPopEmpty('Isi LRV &amp; URV dengan benar (URV harus lebih besar dari LRV).');
-      return;
-    }
-    const pv = calcComputePV(mA, lrv, urv, fmMode);
-    if (!pv.valid || isNaN(pv.result)) {
-      body.innerHTML = flowPopEmpty('Kompensasi tidak valid: ' + escapeHtml(pv.reason || 'cek parameter'));
-      return;
-    }
-    const pct = v => (v * 100).toFixed(2) + '%';
-    const lfcRaw = calc$('lfcPct') ? calcToNum(calc$('lfcPct').value) : NaN;
-    const lfcTxt = pv.lfcActive
-      ? (pv.lfcMode === 'linear' ? ` → LFC Linear (&lt; ${lfcRaw}%) = ${pct(pv.flowPct)}` : ` → LFC (&lt; ${lfcRaw}%) = 0%`)
-      : '';
-    const grid = `<div class="flow-pop-grid">` +
-                 flowPopStage('LOOP IN', `${mA.toFixed(3)} mA`, isReverseMa() ? '20–4 mA (rev)' : '4–20 mA', 'c-blue') +
-                 `<span class="flow-pop-arrow">→</span>` +
-                 flowPopStage('DP', pct(pv.dpNorm), pv.isBiDir ? '±ΔP' : 'ΔP', 'c-orange') +
-                 `<span class="flow-pop-arrow">→</span>` +
-                 flowPopStage('FLOW', pct(pv.flowPct), pv.isBiDir ? '±√ΔP' : '√ΔP', 'c-green') +
-                 `<span class="flow-pop-arrow">→</span>` +
-                 flowPopStage('PV', pv.result.toFixed(2), unit, 'c-gold') +
-                 `</div>`;
-    body.innerHTML = `${grid}<div class="flow-pop-steps">${flowPopBuildSteps(pv, lrv, urv, unit, lfcTxt)}</div>`;
-  }
-
-  function flowPopSyncButton() {
-    ['', 'co'].forEach(prefix => {
-      const btn = document.getElementById(prefix ? 'coFlowPopOpenBtn' : 'flowPopOpenBtn');
-      const lbl = document.getElementById(prefix ? 'coFlowPopOpenLabel' : 'flowPopOpenLabel');
-      if (btn) btn.classList.toggle('open', flowPopupOpen);
-      if (lbl) lbl.textContent = flowPopupOpen ? 'TUTUP ALUR KONVERSI' : 'ALUR KONVERSI FLOW';
-    });
-  }
-
-  function openFlowPopup() {
-    const pop = document.getElementById('flowPopup');
-    if (!pop) return;
-    flowPopupOpen = true;
-    pop.classList.add('show');
-    flowPopSyncButton();
-    flowPopRender();
-  }
-
-  function closeFlowPopup() {
-    const pop = document.getElementById('flowPopup');
-    flowPopupOpen = false;
-    if (pop) pop.classList.remove('show');
-    flowPopSyncButton();
-  }
-
-  function toggleFlowPopup() {
-    vibrate(15);
-    if (flowPopupOpen) closeFlowPopup(); else openFlowPopup();
-  }
-
-  function initFlowPopup() {
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && flowPopupOpen) closeFlowPopup();
-    });
-  }
+  const {
+    flowPopRender, openFlowPopup, closeFlowPopup, toggleFlowPopup,
+    initFlowPopup, isFlowPopupOpen
+  } = popupModule;
 
   /* ====================================================================
-  21a. UI TAMBAHAN: STYLE & PANEL GLOBAL DP (ISO 5167 / EJX-MV)
+  21a. UI TAMBAHAN: STYLE (panel Global DP ISO 5167 / EJX-MV ada di global-dp-ui.js)
   ==================================================================== */
   function injectStyles() {
     const st = document.createElement('style');
@@ -3156,167 +2728,8 @@ ATURAN SAAT UPGRADE
     document.head.appendChild(st);
   }
 
-  function gdpInputField(id, label, value, placeholder, wrapId, lblId) {
-    const valAttr = value !== undefined && value !== null ? ` value="${escapeHtml(value)}"` : '';
-    const phAttr = placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : '';
-    const wrapAttr = wrapId ? ` id="${wrapId}"` : '';
-    const lblAttr = lblId ? ` id="${lblId}"` : '';
-    return `<div class="gdp-fld"${wrapAttr}>` +
-           `<label class="gdp-lbl"${lblAttr} for="${id}">${label}</label>` +
-           `<input type="text" id="${id}" class="gdp-inp"${valAttr}${phAttr} lang="en" inputmode="decimal">` +
-           `</div>`;
-  }
-
-  function gdpSelectField(id, label, optionsHtml, extraStyle) {
-    const styleAttr = extraStyle ? ` style="${extraStyle}"` : '';
-    return `<div class="gdp-fld"${styleAttr}>` +
-           `<label class="gdp-lbl" for="${id}">${label}</label>` +
-           `<select id="${id}" class="gdp-sel">${optionsHtml}</select>` +
-           `</div>`;
-  }
-
-  function gdpOptions(pairs) {
-    return pairs.map(([val, lbl]) => `<option value="${escapeHtml(val)}">${escapeHtml(lbl)}</option>`).join('');
-  }
-
-  // Menyuntikkan parameter tambahan EJX910A & Panel Global ISO 5167 / Rosemount
-  function initGlobalDpUi() {
-    const ejxContent = calc$('ejxFixedContent');
-    if (ejxContent && !calc$('ejxPBase')) {
-      const ext = document.createElement('div');
-      ext.className = 'gdp-grid2';
-      ext.style.marginTop = '8px';
-      ext.innerHTML =
-        gdpInputField('ejxPBase', 'Base P (bar·a)', '1.01325') +
-        gdpInputField('ejxZBase', 'Base Z (Zb)', '1') +
-        gdpSelectField('ejxPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
-        gdpSelectField('ejxAdvComp', 'Y &amp; Fa / PR-EOS', gdpOptions([['off', 'OFF (Basic EJX)'], ['on', 'ON (ISO Y·Fa + EOS)']]));
-      ejxContent.appendChild(ext);
-      ['ejxPBase', 'ejxZBase'].forEach(id => {
-        const el = calc$(id);
-        if (!el) return;
-        el.addEventListener('input', () => {
-          calcSanitizeInput(el);
-          calcOnParamChange();
-          calcSaveStateDebounced();
-        });
-      });
-      ['ejxPressType', 'ejxAdvComp'].forEach(id => {
-        const el = calc$(id);
-        if (!el) return;
-        el.addEventListener('change', () => {
-          calcOnParamChange();
-          calcSaveStateDebounced();
-        });
-      });
-    }
-    
-    const ca = calc$('ca');
-    if (ca && !calc$('gDpStdBox')) {
-      const elemOpts = gdpOptions(Object.entries(DP_ELEMENTS).map(([k, v]) => [k, v.label]));
-      const matOpts = gdpOptions(Object.entries(PIPE_MATERIALS).map(([k, v]) => [k, v.label]));
-      const fluidOpts = gdpOptions(Object.entries(FLUID_LIBRARY).map(([k, v]) => [k, v.label]));
-      const box = document.createElement('div');
-      box.id = 'gDpStdBox';
-      box.className = 'gdp-box';
-      box.style.display = 'none';
-      box.innerHTML =
-        `<div class="gdp-head">` +
-          `<div class="gdp-head-text">` +
-            `<div class="gdp-head-title">Global DP Standard</div>` +
-            `<div class="gdp-head-std">ISO 5167 / 3051SMV / EJX</div>` +
-            `<div class="gdp-head-tags">` +
-              `<span class="gdp-tag">Cd(ReD)</span>` +
-              `<span class="gdp-tag">Gas Exp Y</span>` +
-              `<span class="gdp-tag">Thermal Fa</span>` +
-              `<span class="gdp-tag">Real-Gas EOS</span>` +
-            `</div>` +
-          `</div>` +
-          `<div class="gdp-head-switch">` +
-            `<input type="hidden" id="gDpStdMode" value="off">` +
-            `<button type="button" id="gDpStdToggle" class="calc-toggle-mini calc-toggle-off" onclick="toggleGlobalDpStd()">` +
-              `<span class="calc-toggle-track-mini"></span>` +
-              `<span id="gDpStdToggleLabel" class="toggle-status-txt">OFF</span>` +
-            `</button>` +
-          `</div>` +
-        `</div>` +
-        `<div id="gDpStdContent" style="display:none;">` +
-          `<div class="gdp-grid2">` +
-            gdpSelectField('gDpOutType', 'Calc Output Mode', gdpOptions([
-              ['ratio', 'Ratio Comp (LRV–URV)'], ['kgh', 'Mass Flow (kg/h)'], ['th', 'Mass Flow (t/h)'],
-              ['lbh', 'Mass Flow (lb/h)'], ['nm3h', 'Normal Vol (Nm³/h)'], ['sm3h', 'Standard Vol (Sm³/h)'],
-              ['scfm', 'Standard Vol (SCFM)'], ['m3h', 'Actual Vol (m³/h)'], ['gpm', 'Actual Vol (GPM)']
-            ])) +
-            gdpSelectField('gDpPressType', 'Static P Type', gdpOptions([['gauge', 'Gauge (+Patm)'], ['abs', 'Absolute (bar·a)']])) +
-          `</div>` +
-          gdpSelectField('gDpElement', 'Primary Element (ISO 5167 / ASME)', elemOpts, 'margin-top:8px;') +
-          `<div class="gdp-grid3">` +
-            gdpInputField('gDpPipeD', 'Pipe D (mm)', '102.26') +
-            gdpInputField('gDpBoreD', 'Bore d (mm)', '50', null, 'gDpBoreWrap', 'gDpBoreLbl') +
-            gdpInputField('gDpCdOverride', 'Cd / K (Auto)', null, 'Auto ISO') +
-          `</div>` +
-          `<div class="gdp-grid3">` +
-            gdpSelectField('gDpPipeMat', 'Pipe Material', matOpts) +
-            gdpSelectField('gDpPlateMat', 'Element Mat.', matOpts) +
-            gdpInputField('gDpRefTemp', 'Ref T (°C)', '20') +
-          `</div>` +
-          `<div class="gdp-grid2">` +
-            gdpSelectField('gDpFluid', 'Fluid Library', fluidOpts) +
-            gdpSelectField('gDpEosMode', 'Z &amp; Density Model', gdpOptions([['manual', 'Manual Z / Design'], ['pr_eos', 'Peng-Robinson EOS'], ['if97', 'IAPWS-IF97 (Steam)']])) +
-          `</div>` +
-          `<div class="gdp-grid3">` +
-            gdpInputField('gDpMw', 'Mw (g/mol)', '28.9647') +
-            gdpInputField('gDpKappa', 'κ (Cp/Cv)', '1.40') +
-            gdpInputField('gDpMu', 'Visc. μ (cP)', '0.0185') +
-          `</div>` +
-          `<div class="gdp-grid3" id="gDpEosRow" style="display:none;">` +
-            gdpInputField('gDpTc', 'Tc (K)', '132.53') +
-            gdpInputField('gDpPc', 'Pc (bar a)', '37.86') +
-            gdpInputField('gDpOmega', 'Acentric ω', '0.0335') +
-          `</div>` +
-          `<div class="gdp-grid3" id="gDpBaseRow">` +
-            gdpInputField('gDpPBase', 'Base P (bar a)', '1.01325') +
-            gdpInputField('gDpTBase', 'Base T (°C)', '0') +
-            gdpInputField('gDpZBase', 'Base Zb', '1') +
-          `</div>` +
-          `<div class="gdp-grid2">` +
-            gdpSelectField('gDpExpOn', 'Gas Exp. Factor Y', gdpOptions([['on', 'ON (ISO 5167)'], ['off', 'OFF (Y = 1)']])) +
-            gdpSelectField('gDpFaOn', 'Thermal Exp. Fa', gdpOptions([['on', 'ON (ASME/ISO)'], ['off', 'OFF (Fa = 1)']])) +
-          `</div>` +
-          `<div class="gdp-grid2">` +
-            gdpSelectField('gDpLfcMode', 'Low Flow Cutoff Mode', gdpOptions([['zero', 'Zero Drop (Rosemount/EJX)'], ['linear', 'Linear Ramp (Yokogawa)']])) +
-            gdpSelectField('gDpVcfMode', 'Liquid Thermal VCF', gdpOptions([['api', 'API MPMS 11.1 (Exp)'], ['linear', 'Linear 1/(1+βΔT)']])) +
-          `</div>` +
-          `<div id="gDpDiagBox" class="gdp-diag"></div>` +
-        `</div>`;
-      ca.appendChild(box);
-      
-      if (calc$('gDpPipeMat')) calc$('gDpPipeMat').value = 'cs';
-      if (calc$('gDpPlateMat')) calc$('gDpPlateMat').value = 'ss316';
-      
-      const numIds = ['gDpPipeD', 'gDpBoreD', 'gDpCdOverride', 'gDpRefTemp', 'gDpMw', 'gDpKappa', 'gDpMu', 'gDpTc', 'gDpPc', 'gDpOmega', 'gDpPBase', 'gDpTBase', 'gDpZBase'];
-      numIds.forEach(id => {
-        const el = calc$(id);
-        if (!el) return;
-        el.addEventListener('input', () => {
-          calcSanitizeInput(el);
-          onGlobalDpParamChange();
-        });
-      });
-      
-      calc$('gDpOutType')?.addEventListener('change', onGlobalDpOutTypeChange);
-      
-      const selIds = ['gDpPressType', 'gDpElement', 'gDpPipeMat', 'gDpPlateMat', 'gDpEosMode', 'gDpExpOn', 'gDpFaOn', 'gDpLfcMode', 'gDpVcfMode'];
-      selIds.forEach(id => {
-        const el = calc$(id);
-        if (!el) return;
-        el.addEventListener('change', onGlobalDpParamChange);
-      });
-      
-      const flSel = calc$('gDpFluid');
-      if (flSel) flSel.addEventListener('change', () => onGlobalDpFluidChange(false));
-    }
-  }
+  // Pembuat UI panel Global DP Standard & ekstensi EJX-MV (gdpInputField, gdpSelectField,
+  // gdpOptions, initGlobalDpUi) pindah ke global-dp-ui.js. Dipanggil di INIT lewat GlobalDpUi.init(deps).
 
   /* ====================================================================
   21b. UI TAMBAHAN LANJUTAN (HUD, stepper mA, tombol copy/sync, switch flow)
@@ -3721,7 +3134,14 @@ ATURAN SAAT UPGRADE
   exposePublicApi();
   bindGlobalEvents();
   injectStyles();
-  initGlobalDpUi(); // harus sebelum initCalculator() agar elemen tersuntik dimuat dari localStorage
+  // Harus sebelum initCalculator(): calcLoadState() membaca localStorage dan mengisi field Global DP / EJX,
+  // jadi elemennya harus sudah terbentuk (dibuat oleh global-dp-ui.js).
+  GDPUI.init({
+    calc$, escapeHtml, calcSanitizeInput,
+    calcOnParamChange, calcSaveStateDebounced,
+    onGlobalDpParamChange, onGlobalDpOutTypeChange, onGlobalDpFluidChange,
+    DP_ELEMENTS, PIPE_MATERIALS, FLUID_LIBRARY
+  });
   initStickyHud();
   initMaStepper();
   initMaUndo();
