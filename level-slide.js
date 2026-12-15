@@ -22,8 +22,11 @@
     .lvl-handle.typing { opacity:0; pointer-events:none; }
     .lvl-handle svg { flex:none; animation:lvlNudge 1.3s ease-in-out 3; }
     @keyframes lvlNudge { 0%,100% { transform:translateX(0); } 50% { transform:translateX(-3px); } }
-    .lvl-panel { position:fixed; top:0; right:0; bottom:0; width:100%; max-width:960px; z-index:9980; display:flex; flex-direction:column;
-        background:#070a10; box-shadow:-12px 0 40px rgba(0,0,0,.55); transform:translateX(105%); visibility:hidden;
+    /* Elemen melayang milik Signal Converter (bubble Install App, popup tema/flow) dikunci di halaman utama:
+       saat panel terbuka disembunyikan & tidak bisa disentuh, muncul lagi persis di tempatnya setelah ditutup. */
+    body.lvl-open .pwa-install-bubble, body.lvl-open .theme-popup, body.lvl-open .flow-popup { visibility:hidden !important; pointer-events:none !important; }
+    .lvl-panel { position:fixed; top:0; right:0; bottom:0; width:100%; max-width:960px; z-index:10010; overscroll-behavior:contain; display:flex; flex-direction:column;
+        background:var(--bg,#0c0d10); box-shadow:-12px 0 40px rgba(0,0,0,.55); transform:translateX(105%); visibility:hidden;
         transition:transform .32s cubic-bezier(.22,1,.36,1), visibility 0s linear .32s; }
     .lvl-panel.show { transform:translateX(0); visibility:visible; transition:transform .32s cubic-bezier(.22,1,.36,1); }
     .lvl-bar { display:flex; align-items:center; gap:10px; padding:calc(8px + env(safe-area-inset-top)) 12px 8px;
@@ -35,12 +38,13 @@
     .lvl-seg button { padding:8px 6px; border:0; border-radius:999px; background:transparent; color:var(--text3,#969da8);
         font:800 11px/1 system-ui,sans-serif; letter-spacing:1px; text-transform:uppercase; cursor:pointer; }
     .lvl-seg button[aria-pressed="true"] { background:var(--gold,#c9a830); color:var(--active-text,#0b0c0e); }
-    .lvl-frame { flex:1; width:100%; border:0; background:#070a10; }
+    .lvl-frame { flex:1; width:100%; border:0; background:var(--bg,#0c0d10); }
     .lvl-frame[hidden] { display:none; }
     @media (prefers-reduced-motion:reduce) { .lvl-handle svg { animation:none; } .lvl-panel, .lvl-panel.show { transition:none; } }
     @media print { .lvl-handle, .lvl-panel { display:none !important; } }
     `;
 
+    const LEFT = 'M15 5l-7 7 7 7', RIGHT = 'M9 5l7 7-7 7';
     const chevron = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
     const style = document.createElement('style');
@@ -52,13 +56,13 @@
     handle.className = 'lvl-handle';
     handle.setAttribute('aria-label', 'Buka alat Level dan Displacer');
     handle.title = 'Level / Displacer';
-    handle.innerHTML = chevron('M15 5l-7 7 7 7');
+    handle.innerHTML = chevron(LEFT);
 
     const panel = document.createElement('aside');
     panel.className = 'lvl-panel';
     panel.setAttribute('aria-label', 'Level dan Displacer');
     panel.innerHTML =
-        '<div class="lvl-bar"><button type="button" class="lvl-back" aria-label="Kembali">' + chevron('M9 5l7 7-7 7') +
+        '<div class="lvl-bar"><button type="button" class="lvl-back" aria-label="Kembali">' + chevron(RIGHT) +
         '</button><div class="lvl-seg">' +
         Object.keys(TOOLS).map(k => `<button type="button" data-tool="${k}" aria-pressed="false">${TOOLS[k].label}</button>`).join('') +
         '</div></div>';
@@ -86,6 +90,11 @@
         }
         Object.keys(frames).forEach(k => { frames[k].hidden = k !== key; });
         tabs.forEach(t => t.setAttribute('aria-pressed', String(t.dataset.tool === key)));
+        // Di Displacer (halaman terakhir) panah otomatis menghadap kiri = kembali ke Level.
+        // Di Level panah menghadap kanan = tutup panel, kembali ke halaman utama.
+        const atEnd = key !== Object.keys(TOOLS)[0];
+        back.innerHTML = chevron(atEnd ? LEFT : RIGHT);
+        back.setAttribute('aria-label', atEnd ? 'Kembali ke Level' : 'Kembali ke halaman utama');
         try { localStorage.setItem(STORE, key); } catch (e) {}
     }
     tabs.forEach(t => t.addEventListener('click', () => select(t.dataset.tool)));
@@ -99,6 +108,7 @@
         panel.classList.add('show');
         prevOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
+        document.body.classList.add('lvl-open');
         handle.style.display = 'none';
     }
 
@@ -106,6 +116,7 @@
         if (!isOpen()) return;
         panel.classList.remove('show');
         document.body.style.overflow = prevOverflow;
+        document.body.classList.remove('lvl-open');
         handle.style.display = '';
         handle.focus({ preventScroll: true });
     }
@@ -125,14 +136,19 @@
     if (history.state && history.state.lvlSlide) history.replaceState(null, '');
 
     handle.addEventListener('click', open);
-    back.addEventListener('click', close);
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    // Kembali selangkah: Displacer -> Level, Level -> tutup panel.
+    function goBack() {
+        const keys = Object.keys(TOOLS), i = keys.indexOf(current);
+        if (i > 0) select(keys[i - 1]); else close();
+    }
+    back.addEventListener('click', goBack);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') goBack(); });
     window.addEventListener('message', e => {
         const fromTool = Object.values(frames).some(f => e.source === f.contentWindow);
-        if (fromTool && e.data === 'lvl-close') close();
+        if (fromTool && e.data === 'lvl-close') goBack();
     });
 
-    // Geser: tarik tab ke kiri untuk buka, geser header ke kanan untuk tutup.
+    // Geser: tarik tab ke kiri untuk buka, geser ke kanan untuk kembali selangkah.
     function swipe(el, dir, action) {
         let x = 0, y = 0;
         el.addEventListener('touchstart', e => { x = e.touches[0].clientX; y = e.touches[0].clientY; }, { passive: true });
@@ -142,7 +158,7 @@
         }, { passive: true });
     }
     swipe(handle, -1, open);
-    swipe(bar, 1, close);
+    swipe(bar, 1, goBack);
 
     // Agar tidak mengganggu: meredup saat scroll, sembunyi saat sedang mengetik.
     let dimTimer;
