@@ -1,0 +1,157 @@
+// level-slide.js - Panel geser kanan: Level Compensation (level.html) & Displacer (displacer.html)
+// Berdiri sendiri: tidak bergantung pada script.js. Tiap alat dimuat di iframe agar
+// id/fungsi-nya (dpVal, setMode, calc, ...) tidak bentrok dengan aplikasi utama.
+(function () {
+    'use strict';
+
+    const TOOLS = {
+        level:     { label: 'Level',     src: './level.html',     title: 'Level Compensation' },
+        displacer: { label: 'Displacer', src: './displacer.html', title: 'Displacer Correction' }
+    };
+    const STORE = 'slide_tool';
+
+    // Tab panah sengaja ramping (16px) agar pas di tepi layar dan tidak menutupi kartu.
+    const css = `
+    .lvl-handle { position:fixed; right:0; top:50%; transform:translateY(-50%); z-index:9960; width:16px; height:72px; padding:0;
+        display:flex; align-items:center; justify-content:center; cursor:pointer; touch-action:pan-y;
+        background:var(--surface-alt,#21252e); color:var(--gold,#c9a830); border:1px solid var(--gold,#c9a830); border-right:none;
+        border-radius:12px 0 0 12px; box-shadow:-2px 2px 10px rgba(0,0,0,.3); opacity:.9; transition:opacity .25s, width .2s; }
+    .lvl-handle::before { content:""; position:absolute; top:-6px; bottom:-6px; left:-8px; right:0; }
+    .lvl-handle:hover, .lvl-handle:focus-visible { width:22px; opacity:1; }
+    .lvl-handle.dim { opacity:.25; }
+    .lvl-handle.typing { opacity:0; pointer-events:none; }
+    .lvl-handle svg { flex:none; animation:lvlNudge 1.3s ease-in-out 3; }
+    @keyframes lvlNudge { 0%,100% { transform:translateX(0); } 50% { transform:translateX(-3px); } }
+    .lvl-panel { position:fixed; top:0; right:0; bottom:0; width:100%; max-width:960px; z-index:9980; display:flex; flex-direction:column;
+        background:#070a10; box-shadow:-12px 0 40px rgba(0,0,0,.55); transform:translateX(105%); visibility:hidden;
+        transition:transform .32s cubic-bezier(.22,1,.36,1), visibility 0s linear .32s; }
+    .lvl-panel.show { transform:translateX(0); visibility:visible; transition:transform .32s cubic-bezier(.22,1,.36,1); }
+    .lvl-bar { display:flex; align-items:center; gap:10px; padding:calc(8px + env(safe-area-inset-top)) 12px 8px;
+        background:var(--card,#15171c); border-bottom:1px solid var(--border2,#2e333d); touch-action:pan-y; }
+    .lvl-back { flex:none; width:34px; height:34px; display:flex; align-items:center; justify-content:center; cursor:pointer;
+        border-radius:50%; background:var(--gold-tint,rgba(201,168,48,.12)); color:var(--gold,#c9a830); border:1px solid var(--gold,#c9a830); }
+    .lvl-seg { flex:1; max-width:360px; display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:999px;
+        background:var(--input,#22252d); border:1px solid var(--border2,#2e333d); }
+    .lvl-seg button { padding:8px 6px; border:0; border-radius:999px; background:transparent; color:var(--text3,#969da8);
+        font:800 11px/1 system-ui,sans-serif; letter-spacing:1px; text-transform:uppercase; cursor:pointer; }
+    .lvl-seg button[aria-pressed="true"] { background:var(--gold,#c9a830); color:var(--active-text,#0b0c0e); }
+    .lvl-frame { flex:1; width:100%; border:0; background:#070a10; }
+    .lvl-frame[hidden] { display:none; }
+    @media (prefers-reduced-motion:reduce) { .lvl-handle svg { animation:none; } .lvl-panel, .lvl-panel.show { transition:none; } }
+    @media print { .lvl-handle, .lvl-panel { display:none !important; } }
+    `;
+
+    const chevron = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
+
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'lvl-handle';
+    handle.setAttribute('aria-label', 'Buka alat Level dan Displacer');
+    handle.title = 'Level / Displacer';
+    handle.innerHTML = chevron('M15 5l-7 7 7 7');
+
+    const panel = document.createElement('aside');
+    panel.className = 'lvl-panel';
+    panel.setAttribute('aria-label', 'Level dan Displacer');
+    panel.innerHTML =
+        '<div class="lvl-bar"><button type="button" class="lvl-back" aria-label="Kembali">' + chevron('M9 5l7 7-7 7') +
+        '</button><div class="lvl-seg">' +
+        Object.keys(TOOLS).map(k => `<button type="button" data-tool="${k}" aria-pressed="false">${TOOLS[k].label}</button>`).join('') +
+        '</div></div>';
+
+    document.body.append(handle, panel);
+
+    const bar = panel.querySelector('.lvl-bar');
+    const back = panel.querySelector('.lvl-back');
+    const tabs = panel.querySelectorAll('.lvl-seg button');
+    const frames = {};
+    let current = 'level';
+    try { if (TOOLS[localStorage.getItem(STORE)]) current = localStorage.getItem(STORE); } catch (e) {}
+
+    // Tiap alat dimuat saat pertama dipilih, lalu tetap hidup (isian tersimpan).
+    function select(key) {
+        current = key;
+        if (!frames[key]) {
+            const f = document.createElement('iframe');
+            f.className = 'lvl-frame';
+            f.dataset.tool = key;
+            f.title = TOOLS[key].title;
+            f.src = TOOLS[key].src;
+            panel.appendChild(f);
+            frames[key] = f;
+        }
+        Object.keys(frames).forEach(k => { frames[k].hidden = k !== key; });
+        tabs.forEach(t => t.setAttribute('aria-pressed', String(t.dataset.tool === key)));
+        try { localStorage.setItem(STORE, key); } catch (e) {}
+    }
+    tabs.forEach(t => t.addEventListener('click', () => select(t.dataset.tool)));
+    let prevOverflow = '';
+
+    const isOpen = () => panel.classList.contains('show');
+
+    function show() {
+        if (isOpen()) return;
+        select(current);
+        panel.classList.add('show');
+        prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        handle.style.display = 'none';
+    }
+
+    function hide() {
+        if (!isOpen()) return;
+        panel.classList.remove('show');
+        document.body.style.overflow = prevOverflow;
+        handle.style.display = '';
+        handle.focus({ preventScroll: true });
+    }
+
+    // History: tombol Back Android menutup panel, bukan keluar dari aplikasi.
+    function open() {
+        if (isOpen()) return;
+        if (!(history.state && history.state.lvlSlide)) history.pushState({ lvlSlide: true }, '');
+        show();
+    }
+    function close() {
+        if (!isOpen()) return;
+        if (history.state && history.state.lvlSlide) history.back();
+        else hide();
+    }
+    window.addEventListener('popstate', e => (e.state && e.state.lvlSlide ? show() : hide()));
+    if (history.state && history.state.lvlSlide) history.replaceState(null, '');
+
+    handle.addEventListener('click', open);
+    back.addEventListener('click', close);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    window.addEventListener('message', e => {
+        const fromTool = Object.values(frames).some(f => e.source === f.contentWindow);
+        if (fromTool && e.data === 'lvl-close') close();
+    });
+
+    // Geser: tarik tab ke kiri untuk buka, geser header ke kanan untuk tutup.
+    function swipe(el, dir, action) {
+        let x = 0, y = 0;
+        el.addEventListener('touchstart', e => { x = e.touches[0].clientX; y = e.touches[0].clientY; }, { passive: true });
+        el.addEventListener('touchend', e => {
+            const dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
+            if (dx * dir > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) action();
+        }, { passive: true });
+    }
+    swipe(handle, -1, open);
+    swipe(bar, 1, close);
+
+    // Agar tidak mengganggu: meredup saat scroll, sembunyi saat sedang mengetik.
+    let dimTimer;
+    window.addEventListener('scroll', () => {
+        handle.classList.add('dim');
+        clearTimeout(dimTimer);
+        dimTimer = setTimeout(() => handle.classList.remove('dim'), 700);
+    }, { passive: true });
+    const isField = el => !!el && el.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select');
+    document.addEventListener('focusin', e => handle.classList.toggle('typing', isField(e.target)));
+    document.addEventListener('focusout', () => handle.classList.remove('typing'));
+})();

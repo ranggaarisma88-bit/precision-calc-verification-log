@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E&I - DISPLACER CORRECTION v2.3</title>
+    <link rel="icon" type="image/svg+xml" href="logo.svg">
+    <meta name="theme-color" content="#080808">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Displacer Calc">
+    <link rel="apple-touch-icon" href="logo.svg">
+    <style>
+        :root {
+            --bg: #050608;
+            --card: #101216;
+            --panel: #161920;
+            --gold: #d4af37;
+            --gold-glow: rgba(212, 175, 55, 0.22);
+            --green: #00e676;
+            --blue: #00d4ff;
+            --red: #ff453a;
+            --orange: #ff9f0a;
+            --yellow: #ffd60a;
+            --input: #0c0e12;
+            --border: #262b34;
+            --muted: #98a2b3;
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin:0; padding:0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: radial-gradient(circle at top, #12151d 0%, #000 70%);
+            color: #f2f4f7;
+            padding: 10px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+        }
+        .container {
+            background: var(--card);
+            width: 100%;
+            max-width: 480px;
+            border-radius: 26px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(255,255,255,0.06);
+            overflow: hidden;
+            align-self: flex-start;
+        }
+
+        .top-bar {
+            background: linear-gradient(180deg, #07080b 0%, #0d1016 100%);
+            padding: 20px 18px 18px;
+            text-align: center;
+            border-bottom: 1.5px solid rgba(212, 175, 55, 0.65);
+        }
+        .brand { font-size: 15.5px; font-weight: 900; letter-spacing: 3px; color: #fff; text-transform: uppercase; }
+        .sub { color: var(--gold); font-size: 9.5px; margin-top: 3px; font-weight: 700; letter-spacing: 3.5px; }
+        .badges { margin-top: 10px; display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
+        .badge {
+            color: #d0d5dd; font-size: 8.5px; font-weight: 800; letter-spacing: 0.8px;
+            border: 1px solid rgba(212,175,55,0.45); background: rgba(212,175,55,0.06);
+            padding: 3px 10px; border-radius: 999px;
+        }
+        .badge.active { background: var(--gold); color: #000; border-color: var(--gold); }
+
+        .content { padding: 16px; }
+
+        /* Segmented Mode Switcher */
+        .mode-tabs {
+            display: flex; gap: 4px; padding: 4px;
+            background: #090b0f; border: 1px solid var(--border);
+            border-radius: 13px; margin-bottom: 14px;
+        }
+        .tab {
+            flex: 1; padding: 10px 6px; border-radius: 9px; border: 1px solid transparent;
+            background: transparent; color: #7f8999; font-size: 10px; font-weight: 800;
+            text-align: center; cursor: pointer; text-transform: uppercase; letter-spacing: 1px;
+            transition: all 0.22s ease;
+        }
+        .tab.active {
+            background: linear-gradient(180deg, #e0bd4c 0%, #c69f28 100%);
+            color: #000; box-shadow: 0 4px 14px rgba(212,175,55,0.28);
+        }
+
+        .section-title {
+            font-size: 9px; font-weight: 800; color: var(--gold);
+            margin: 16px 0 9px; padding-bottom: 4px;
+            text-transform: uppercase; letter-spacing: 1.8px;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .section-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(212,175,55,0.5), transparent); }
+
+        .ui-card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 12px;
+            margin-bottom: 10px;
+        }
+
+        .row { display: flex; gap: 8px; margin-bottom: 8px; align-items: flex-end; }
+        .row:last-child { margin-bottom: 0; }
+        .col { flex: 1; text-align: center; min-width: 0; }
+        label {
+            font-size: 8px; color: var(--muted); text-transform: uppercase;
+            display: block; margin-bottom: 5px; letter-spacing: 0.8px;
+            font-weight: 700; text-align: center;
+        }
+        label .tag { font-size: 7px; color: #cbd5e1; opacity: 0.8; }
+
+        input, select {
+            width: 100%; height: 42px; padding: 0 8px; border-radius: 10px;
+            font-size: 13.5px; font-weight: 600; text-align: center;
+            background: var(--input); color: #fff; border: 1px solid var(--border);
+            outline: none; font-family: 'Consolas', 'SFMono-Regular', monospace;
+            font-variant-numeric: tabular-nums;
+            transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+        }
+        select {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            font-size: 12px; font-weight: 600; text-align-last: center; cursor: pointer;
+        }
+        input:focus, select:focus {
+            border-color: var(--gold);
+            box-shadow: 0 0 0 2.5px rgba(212,175,55,0.18);
+        }
+        input:disabled, input.auto-locked {
+            opacity: 0.88; background: #0e1720;
+            border-color: #1f4b66 !important; color: var(--blue); cursor: not-allowed;
+        }
+        input.err { border-color: var(--red) !important; box-shadow: 0 0 0 2px rgba(255,69,58,0.2); animation: shake 0.3s; }
+        input::placeholder { color: #4e5664; }
+        @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-4px)} 75%{transform:translateX(4px)} }
+
+        .fluid-lower label { color: #64a5ff; }
+        .fluid-upper label { color: #ffa726; }
+        .fluid-lower input, .fluid-lower select { border-color: #21375c; }
+        .fluid-upper input, .fluid-upper select { border-color: #4a3419; }
+        .fluid-lower input:focus, .fluid-lower select:focus { border-color: #4488ff; box-shadow: 0 0 0 2.5px rgba(68,136,255,0.2); }
+        .fluid-upper input:focus, .fluid-upper select:focus { border-color: #ff9500; box-shadow: 0 0 0 2.5px rgba(255,149,0,0.2); }
+
+        .btn-sync {
+            height: 42px; padding: 0 11px; background: #181c24; border: 1px solid #353c48;
+            border-radius: 10px; color: var(--gold); font-size: 9px; font-weight: 800;
+            text-transform: uppercase; cursor: pointer; white-space: nowrap; letter-spacing: 0.5px;
+            display: inline-flex; align-items: center; gap: 5px; transition: all 0.2s;
+        }
+        .btn-sync:hover { border-color: var(--gold); background: #1e232e; }
+        .btn-sync:active { transform: scale(0.96); }
+
+        /* P&T Compensation Panel */
+        .pt-box {
+            background: #0d1219; border: 1px solid #1e2e40;
+            border-radius: 14px; padding: 12px; margin-bottom: 10px; display: none;
+        }
+        .pt-box.open { display: block; animation: fadeIn 0.2s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+        .pt-note { font-size: 9px; color: #8cb8d8; text-align: center; margin-top: 8px; line-height: 1.45; }
+
+        .vessel-wrap { margin: 4px 0 8px; display: flex; justify-content: center; }
+        .vessel-svg { width: 100%; max-width: 285px; height: auto; }
+
+        /* Field Input & NAMUR - Presisi Modern */
+        .sim-box {
+            background: linear-gradient(180deg, #0d1015 0%, #090b0f 100%);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 12px 10px;
+            margin-bottom: 10px;
+            position: relative;
+            transition: border-color 0.25s, box-shadow 0.25s;
+        }
+        .sim-box.is-locked {
+            border-color: rgba(212, 175, 55, 0.55);
+            box-shadow: 0 0 18px rgba(212, 175, 55, 0.08);
+        }
+        .sim-lock-banner {
+            display: none; font-size: 7.5px; font-weight: 800; letter-spacing: 1.2px;
+            color: var(--gold); text-align: center; margin-bottom: 8px;
+            background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25);
+            border-radius: 6px; padding: 3px 6px;
+        }
+        .sim-box.is-locked .sim-lock-banner { display: block; }
+
+        .sim-grid {
+            display: grid;
+            grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr) 44px;
+            gap: 7px;
+            align-items: end;
+        }
+        .sim-col { display: flex; flex-direction: column; min-width: 0; }
+        .sim-col label {
+            font-size: 7.5px; color: var(--muted); height: 12px; line-height: 12px;
+            margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            letter-spacing: 0.7px; text-align: center;
+        }
+
+        .namur-pill {
+            height: 44px; background: #13171f; border: 1px solid #262c36;
+            border-radius: 11px; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 4px;
+        }
+        .sim-led { width: 10px; height: 10px; border-radius: 50%; transition: all 0.3s; }
+        .sim-led.normal { background: var(--green); box-shadow: 0 0 10px rgba(0,230,118,0.65); }
+        .sim-led.low { background: var(--yellow); box-shadow: 0 0 10px rgba(255,214,10,0.65); }
+        .sim-led.high { background: var(--orange); box-shadow: 0 0 10px rgba(255,159,10,0.65); }
+        .sim-led.fault { background: var(--red); box-shadow: 0 0 14px rgba(255,69,58,0.85); animation: ledBlink 0.55s infinite; }
+        .namur-txt { font-size: 7.5px; font-weight: 800; color: #cbd5e1; letter-spacing: 0.5px; font-family: 'Consolas', monospace; }
+        @keyframes ledBlink { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.25;transform:scale(0.75)} }
+
+        /* Split-unit input container: angka 100% center & presisi */
+        .sim-input-wrap {
+            display: flex; align-items: stretch; height: 44px;
+            background: #0a0d12; border: 1.5px solid #203b4f;
+            border-radius: 11px; overflow: hidden;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .sim-input-wrap:focus-within {
+            border-color: var(--blue);
+            box-shadow: 0 0 0 2.5px rgba(0, 212, 255, 0.18);
+        }
+        .sim-box.is-locked .sim-input-wrap {
+            border-color: #2b271c; background: #0d0d0b;
+        }
+        .sim-input-wrap input {
+            flex: 1; min-width: 0; width: auto; height: 100%;
+            margin: 0; border: none !important; border-radius: 0;
+            background: transparent !important; box-shadow: none !important;
+            font-size: 13.5px; font-weight: 800; color: #fff;
+            padding: 0 4px; text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+        .sim-input-wrap input:disabled { color: #b79c4c; opacity: 0.9; }
+        .sim-unit {
+            display: flex; align-items: center; justify-content: center;
+            min-width: 28px; max-width: 38px; padding: 0 6px;
+            background: rgba(0, 212, 255, 0.08);
+            border-left: 1px solid rgba(0, 212, 255, 0.18);
+            color: var(--blue); font-weight: 800; font-size: 9px;
+            letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            user-select: none;
+        }
+
+        /* Modern SVG Lock Button */
+        .lock-btn {
+            height: 44px; width: 100%;
+            background: linear-gradient(180deg, #1a1f28 0%, #13171f 100%);
+            border: 1px solid #2c3340; border-radius: 11px;
+            color: #98a2b3; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            transition: all 0.22s ease;
+        }
+        .lock-btn:hover { border-color: #475467; color: #fff; }
+        .lock-btn:active { transform: scale(0.94); }
+        .lock-btn.locked {
+            background: linear-gradient(180deg, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.08) 100%);
+            border-color: var(--gold); color: var(--gold);
+            box-shadow: 0 0 14px rgba(212,175,55,0.22);
+        }
+
+        .btn-grid { display: grid; grid-template-columns: repeat(5,1fr); gap: 6px; margin: 10px 0 4px; }
+        .btn-pct {
+            padding: 11px 0; background: #161a22; border: 1px solid #292f3b;
+            border-radius: 10px; font-size: 10.5px; color: #b0b8c4; cursor: pointer;
+            font-weight: 800; font-family: 'Consolas', monospace; transition: all 0.18s;
+        }
+        .btn-pct:hover { border-color: #4b5565; color: #fff; }
+        .btn-pct.active {
+            background: linear-gradient(180deg, #e0bd4c 0%, #c69f28 100%);
+            color: #000; font-weight: 900; border-color: #f3d778;
+            box-shadow: 0 4px 12px rgba(212,175,55,0.32);
+        }
+        .btn-pct:active { transform: scale(0.95); }
+        .btn-pct:disabled { opacity: 0.4; cursor: not-allowed; }
+        .quick-hint { font-size: 8px; color: #758091; text-align: center; margin-bottom: 6px; }
+
+        /* Hero Result Card */
+        .res-box {
+            background: radial-gradient(circle at top, rgba(0,230,118,0.08) 0%, #05070a 75%);
+            border: 1.5px solid rgba(0, 230, 118, 0.7);
+            color: var(--green);
+            font-family: 'Consolas', monospace;
+            font-size: 30px; font-weight: 900;
+            min-height: 88px; border-radius: 16px;
+            text-align: center; width: 100%; margin-top: 6px;
+            display: flex; align-items: center; justify-content: center; flex-direction: column;
+            padding: 12px 14px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+            transition: border-color 0.25s, background 0.25s;
+            font-variant-numeric: tabular-nums;
+        }
+        .res-box.warn {
+            border-color: var(--orange);
+            background: radial-gradient(circle at top, rgba(255,159,10,0.09) 0%, #05070a 75%);
+        }
+        .res-box.fault {
+            border-color: var(--red);
+            background: radial-gradient(circle at top, rgba(255,69,58,0.1) 0%, #05070a 75%);
+        }
+        .res-tag { font-size: 8px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; margin-bottom: 4px; font-family: -apple-system, 'Segoe UI', sans-serif; font-weight: 800; }
+        .unit-large { font-size: 15px; color: var(--gold); margin-left: 6px; font-weight: 700; }
+        .result-sub { font-size: 10px; color: #e2c56b; margin-top: 6px; opacity: 0.95; line-height: 1.45; font-family: -apple-system, 'Segoe UI', sans-serif; font-weight: 600; }
+
+        .action-row { display: flex; gap: 8px; margin-top: 8px; }
+        .btn-action {
+            flex: 1; height: 38px; padding: 0 10px; border-radius: 10px;
+            border: 1px solid #2b313c; background: #141820; color: #cbd5e1;
+            font-size: 9px; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase;
+            cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            transition: all 0.2s;
+        }
+        .btn-action:active { transform: scale(0.97); }
+        .btn-action.primary { border-color: rgba(212,175,55,0.45); color: var(--gold); background: rgba(212,175,55,0.06); }
+        .btn-action.danger { border-color: rgba(255,69,58,0.35); color: #ff736b; background: rgba(255,69,58,0.05); }
+
+        .level-bar { height: 12px; background: #0b0d12; border-radius: 50px; overflow: hidden; border: 1px solid #252b36; margin: 12px 0 4px; }
+        .level-fill { height: 100%; background: linear-gradient(90deg, #4488ff, #00e676); transition: width 0.25s ease; border-radius: 50px; }
+        .level-label { text-align: center; font-size: 9px; color: #98a2b3; margin-bottom: 4px; font-family: 'Consolas', monospace; font-variant-numeric: tabular-nums; }
+
+        .physics-strip { background: #0c0f14; border: 1px solid #1f2b25; border-radius: 12px; padding: 11px 12px; margin: 10px 0; font-size: 9.5px; color: #b0b8c4; line-height: 1.65; }
+        .physics-strip b { color: var(--gold); }
+        .verdict { margin-top: 8px; padding: 7px 8px; border-radius: 7px; font-size: 10px; font-weight: 700; text-align: center; }
+        .verdict.under { background: rgba(255,69,58,0.14); color: #ff736b; border: 1px solid rgba(255,69,58,0.35); }
+        .verdict.over { background: rgba(255,159,10,0.14); color: var(--orange); border: 1px solid rgba(255,159,10,0.35); }
+        .verdict.exact { background: rgba(0,230,118,0.1); color: var(--green); border: 1px solid rgba(0,230,118,0.28); }
+
+        .error-banner { background: rgba(255,69,58,0.12); border: 1px solid var(--red); border-radius: 10px; padding: 10px; margin: 8px 0; font-size: 10px; color: #ff736b; text-align: center; display: none; line-height: 1.5; font-weight: 600; }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10px; background: #0b0d12; border-radius: 12px; overflow: hidden; border: 1px solid #20252f; }
+        th { padding: 9px 2px; background: #12161f; color: #98a2b3; border-bottom: 1.5px solid #232934; font-size: 7.5px; text-transform: uppercase; text-align: center; }
+        td { padding: 9px 2px; border-bottom: 1px solid #171b23; text-align: center; font-family: 'Consolas', monospace; font-size: 10px; font-variant-numeric: tabular-nums; }
+        tr:last-child td { border-bottom: none; }
+        .gold { color: var(--gold); font-weight: 800; }
+        .green { color: var(--green); font-weight: 800; }
+        .red { color: #ff6961; font-weight: 700; }
+        .orange { color: var(--orange); font-weight: 700; }
+        .sat-tag { font-size: 7px; background: rgba(255,159,10,0.2); color: var(--orange); padding: 1px 3px; border-radius: 3px; margin-left: 2px; vertical-align: middle; }
+
+        .formula-box { background: #0b0d12; border: 1px solid #20252f; padding: 12px; border-radius: 12px; margin: 10px 0; font-size: 9px; color: #a0aab8; line-height: 1.85; }
+        .formula-box .f { color: var(--blue); font-family: 'Consolas', monospace; font-size: 9px; display: block; margin: 2px 0 4px 8px; word-break: break-word; }
+        .formula-box b { color: #e2e8f0; }
+
+        .toggle-mini { user-select: none; flex-shrink: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; margin-left: auto; }
+        .toggle-track-mini { width: 30px; height: 16px; background: var(--green); border-radius: 999px; position: relative; transition: background 0.25s; display: inline-block; }
+        .toggle-track-mini::after { content: ''; position: absolute; top: 2px; left: 16px; width: 12px; height: 12px; background: #fff; border-radius: 50%; transition: left 0.25s; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
+        .toggle-off .toggle-track-mini { background: #2d3442; }
+        .toggle-off .toggle-track-mini::after { left: 2px; }
+
+        .sig { text-align: center; padding: 14px 0 6px; border-top: 1px solid #1d212a; margin-top: 10px; }
+        .sig-lic { font-size: 7px; color: #667085; letter-spacing: 3px; }
+        .sig-name { color: var(--gold); font-weight: 900; display: block; letter-spacing: 4px; font-size: 9px; margin-top: 2px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="top-bar">
+        <div class="brand">ELECTRICAL &amp; INSTRUMENT</div>
+        <div class="sub">DEPARTMENT</div>
+        <div class="badges">
+            <span class="badge">DISPLACER CORRECTION</span>
+            <span class="badge active" id="modeBadge">SINGLE FLUID</span>
+        </div>
+    </div>
+
+    <div class="content">
+
+        <div class="mode-tabs">
+            <div class="tab active" id="tabSingle" onclick="setMode('single')">Single Fluid</div>
+            <div class="tab" id="tabIface" onclick="setMode('interface')">Interface Level</div>
+        </div>
+
+        <!-- SINGLE FLUID INPUTS -->
+        <div id="panelSingle">
+            <div class="section-title">Calibration &amp; Process SG</div>
+            <div class="ui-card">
+                <div class="row">
+                    <div class="col"><label>SG Cal <span class="tag">(Design)</span></label><input type="text" inputmode="decimal" id="sgCal" placeholder="1.00" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>SG Actual <span class="tag" id="sgActTag">(Process)</span></label><input type="text" inputmode="decimal" id="sgAct" placeholder="0.85" oninput="debouncedCalc()"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>LRV (4 mA)</label><input type="text" inputmode="decimal" id="lrv" placeholder="0" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>URV (20 mA)</label><input type="text" inputmode="decimal" id="urv" placeholder="100" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>Unit</label><input type="text" id="unit" placeholder="%" oninput="debouncedCalc()"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- INTERFACE LEVEL INPUTS -->
+        <div id="panelInterface" style="display:none;">
+            <div class="section-title">Vessel Interface Diagram</div>
+            <div class="ui-card">
+                <div class="vessel-wrap">
+                    <svg class="vessel-svg" viewBox="0 0 260 195" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <linearGradient id="vesselGrad" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#171b22"/><stop offset="50%" stop-color="#272c37"/><stop offset="100%" stop-color="#101319"/>
+                            </linearGradient>
+                            <linearGradient id="upperGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="rgba(255,159,10,0.45)"/><stop offset="100%" stop-color="rgba(255,159,10,0.12)"/>
+                            </linearGradient>
+                            <linearGradient id="lowerGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="rgba(68,136,255,0.55)"/><stop offset="100%" stop-color="rgba(68,136,255,0.2)"/>
+                            </linearGradient>
+                            <linearGradient id="displacerGrad" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#b8860b"/><stop offset="30%" stop-color="#e0bd4c"/><stop offset="70%" stop-color="#c5a028"/><stop offset="100%" stop-color="#8b6914"/>
+                            </linearGradient>
+                            <linearGradient id="torqueGrad" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#444"/><stop offset="50%" stop-color="#666"/><stop offset="100%" stop-color="#333"/>
+                            </linearGradient>
+                            <filter id="glow"><feGaussianBlur stdDeviation="1.5" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                            <clipPath id="vesselClip">
+                                <rect x="90" y="25" width="80" height="140" rx="10"/>
+                            </clipPath>
+                            <marker id="arrowOrange" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+                                <path d="M0,0 L7,3 L0,6 Z" fill="#ff9f0a"/>
+                            </marker>
+                            <marker id="arrowBlue" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+                                <path d="M0,0 L7,3 L0,6 Z" fill="#5c9eff"/>
+                            </marker>
+                            <marker id="arrowGold" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+                                <path d="M0,0 L7,3 L0,6 Z" fill="#d4af37"/>
+                            </marker>
+                        </defs>
+
+                        <rect x="90" y="25" width="80" height="140" rx="10" fill="url(#vesselGrad)" stroke="#555e6e" stroke-width="2"/>
+
+                        <g clip-path="url(#vesselClip)">
+                            <rect id="upperFluid" x="90" y="25" width="80" height="70" fill="url(#upperGrad)"/>
+                            <rect id="lowerFluid" x="90" y="95" width="80" height="70" fill="url(#lowerGrad)"/>
+                            <line id="ifLine" x1="90" y1="95" x2="170" y2="95" stroke="#fff" stroke-width="2" stroke-dasharray="6,3" filter="url(#glow)"/>
+                        </g>
+
+                        <rect x="120" y="32" width="20" height="126" rx="4" fill="url(#displacerGrad)" stroke="#8b6914" stroke-width="1.5"/>
+
+                        <rect x="126" y="18" width="8" height="16" rx="2" fill="url(#torqueGrad)"/>
+                        <rect x="120" y="9" width="20" height="11" rx="3" fill="#252a34" stroke="#555e6e" stroke-width="1"/>
+                        <line x1="130" y1="20" x2="130" y2="32" stroke="#c5a028" stroke-width="1.5"/>
+                        <text x="130" y="7" font-size="8" fill="#d4af37" font-family="'Segoe UI',sans-serif" font-weight="800" text-anchor="middle">TX</text>
+
+                        <!-- Upper Actual: Lurus horizontal simetris -->
+                        <circle cx="170" cy="50" r="2.2" fill="#ff9f0a"/>
+                        <line x1="170" y1="50" x2="196" y2="50" stroke="#ff9f0a" stroke-width="1.3" marker-end="url(#arrowOrange)"/>
+                        <text x="202" y="47" font-size="8" fill="#ff9f0a" font-family="'Segoe UI',sans-serif" font-weight="700">UPPER ACT</text>
+                        <text x="202" y="59" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgU">1.000</text>
+
+                        <!-- Lower Actual: Lurus horizontal simetris -->
+                        <circle cx="170" cy="140" r="2.2" fill="#5c9eff"/>
+                        <line x1="170" y1="140" x2="196" y2="140" stroke="#5c9eff" stroke-width="1.3" marker-end="url(#arrowBlue)"/>
+                        <text x="202" y="137" font-size="8" fill="#5c9eff" font-family="'Segoe UI',sans-serif" font-weight="700">LOWER ACT</text>
+                        <text x="202" y="149" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgL">1.200</text>
+
+                        <!-- Interface Line Indicator -->
+                        <circle id="ifDot" cx="90" cy="95" r="2.2" fill="#d4af37"/>
+                        <line id="ifArrow" x1="90" y1="95" x2="64" y2="95" stroke="#d4af37" stroke-width="1.3" marker-end="url(#arrowGold)"/>
+                        <text id="svgIfPct" x="58" y="98" font-size="8.5" fill="#d4af37" font-family="'Consolas',monospace" font-weight="800" text-anchor="end">IF 50%</text>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="section-title">Design / Calibration &amp; Operating SG</div>
+            <div class="ui-card">
+                <div class="row">
+                    <div class="col fluid-lower"><label>SG Lower <span class="tag">(Cal)</span></label><input type="text" inputmode="decimal" id="sgLCal" placeholder="1.20" oninput="debouncedCalc()"></div>
+                    <div class="col fluid-upper"><label>SG Upper <span class="tag">(Cal)</span></label><input type="text" inputmode="decimal" id="sgUCal" placeholder="1.00" oninput="debouncedCalc()"></div>
+                </div>
+                <div class="row">
+                    <div class="col fluid-lower"><label>SG Lower <span class="tag" id="sgLActTag">(Act)</span></label><input type="text" inputmode="decimal" id="sgLAct" placeholder="= Cal" oninput="debouncedCalc()"></div>
+                    <div class="col fluid-upper"><label>SG Upper <span class="tag" id="sgUActTag">(Act)</span></label><input type="text" inputmode="decimal" id="sgUAct" placeholder="= Cal" oninput="debouncedCalc()"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>LRV (4 mA)</label><input type="text" inputmode="decimal" id="ifLrv" placeholder="0" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>URV (20 mA)</label><input type="text" inputmode="decimal" id="ifUrv" placeholder="180" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>Unit</label><input type="text" id="ifUnit" placeholder="cm" oninput="debouncedCalc()"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- P & T COMPENSATION TOGGLE -->
+        <div class="section-title">P &amp; T Compensation
+            <label class="toggle-mini toggle-off" id="ptToggle" onclick="togglePT()">
+                <span class="toggle-track-mini"></span>
+                <span style="font-size:7.5px;color:var(--muted);letter-spacing:1px" id="ptToggleLabel">OFF</span>
+            </label>
+        </div>
+        <div class="pt-box" id="ptBox">
+            <div class="row">
+                <div class="col"><label>T Cal (°C)</label><input type="text" inputmode="decimal" id="tCal" placeholder="20" oninput="debouncedCalc()"></div>
+                <div class="col"><label>T Op (°C)</label><input type="text" inputmode="decimal" id="tOp" placeholder="132" oninput="debouncedCalc()"></div>
+                <div class="col"><label>P Op (bar)</label><input type="text" inputmode="decimal" id="pOp" placeholder="52" oninput="debouncedCalc()"></div>
+            </div>
+
+            <div id="ptFluidSingleWrap">
+                <div class="row">
+                    <div class="col">
+                        <label>Fluid Type (Single)</label>
+                        <select id="ptFluidSingle" onchange="onFluidChange()">
+                            <option value="water">Water / Air</option>
+                            <option value="glycerine">Glycerine</option>
+                            <option value="oil">Oil / Hydrocarbon (β 0.0008)</option>
+                            <option value="brine">Brine / Salt Water (β 0.00035)</option>
+                            <option value="custom">Custom β (/°C)</option>
+                        </select>
+                    </div>
+                    <div class="col" id="betaSingleCol" style="display:none;max-width:120px;">
+                        <label>β (/°C)</label>
+                        <input type="text" inputmode="decimal" id="betaSingle" placeholder="0.0005" oninput="debouncedCalc()">
+                    </div>
+                </div>
+            </div>
+
+            <div id="ptFluidIfaceWrap" style="display:none;">
+                <div class="row">
+                    <div class="col fluid-lower">
+                        <label>Lower Fluid</label>
+                        <select id="ptFluidLower" onchange="onFluidChange()">
+                            <option value="glycerine">Glycerine</option>
+                            <option value="water">Water / Air</option>
+                            <option value="brine">Brine (β 0.00035)</option>
+                            <option value="oil">Oil / HC (β 0.0008)</option>
+                            <option value="custom">Custom β</option>
+                        </select>
+                    </div>
+                    <div class="col fluid-upper">
+                        <label>Upper Fluid</label>
+                        <select id="ptFluidUpper" onchange="onFluidChange()">
+                            <option value="water">Water / Air</option>
+                            <option value="oil">Oil / HC (β 0.0008)</option>
+                            <option value="glycerine">Glycerine</option>
+                            <option value="custom">Custom β</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row" id="betaIfaceRow" style="display:none;">
+                    <div class="col fluid-lower" id="betaLowerCol" style="display:none;">
+                        <label>β Lower (/°C)</label>
+                        <input type="text" inputmode="decimal" id="betaLower" placeholder="0.0005" oninput="debouncedCalc()">
+                    </div>
+                    <div class="col fluid-upper" id="betaUpperCol" style="display:none;">
+                        <label>β Upper (/°C)</label>
+                        <input type="text" inputmode="decimal" id="betaUpper" placeholder="0.0005" oninput="debouncedCalc()">
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-note" id="ptNote">SG Actual dihitung otomatis dari SG Cal + kurva densitas (T, P).</div>
+        </div>
+
+        <div class="ui-card" style="padding:10px 12px;">
+            <div class="row">
+                <div class="col"><label>Displacer Length</label><input type="text" inputmode="decimal" id="length" placeholder="180" oninput="debouncedCalc()"></div>
+                <div class="col"><label>Length Unit</label><input type="text" id="lenUnit" placeholder="cm" oninput="debouncedCalc()"></div>
+                <button type="button" class="btn-sync" onclick="syncLengthToRange()" title="Jadikan LRV=0 dan URV=Length">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                    Sync→Range
+                </button>
+            </div>
+        </div>
+
+        <div class="error-banner" id="errBanner"></div>
+
+        <div class="section-title">Field Input &amp; NAMUR</div>
+        <div class="sim-box" id="simBox">
+            <div class="sim-lock-banner">INPUT LOCKED — BUKA GEMBOK UNTUK MENGUBAH NILAI</div>
+            <div class="sim-grid">
+                <div class="sim-col">
+                    <label>NAMUR</label>
+                    <div class="namur-pill">
+                        <div class="sim-led normal" id="namurLed"></div>
+                        <span class="namur-txt" id="namurTxt">OK</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label>TX / HART</label>
+                    <div class="sim-input-wrap">
+                        <input type="text" id="simMA" placeholder="12.000" oninput="simulateFromMA()" inputmode="decimal">
+                        <span class="sim-unit">mA</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label>DCS READ</label>
+                    <div class="sim-input-wrap">
+                        <input type="text" id="simDCS" placeholder="90.00" oninput="simulateFromDCS()" inputmode="decimal">
+                        <span class="sim-unit" id="simDcsUnit">cm</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label id="lockLbl">UNLOCK</label>
+                    <button type="button" class="lock-btn" id="lockMA" onclick="toggleLockMA()" title="Kunci / Buka nilai input" aria-label="Kunci input">
+                        <!-- SVG Icon diisi JS -->
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="btn-grid" id="btnGrid">
+            <button type="button" class="btn-pct" onclick="setQuickPct(0,this)">0%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(25,this)">25%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(50,this)">50%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(75,this)">75%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(100,this)">100%</button>
+        </div>
+        <div class="quick-hint">Tombol cepat mensimulasikan bacaan mA / DCS (4–20 mA)</div>
+
+        <div class="section-title">Correction Result</div>
+        <div class="res-box" id="resBox">
+            <div class="res-tag" id="resTag">ACTUAL LEVEL (CORRECTED)</div>
+            <div><span id="resMain">—</span></div>
+            <div class="result-sub" id="resSub">Masukkan mA atau DCS reading untuk melihat level aktual</div>
+        </div>
+
+        <div class="action-row">
+            <button type="button" class="btn-action primary" id="btnCopy" onclick="copyResult()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span id="copyBtnTxt">Copy Summary</span>
+            </button>
+            <button type="button" class="btn-action danger" onclick="resetDefaults()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                Reset Default
+            </button>
+        </div>
+
+        <div class="level-bar"><div class="level-fill" id="levelFill" style="width:50%;"></div></div>
+        <div class="level-label" id="levelLabel">—</div>
+
+        <div class="physics-strip" id="physicsStrip">
+            <b>Prinsip Fisika:</b> Displacer mengukur gaya apung, bukan level.<br>
+            Masukkan data untuk melihat analisis koreksi.
+        </div>
+
+        <div class="section-title">Reference Table
+            <label class="toggle-mini" id="refTableToggle" onclick="toggleRefTable()">
+                <span class="toggle-track-mini"></span>
+                <span style="font-size:7.5px;color:var(--muted);letter-spacing:1px" id="refTableLabel">ON</span>
+            </label>
+        </div>
+        <table id="refTableWrap">
+            <thead><tr>
+                <th id="thLevel">Actual<br>Level</th>
+                <th>TX mA<br>(Now)</th>
+                <th>Ideal<br>mA</th>
+                <th id="thRead">DCS Read<br>(Uncorr)</th>
+                <th>Error</th>
+            </tr></thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+
+        <div class="section-title">Formula Reference</div>
+        <div class="formula-box" id="formulaBox"></div>
+
+        <div class="sig">
+            <span class="sig-lic">Made By</span>
+            <span class="sig-name">RANGGA.A</span>
+        </div>
+    </div>
+</div>
+
+<script>
+const MA_MIN = 4, MA_SPAN = 16, LEVELS = [0, 25, 50, 75, 100], EPS = 0.01;
+const STORAGE_KEY = 'ei_displacer_calc_v2_3';
+const FIELD_IDS = [
+    'sgCal', 'sgAct', 'lrv', 'urv', 'unit',
+    'sgLCal', 'sgUCal', 'sgLAct', 'sgUAct', 'ifLrv', 'ifUrv', 'ifUnit',
+    'length', 'lenUnit', 'simMA',
+    'tCal', 'tOp', 'pOp', 'ptFluidSingle', 'ptFluidLower', 'ptFluidUpper',
+    'betaSingle', 'betaLower', 'betaUpper'
+];
+
+const SVG_UNLOCKED = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>`;
+const SVG_LOCKED = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5" fill="rgba(212,175,55,0.22)"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.3" fill="currentColor" stroke="none"/></svg>`;
+
+const RHO_WATER = [[0,0.9998],[20,0.9982],[40,0.9922],[60,0.9832],[80,0.9718],[100,0.9584],[120,0.9431],[132,0.9331],[150,0.9170],[180,0.8869],[200,0.8647],[220,0.8403]];
+const RHO_GLYC  = [[0,1.2730],[20,1.2612],[40,1.2490],[60,1.2360],[80,1.2230],[100,1.2090],[120,1.1945],[132,1.1857],[150,1.1730],[180,1.1500],[200,1.1340],[220,1.1170]];
+
+const $ = id => document.getElementById(id);
+
+function esc(str) {
+    return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function parseNum(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    const cleaned = String(raw).trim().replace(',', '.');
+    if (cleaned === '' || cleaned === '-' || cleaned === '.') return NaN;
+    return parseFloat(cleaned);
+}
+
+function clamp(val, min, max) {
+    return (isNaN(val) || !isFinite(val)) ? min : Math.max(min, Math.min(max, val));
+}
+
+function interpTable(tbl, x) {
+    if (x <= tbl[0][0]) return tbl[0][1];
+    if (x >= tbl[tbl.length - 1][0]) return tbl[tbl.length - 1][1];
+    for (let i = 0; i < tbl.length - 1; i++) {
+        const [x0, y0] = tbl[i], [x1, y1] = tbl[i + 1];
+        if (x >= x0 && x <= x1) return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+    }
+    return tbl[0][1];
+}
+
+function calcCompensatedSG(sgCal, fluid, tCal, tOp, pOp, customBeta) {
+    const dP = Math.max(0, pOp - 1);
+    if (fluid === 'water') {
+        const rCal = interpTable(RHO_WATER, tCal), rOp = interpTable(RHO_WATER, tOp);
+        return sgCal * (rOp / rCal) * (1 + 5.0e-5 * dP);
+    }
+    if (fluid === 'glycerine') {
+        const rCal = interpTable(RHO_GLYC, tCal), rOp = interpTable(RHO_GLYC, tOp);
+        return sgCal * (rOp / rCal) * (1 + 2.5e-5 * dP);
+    }
+    let beta = 0.0008, kappa = 7.0e-5;
+    if (fluid === 'brine') { beta = 0.00035; kappa = 4.5e-5; }
+    else if (fluid === 'oil') { beta = 0.00080; kappa = 8.0e-5; }
+    else if (fluid === 'custom') { beta = isNaN(customBeta) ? 0.0005 : customBeta; kappa = 5.0e-5; }
+    return (sgCal / Math.max(0.2, 1 + beta * (tOp - tCal))) * (1 + kappa * dP);
+}
+
+function markField(id, state) {
+    const el = typeof id === 'string' ? $(id) : id;
+    if (!el) return;
+    el.style.borderColor = state === 'error' ? 'var(--red)' : '';
+    el.classList.toggle('err', state === 'error');
+}
+
+function resetFields(ids) {
+    ids.forEach(id => markField(id, 'ok'));
+}
+
+function validateField(id, { min, max, nonZero, label, fallback } = {}) {
+    const el = $(id);
+    if (!el) return { ok: true, val: fallback ?? 0 };
+    const raw = el.value.trim().replace(',', '.');
+    if (raw === '' || raw === '-' || raw === '.') {
+        markField(id, 'ok');
+        return { ok: true, val: fallback !== undefined ? fallback : 0, isEmpty: true };
+    }
+    const val = parseFloat(raw);
+    if (isNaN(val) || !isFinite(val)) {
+        markField(id, 'error');
+        return { ok: false, val: fallback ?? 0, msg: `${label}: bukan angka valid` };
+    }
+    if (min !== undefined && val < min) {
+        markField(id, 'error');
+        return { ok: false, val: min, msg: `${label}: minimum ${min}` };
+    }
+    if (max !== undefined && val > max) {
+        markField(id, 'error');
+        return { ok: false, val: max, msg: `${label}: maksimum ${max}` };
+    }
+    if (nonZero && val === 0) {
+        markField(id, 'error');
+        return { ok: false, val: fallback ?? 1, msg: `${label}: tidak boleh nol` };
+    }
+    markField(id, 'ok');
+    return { ok: true, val };
+}
+
+function showErrors(errors) {
+    const b = $('errBanner');
+    if (!errors.length) {
+        b.style.display = 'none';
+        return true;
+    }
+    b.style.display = 'block';
+    b.innerHTML = '🚨 ' + errors.join('<br>');
+    $('resBox').className = 'res-box fault';
+    $('resMain').innerHTML = '<span style="color:var(--red);font-size:18px;">INPUT ERROR</span>';
+    $('resSub').innerText = 'Periksa kolom yang berwarna merah';
+    return false;
+}
+
+let calcTimeout;
+function debouncedCalc() {
+    saveState();
+    clearTimeout(calcTimeout);
+    calcTimeout = setTimeout(calc, 180);
+}
+
+let mode = 'single', ptEnabled = false, lockMA = false, hasValidParams = true, lastParams = null;
+
+function setLED(status) {
+    const led = $('namurLed'), txt = $('namurTxt');
+    if (led) led.className = 'sim-led ' + status;
+    if (txt) {
+        txt.textContent = status === 'normal' ? 'OK' : status === 'low' ? 'LO' : status === 'high' ? 'HI' : 'FLT';
+        txt.style.color = status === 'normal' ? 'var(--green)' : status === 'low' ? 'var(--yellow)' : status === 'high' ? 'var(--orange)' : 'var(--red)';
+    }
+}
+
+function namurStatus(mA) {
+    if (isNaN(mA)) return 'fault';
+    if (mA <= 3.6) return 'fault';
+    if (mA > 3.6 && mA < 3.8) return 'low';
+    if (mA >= 3.8 && mA <= 20.5) return 'normal';
+    if (mA > 20.5 && mA < 21.0) return 'high';
+    return 'fault';
+}
+
+function formatMATableCell(mAraw) {
+    if (mAraw > 20.5) return `<span class="orange">${mAraw.toFixed(2)}</span><span class="sat-tag">SAT</span>`;
+    if (mAraw < 3.8) return `<span class="red">${mAraw.toFixed(2)}</span><span class="sat-tag">SAT</span>`;
+    if (mAraw > 20.005 || mAraw < 3.995) return `<span class="orange">${mAraw.toFixed(3)}</span>`;
+    return `<span class="green">${mAraw.toFixed(3)}</span>`;
+}
+
+function renderLockUI() {
+    $('lockMA').innerHTML = lockMA ? SVG_LOCKED : SVG_UNLOCKED;
+    $('lockMA').classList.toggle('locked', lockMA);
+    $('simBox').classList.toggle('is-locked', lockMA);
+    $('lockLbl').textContent = lockMA ? 'LOCKED' : 'UNLOCK';
+    $('lockLbl').style.color = lockMA ? 'var(--gold)' : 'var(--muted)';
+    $('simMA').disabled = lockMA;
+    $('simDCS').disabled = lockMA;
+    document.querySelectorAll('.btn-pct').forEach(b => b.disabled = lockMA);
+}
+
+function toggleLockMA() {
+    lockMA = !lockMA;
+    renderLockUI();
+}
+
+function togglePT(forceState) {
+    ptEnabled = typeof forceState === 'boolean' ? forceState : !ptEnabled;
+    $('ptToggle').classList.toggle('toggle-off', !ptEnabled);
+    $('ptToggleLabel').textContent = ptEnabled ? 'ON' : 'OFF';
+    $('ptBox').classList.toggle('open', ptEnabled);
+
+    ['sgAct', 'sgLAct', 'sgUAct'].forEach(id => {
+        if ($(id)) {
+            $(id).disabled = ptEnabled;
+            $(id).classList.toggle('auto-locked', ptEnabled);
+        }
+    });
+    $('sgActTag').textContent = ptEnabled ? '(Auto P&T)' : '(Process)';
+    $('sgLActTag').textContent = ptEnabled ? '(Auto P&T)' : '(Act)';
+    $('sgUActTag').textContent = ptEnabled ? '(Auto P&T)' : '(Act)';
+
+    saveState();
+    calc();
+}
+
+function onFluidChange() {
+    const fSingle = $('ptFluidSingle').value;
+    $('betaSingleCol').style.display = fSingle === 'custom' ? 'block' : 'none';
+
+    const fLow = $('ptFluidLower').value, fUp = $('ptFluidUpper').value;
+    $('betaLowerCol').style.display = fLow === 'custom' ? 'block' : 'none';
+    $('betaUpperCol').style.display = fUp === 'custom' ? 'block' : 'none';
+    $('betaIfaceRow').style.display = (fLow === 'custom' || fUp === 'custom') ? 'flex' : 'none';
+
+    saveState();
+    calc();
+}
+
+function setMode(m) {
+    mode = m;
+    $('panelSingle').style.display = m === 'single' ? 'block' : 'none';
+    $('panelInterface').style.display = m === 'interface' ? 'block' : 'none';
+    $('ptFluidSingleWrap').style.display = m === 'single' ? 'block' : 'none';
+    $('ptFluidIfaceWrap').style.display = m === 'interface' ? 'block' : 'none';
+    $('tabSingle').classList.toggle('active', m === 'single');
+    $('tabIface').classList.toggle('active', m === 'interface');
+    $('modeBadge').textContent = m === 'single' ? 'SINGLE FLUID' : 'INTERFACE LEVEL';
+    saveState();
+    calc();
+}
+
+function syncLengthToRange() {
+    const lenRaw = parseNum($('length').value);
+    const lenVal = isNaN(lenRaw) || lenRaw <= 0 ? 180 : lenRaw;
+    const lenUnit = $('lenUnit').value.trim() || 'cm';
+    if (mode === 'single') {
+        $('lrv').value = '0';
+        $('urv').value = lenVal;
+        $('unit').value = lenUnit;
+    } else {
+        $('ifLrv').value = '0';
+        $('ifUrv').value = lenVal;
+        $('ifUnit').value = lenUnit;
+    }
+    saveState();
+    calc();
+}
+
+function calcSingleRow(pct, sgCal, sgAct, lrv, span) {
+    const frAct = pct / 100, levelAct = lrv + frAct * span, sgRatio = sgAct / sgCal;
+    const mAout = MA_MIN + sgRatio * frAct * MA_SPAN;
+    const mAcorrect = MA_MIN + frAct * MA_SPAN;
+    const levelRead = lrv + sgRatio * frAct * span, levelError = levelRead - levelAct;
+    return { levelAct, mAout, mAcorrect, levelRead, levelError };
+}
+
+function calcIfaceRow(pct, sgLCal, sgUCal, sgLAct, sgUAct, lrv, span) {
+    const frAct = pct / 100, levelAct = lrv + frAct * span;
+    const dSG_cal = sgLCal - sgUCal, dSG_act = sgLAct - sgUAct;
+    const sgAppAct = sgUAct + frAct * dSG_act, frRead = (sgAppAct - sgUCal) / dSG_cal;
+    const mAout = MA_MIN + frRead * MA_SPAN;
+    const mAcorrect = MA_MIN + frAct * MA_SPAN;
+    const levelRead = lrv + frRead * span, levelError = levelRead - levelAct;
+    return { levelAct, mAout, mAcorrect, levelRead, levelError, frRead };
+}
+
+function clearPctHighlight() {
+    document.querySelectorAll('.btn-pct').forEach(b => b.classList.remove('active'));
+}
+
+function simulateFromMA() {
+    if (lockMA) return;
+    clearPctHighlight();
+    saveState();
+    const ma = parseNum($('simMA').value);
+    if (isNaN(ma)) {
+        $('simDCS').value = '';
+        setLED('fault');
+        $('resBox').className = 'res-box';
+        $('resMain').innerText = '—';
+        $('resSub').innerText = 'Masukkan nilai mA valid (contoh: 12.000)';
+        return;
+    }
+    if (lastParams && hasValidParams) {
+        const frDCS = (ma - MA_MIN) / MA_SPAN;
+        $('simDCS').value = (lastParams.lrv + frDCS * lastParams.span).toFixed(2);
+    }
+    setLED(namurStatus(ma));
+    updateResultFromMA(ma);
+}
+
+function simulateFromDCS() {
+    if (lockMA || !lastParams || !hasValidParams) return;
+    clearPctHighlight();
+    const dcsVal = parseNum($('simDCS').value);
+    if (isNaN(dcsVal)) {
+        $('simMA').value = '';
+        setLED('fault');
+        $('resMain').innerText = '—';
+        $('resSub').innerText = 'Masukkan nilai bacaan DCS valid';
+        return;
+    }
+    const frDCS = (dcsVal - lastParams.lrv) / lastParams.span;
+    const ma = MA_MIN + frDCS * MA_SPAN;
+    $('simMA').value = ma.toFixed(3);
+    saveState();
+    setLED(namurStatus(ma));
+    updateResultFromMA(ma);
+}
+
+function setQuickPct(pct, btn) {
+    if (lockMA) return;
+    clearPctHighlight();
+    btn.classList.add('active');
+    const ma = MA_MIN + (pct / 100) * MA_SPAN;
+    $('simMA').value = ma.toFixed(3);
+    if (lastParams && hasValidParams) {
+        $('simDCS').value = (lastParams.lrv + (pct / 100) * lastParams.span).toFixed(2);
+    }
+    saveState();
+    setLED('normal');
+    updateResultFromMA(ma);
+}
+
+function updateResultFromMA(ma) {
+    if (!hasValidParams || !lastParams) return;
+    const p = lastParams;
+    const status = namurStatus(ma);
+    const box = $('resBox');
+
+    if (status === 'fault') {
+        box.className = 'res-box fault';
+        $('resMain').innerHTML = '<span style="color:var(--red);font-size:20px;">NAMUR FAULT</span>';
+        $('resSub').innerText = ma <= 3.6
+            ? `Arus ${ma.toFixed(3)} mA ≤ 3.6 mA (Loop Open / Sensor Fail Low)`
+            : `Arus ${ma.toFixed(3)} mA ≥ 21.0 mA (Short / Sensor Fail High)`;
+        $('levelFill').style.width = ma <= 3.6 ? '0%' : '100%';
+        $('levelLabel').innerText = `mA: ${ma.toFixed(3)} — OUT OF OPERATING RANGE`;
+        if (mode === 'interface') updateVesselInterface(ma <= 3.6 ? 0 : 100, p.sgLAct, p.sgUAct);
+        return;
+    }
+
+    const frDCS = (ma - MA_MIN) / MA_SPAN;
+    const dcsRead = p.lrv + frDCS * p.span;
+    let frAct = 0;
+
+    if (mode === 'single') {
+        frAct = frDCS * (p.sgCal / p.sgAct);
+    } else {
+        const dSG_cal = p.sgLCal - p.sgUCal;
+        const dSG_act = p.sgLAct - p.sgUAct;
+        frAct = (frDCS * dSG_cal + (p.sgUCal - p.sgUAct)) / dSG_act;
+        updateVesselInterface(clamp(frAct * 100, 0, 100), p.sgLAct, p.sgUAct);
+    }
+
+    const actLevel = p.lrv + frAct * p.span;
+    const actPct = frAct * 100;
+    const dcsPct = frDCS * 100;
+    const errLevel = dcsRead - actLevel;
+
+    let statusNote = '';
+    if (status === 'low' || status === 'high') {
+        box.className = 'res-box warn';
+        statusNote = status === 'low' ? ' | ⚠️ NAMUR Low (3.6–3.8 mA)' : ' | ⚠️ NAMUR High (20.5–21 mA)';
+    } else if (actPct < -0.01 || actPct > 100.01) {
+        box.className = 'res-box warn';
+    } else {
+        box.className = 'res-box';
+    }
+
+    $('resMain').innerHTML = `${actLevel.toFixed(2)}<span class="unit-large">${esc(p.unit)}</span>`;
+
+    let rangeWarn = '';
+    if (actPct < -0.01) rangeWarn = ' • ⚠️ Di bawah LRV';
+    else if (actPct > 100.01) rangeWarn = ' • ⚠️ Over-range (Tenggelam penuh)';
+
+    let lenInfo = '';
+    if (p.lenVal > 0) {
+        const physH = clamp(frAct, 0, 1) * p.lenVal;
+        lenInfo = ` | Tinggi fisik: ${physH.toFixed(2)}/${p.lenVal} ${p.lenUnit}`;
+    }
+
+    $('resSub').innerText =
+        `Actual: ${actPct.toFixed(2)}% | DCS: ${dcsRead.toFixed(2)} ${p.unit} (${dcsPct.toFixed(1)}%) | Err: ${errLevel >= 0 ? '+' : ''}${errLevel.toFixed(2)} ${p.unit}${lenInfo}${rangeWarn}${statusNote}`;
+
+    $('levelFill').style.width = clamp(actPct, 0, 100) + '%';
+    $('levelLabel').innerText = `mA: ${ma.toFixed(3)} | Actual Level: ${actPct.toFixed(1)}% | DCS: ${dcsPct.toFixed(1)}%`;
+}
+
+function toggleRefTable() {
+    const tbl = $('refTableWrap'), lbl = $('refTableLabel'), tgl = $('refTableToggle');
+    if (tbl.style.display === 'none') {
+        tbl.style.display = '';
+        lbl.textContent = 'ON';
+        tgl.classList.remove('toggle-off');
+    } else {
+        tbl.style.display = 'none';
+        lbl.textContent = 'OFF';
+        tgl.classList.add('toggle-off');
+    }
+}
+
+function updateVesselInterface(pct, sgL, sgU) {
+    const topDisplacer = 32, hDisplacer = 126;
+    const pClamp = clamp(pct, 0, 100);
+    const yPos = (topDisplacer + hDisplacer) - (pClamp / 100) * hDisplacer;
+
+    const ifLine = $('ifLine'), ifArrow = $('ifArrow'), ifDot = $('ifDot'), svgIfPct = $('svgIfPct');
+    const upper = $('upperFluid'), lower = $('lowerFluid');
+    if (ifLine) { ifLine.setAttribute('y1', yPos); ifLine.setAttribute('y2', yPos); }
+    if (ifDot) { ifDot.setAttribute('cy', yPos); }
+    if (ifArrow) { ifArrow.setAttribute('y1', yPos); ifArrow.setAttribute('y2', yPos); }
+    if (svgIfPct) { svgIfPct.setAttribute('y', yPos + 3); svgIfPct.textContent = `IF ${pClamp.toFixed(0)}%`; }
+    if (upper) upper.setAttribute('height', yPos - 25);
+    if (lower) { lower.setAttribute('y', yPos); lower.setAttribute('height', 165 - yPos); }
+    if ($('svgSgL')) $('svgSgL').textContent = sgL.toFixed(3);
+    if ($('svgSgU')) $('svgSgU').textContent = sgU.toFixed(3);
+}
+
+function calc() {
+    const errors = [], push = r => { if (!r.ok) errors.push(r.msg); };
+    const vLen = validateField('length', { label: 'Displacer Length', min: 0, fallback: 180 });
+    push(vLen);
+    const lenVal = vLen.isEmpty ? 180 : vLen.val;
+    const lenUnit = $('lenUnit').value.trim() || 'cm';
+
+    let tCal = 20, tOp = 132, pOp = 52;
+    if (ptEnabled) {
+        resetFields(['tCal', 'tOp', 'pOp', 'betaSingle', 'betaLower', 'betaUpper']);
+        const vTCal = validateField('tCal', { label: 'T Cal', min: -50, max: 350, fallback: 20 });
+        const vTOp  = validateField('tOp',  { label: 'T Op',  min: -50, max: 350, fallback: 132 });
+        const vPOp  = validateField('pOp',  { label: 'P Op',  min: 0,   max: 500, fallback: 52 });
+        push(vTCal); push(vTOp); push(vPOp);
+        tCal = vTCal.val; tOp = vTOp.val; pOp = vPOp.val;
+    }
+
+    if (mode === 'single') {
+        resetFields(['sgCal', 'sgAct', 'lrv', 'urv', 'length']);
+        const vSgCal = validateField('sgCal', { label: 'SG Cal', min: 0.01, max: 3.0, nonZero: true, fallback: 1.0 });
+        push(vSgCal);
+
+        let sgCal = vSgCal.val, sgAct = sgCal;
+        if (ptEnabled) {
+            const fSingle = $('ptFluidSingle').value;
+            const vBeta = validateField('betaSingle', { label: 'β', min: 0, max: 0.01, fallback: 0.0005 });
+            push(vBeta);
+            sgAct = calcCompensatedSG(sgCal, fSingle, tCal, tOp, pOp, vBeta.val);
+            $('sgAct').value = sgAct.toFixed(4);
+            $('ptNote').innerHTML = `Auto SG @ <b>${tOp}°C, ${pOp} bar</b> (dari T_cal ${tCal}°C): <b style="color:var(--green)">${sgAct.toFixed(4)}</b>`;
+        } else {
+            const vSgAct = validateField('sgAct', { label: 'SG Actual', min: 0.01, max: 3.0, nonZero: true, fallback: sgCal });
+            push(vSgAct);
+            sgAct = vSgAct.val;
+        }
+
+        const vLrv = validateField('lrv', { label: 'LRV', fallback: 0 });
+        const vUrv = validateField('urv', { label: 'URV', fallback: 100 });
+        push(vLrv); push(vUrv);
+
+        if (vLrv.ok && vUrv.ok && vUrv.val <= vLrv.val) {
+            errors.push('URV harus lebih besar dari LRV');
+            markField('lrv', 'error'); markField('urv', 'error');
+        }
+        hasValidParams = showErrors(errors);
+        if (!hasValidParams) return;
+
+        const lrv = vLrv.val, urv = vUrv.val;
+        const unit = $('unit').value.trim() || '%', span = urv - lrv;
+        lastParams = { sgCal, sgAct, lrv, urv, span, unit, lenVal, lenUnit, tCal, tOp, pOp };
+        $('simDcsUnit').textContent = unit;
+
+        const sgRatio = sgAct / sgCal, corrFactor = sgCal / sgAct;
+        let vClass, vText;
+        if (sgRatio < 0.9999) {
+            vClass = 'under'; vText = '⬇ SG_act < SG_cal → Gaya Apung ↓ → mA ↓ → DCS UNDER-READS';
+        } else if (sgRatio > 1.0001) {
+            vClass = 'over'; vText = '⬆ SG_act > SG_cal → Gaya Apung ↑ → mA ↑ → DCS OVER-READS';
+        } else {
+            vClass = 'exact'; vText = '✓ SG_act = SG_cal → Tidak ada error, tidak perlu koreksi';
+        }
+
+        const wetCalText = Math.abs(sgAct - sgCal) > 0.001 && lenVal > 0
+            ? `<br><span style="color:#8fd3ff">Wet-Cal Info:</span> Di fluida Cal (SG ${sgCal.toFixed(3)}), simulasi 100% proses setara rendam <b>${(lenVal * sgRatio).toFixed(2)} ${esc(lenUnit)}</b> (${(sgRatio * 100).toFixed(1)}% bandul).`
+            : '';
+        const ptInfo = ptEnabled ? `<br><span style="color:var(--blue)">P&amp;T Comp ON:</span> T ${tCal}°C → ${tOp}°C | P ${pOp} bar` : '';
+
+        $('physicsStrip').innerHTML =
+            `<b>Single Fluid Mode</b> — Correction Factor: <b style="color:var(--green)">×${corrFactor.toFixed(4)}</b><br>` +
+            `<span style="color:#cbd5e1">SG Cal: <b style="color:var(--gold)">${sgCal.toFixed(3)}</b> | SG Act: <b style="color:var(--blue)">${sgAct.toFixed(4)}</b> | Displacer: <b>${lenVal} ${esc(lenUnit)}</b></span>` +
+            ptInfo + wetCalText +
+            `<div class="verdict ${vClass}">${vText}</div>`;
+
+        $('thLevel').innerHTML = 'Actual<br>Level';
+        $('thRead').innerHTML = 'DCS Read<br>(Uncorr)';
+
+        let html = '';
+        LEVELS.forEach(pct => {
+            const r = calcSingleRow(pct, sgCal, sgAct, lrv, span);
+            const eAbs = Math.abs(r.levelError);
+            const eStr = r.levelError < -0.005
+                ? `<span class="red">−${eAbs.toFixed(2)} ${esc(unit)}</span>`
+                : r.levelError > 0.005
+                    ? `<span class="orange">+${eAbs.toFixed(2)} ${esc(unit)}</span>`
+                    : '<span class="green">0.00</span>';
+            html += `<tr>
+                <td class="gold">${r.levelAct.toFixed(2)} ${esc(unit)}</td>
+                <td>${formatMATableCell(r.mAout)}</td>
+                <td class="green">${r.mAcorrect.toFixed(3)}</td>
+                <td style="color:${r.levelError < -0.005 ? 'var(--red)' : r.levelError > 0.005 ? 'var(--orange)' : 'var(--green)'}">${r.levelRead.toFixed(2)} ${esc(unit)}</td>
+                <td>${eStr}</td>
+            </tr>`;
+        });
+        $('tableBody').innerHTML = html;
+
+        $('formulaBox').innerHTML =
+            '<b>Gaya Apung (Single Fluid):</b><span class="f">F = SG × g × V × (level / span)</span>' +
+            '<b>Output TX saat SG berubah:</b><span class="f">mA = 4 + 16 × (SG_act / SG_cal) × (level_act / span)</span>' +
+            '<b>Koreksi Level Aktual dari mA:</b><span class="f">level_act = LRV + ((mA − 4) / 16) × span × (SG_cal / SG_act)</span>';
+    } else {
+        resetFields(['sgLCal', 'sgUCal', 'sgLAct', 'sgUAct', 'ifLrv', 'ifUrv', 'length']);
+        const vSgLCal = validateField('sgLCal', { label: 'SG Lower Cal', min: 0.01, max: 3.0, nonZero: true, fallback: 1.20 });
+        const vSgUCal = validateField('sgUCal', { label: 'SG Upper Cal', min: 0.01, max: 3.0, nonZero: true, fallback: 1.00 });
+        push(vSgLCal); push(vSgUCal);
+
+        const sgLCal = vSgLCal.val, sgUCal = vSgUCal.val;
+        let sgLAct = sgLCal, sgUAct = sgUCal;
+
+        if (ptEnabled) {
+            const fLow = $('ptFluidLower').value, fUp = $('ptFluidUpper').value;
+            const vBL = validateField('betaLower', { label: 'β Lower', min: 0, max: 0.01, fallback: 0.0005 });
+            const vBU = validateField('betaUpper', { label: 'β Upper', min: 0, max: 0.01, fallback: 0.0005 });
+            push(vBL); push(vBU);
+            sgLAct = calcCompensatedSG(sgLCal, fLow, tCal, tOp, pOp, vBL.val);
+            sgUAct = calcCompensatedSG(sgUCal, fUp,  tCal, tOp, pOp, vBU.val);
+            $('sgLAct').value = sgLAct.toFixed(4);
+            $('sgUAct').value = sgUAct.toFixed(4);
+            $('ptNote').innerHTML = `Auto SG @ <b>${tOp}°C, ${pOp} bar</b>: Lower <b style="color:#64a5ff">${sgLAct.toFixed(4)}</b> | Upper <b style="color:#ffa726">${sgUAct.toFixed(4)}</b>`;
+        } else {
+            const vSgLAct = validateField('sgLAct', { label: 'SG Lower Act', min: 0.01, max: 3.0, nonZero: true, fallback: sgLCal });
+            const vSgUAct = validateField('sgUAct', { label: 'SG Upper Act', min: 0.01, max: 3.0, nonZero: true, fallback: sgUCal });
+            push(vSgLAct); push(vSgUAct);
+            sgLAct = vSgLAct.val; sgUAct = vSgUAct.val;
+        }
+
+        const vLrv = validateField('ifLrv', { label: 'LRV', fallback: 0 });
+        const vUrv = validateField('ifUrv', { label: 'URV', fallback: 180 });
+        push(vLrv); push(vUrv);
+
+        if (vSgLCal.ok && vSgUCal.ok) {
+            if (sgLCal <= sgUCal) {
+                errors.push('SG Lower Cal harus > SG Upper Cal');
+                markField('sgLCal', 'error'); markField('sgUCal', 'error');
+            } else if (sgLCal - sgUCal < EPS) {
+                errors.push('ΔSG kalibrasi terlalu kecil (<' + EPS + '): interface tidak terbentuk');
+                markField('sgLCal', 'error'); markField('sgUCal', 'error');
+            }
+        }
+        if (sgLAct <= sgUAct) {
+            errors.push('SG Lower Act harus > SG Upper Act');
+            markField('sgLAct', 'error'); markField('sgUAct', 'error');
+        } else if (sgLAct - sgUAct < EPS) {
+            errors.push('ΔSG aktual terlalu kecil (<' + EPS + '): fluida hampir tercampur');
+            markField('sgLAct', 'error'); markField('sgUAct', 'error');
+        }
+        if (vLrv.ok && vUrv.ok && vUrv.val <= vLrv.val) {
+            errors.push('URV harus lebih besar dari LRV');
+            markField('ifLrv', 'error'); markField('ifUrv', 'error');
+        }
+
+        hasValidParams = showErrors(errors);
+        if (!hasValidParams) return;
+
+        const lrv = vLrv.val, urv = vUrv.val, unit = $('ifUnit').value.trim() || 'cm', span = urv - lrv;
+        lastParams = { sgLCal, sgUCal, sgLAct, sgUAct, lrv, urv, span, unit, lenVal, lenUnit, tCal, tOp, pOp };
+        $('simDcsUnit').textContent = unit;
+
+        const dSG_cal = sgLCal - sgUCal, dSG_act = sgLAct - sgUAct;
+        const mid = calcIfaceRow(50, sgLCal, sgUCal, sgLAct, sgUAct, lrv, span);
+        const errorPct = ((mid.levelRead - mid.levelAct) / span) * 100;
+
+        let vClass, vText;
+        const sgChanged = Math.abs(sgLAct - sgLCal) > 0.001 || Math.abs(sgUAct - sgUCal) > 0.001;
+        if (!sgChanged) {
+            vClass = 'exact'; vText = '✓ SG aktual = kalibrasi → Tidak ada error';
+        } else if (errorPct < -0.05) {
+            vClass = 'under'; vText = '⬇ Pada mid-span, interface terbaca LEBIH RENDAH dari aktual';
+        } else if (errorPct > 0.05) {
+            vClass = 'over'; vText = '⬆ Pada mid-span, interface terbaca LEBIH TINGGI dari aktual';
+        } else {
+            vClass = 'exact'; vText = '✓ Error mid-span sangat kecil, cek tabel untuk 0% & 100%';
+        }
+
+        const ptInfo = ptEnabled ? `<br><span style="color:var(--blue)">P&amp;T Comp ON:</span> T ${tCal}°C → ${tOp}°C | P ${pOp} bar (cairan penuh)` : '';
+
+        $('physicsStrip').innerHTML =
+            '<b>Interface Level Mode</b> — syarat: displacer <u>harus terendam penuh</u> oleh kedua fluida.<br>' +
+            `<span style="color:#cbd5e1"><span style="color:#64a5ff">Lower</span> Cal/Act: <b>${sgLCal.toFixed(3)} / ${sgLAct.toFixed(4)}</b> | <span style="color:#ffa726">Upper</span> Cal/Act: <b>${sgUCal.toFixed(3)} / ${sgUAct.toFixed(4)}</b></span><br>` +
+            `<span style="color:#cbd5e1">ΔSG Cal: <b style="color:var(--gold)">${dSG_cal.toFixed(4)}</b> | ΔSG Act: <b style="color:var(--blue)">${dSG_act.toFixed(4)}</b> | Bandul: <b>${lenVal} ${esc(lenUnit)}</b></span>` +
+            ptInfo +
+            `<div class="verdict ${vClass}">${vText}</div>`;
+
+        $('thLevel').innerHTML = 'Actual<br>Interface';
+        $('thRead').innerHTML = 'DCS Read<br>(Uncorr)';
+
+        let html = '';
+        LEVELS.forEach(pct => {
+            const r = calcIfaceRow(pct, sgLCal, sgUCal, sgLAct, sgUAct, lrv, span);
+            const eAbs = Math.abs(r.levelError);
+            const eStr = r.levelError < -0.005
+                ? `<span class="red">−${eAbs.toFixed(2)} ${esc(unit)}</span>`
+                : r.levelError > 0.005
+                    ? `<span class="orange">+${eAbs.toFixed(2)} ${esc(unit)}</span>`
+                    : '<span class="green">0.00</span>';
+            html += `<tr>
+                <td class="gold">${r.levelAct.toFixed(2)} ${esc(unit)}</td>
+                <td>${formatMATableCell(r.mAout)}</td>
+                <td class="green">${r.mAcorrect.toFixed(3)}</td>
+                <td style="color:${r.levelError < -0.005 ? 'var(--red)' : r.levelError > 0.005 ? 'var(--orange)' : 'var(--green)'}">${r.levelRead.toFixed(2)} ${esc(unit)}</td>
+                <td>${eStr}</td>
+            </tr>`;
+        });
+        $('tableBody').innerHTML = html;
+
+        $('formulaBox').innerHTML =
+            '<b>SG Apparent:</b><span class="f">SG_app = SG_U_act + (h_i / L) × (SG_L_act − SG_U_act)</span>' +
+            '<b>Output TX (mA):</b><span class="f">mA = 4 + 16 × (SG_app − SG_U_cal) / ΔSG_cal</span>' +
+            '<b>Koreksi Interface Aktual:</b><span class="f">h_i / L = [((mA − 4) / 16) × ΔSG_cal + SG_U_cal − SG_U_act] / ΔSG_act</span>';
+    }
+
+    if ($('simMA').value.trim() === '') $('simMA').value = '12.000';
+    const currentMA = parseNum($('simMA').value);
+    if (!isNaN(currentMA)) {
+        const frDCS = (currentMA - MA_MIN) / MA_SPAN;
+        $('simDCS').value = (lastParams.lrv + frDCS * lastParams.span).toFixed(2);
+        setLED(namurStatus(currentMA));
+        updateResultFromMA(currentMA);
+    }
+}
+
+function copyResult() {
+    if (!lastParams || !hasValidParams) return;
+    const ma = $('simMA').value || '—';
+    const dcs = $('simDCS').value || '—';
+    const resMain = $('resMain').innerText.trim();
+    const resSub = $('resSub').innerText.trim();
+    const ptStr = ptEnabled ? `\nP&T Comp: T ${lastParams.tCal}→${lastParams.tOp}°C, P ${lastParams.pOp} bar` : '';
+    let header = mode === 'single'
+        ? `[DISPLACER CORRECTION - SINGLE FLUID]\nSG Cal: ${lastParams.sgCal} | SG Act: ${lastParams.sgAct.toFixed(4)}`
+        : `[DISPLACER CORRECTION - INTERFACE]\nCal (L/U): ${lastParams.sgLCal}/${lastParams.sgUCal} | Act (L/U): ${lastParams.sgLAct.toFixed(4)}/${lastParams.sgUAct.toFixed(4)}`;
+    const text = `${header}${ptStr}\nRange: ${lastParams.lrv}..${lastParams.urv} ${lastParams.unit}\nInput: ${ma} mA (DCS: ${dcs} ${lastParams.unit})\nActual Level: ${resMain}\nDetail: ${resSub}`;
+
+    const done = () => {
+        const lbl = $('copyBtnTxt');
+        lbl.textContent = '✓ COPIED!';
+        setTimeout(() => lbl.textContent = 'Copy Summary', 1500);
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+        fallbackCopy(text, done);
+    }
+}
+
+function fallbackCopy(text, cb) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); cb(); } catch (e) {}
+    document.body.removeChild(ta);
+}
+
+function saveState() {
+    try {
+        const state = { mode, ptEnabled };
+        FIELD_IDS.forEach(id => { if ($(id)) state[id] = $(id).value; });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {}
+}
+
+function loadState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const state = JSON.parse(raw);
+        FIELD_IDS.forEach(id => {
+            if ($(id) && state[id] !== undefined) $(id).value = state[id];
+        });
+        if (state.ptEnabled) ptEnabled = true;
+        if (state.mode === 'interface') mode = 'interface';
+    } catch (e) {}
+}
+
+function resetDefaults() {
+    if (lockMA) toggleLockMA();
+    FIELD_IDS.forEach(id => { if ($(id)) $(id).value = ''; });
+    $('ptFluidSingle').value = 'water';
+    $('ptFluidLower').value = 'glycerine';
+    $('ptFluidUpper').value = 'water';
+    clearPctHighlight();
+    $('simMA').value = '12.000';
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    ptEnabled = false;
+    togglePT(false);
+    onFluidChange();
+    setMode('single');
+}
+
+renderLockUI();
+loadState();
+togglePT(ptEnabled);
+onFluidChange();
+setMode(mode);
+
+    // Dipakai di panel geser aplikasi utama: geser ke kanan / ESC untuk menutup.
+    if (window.parent !== window) {
+        let sx = 0, sy = 0, skip = true;
+        const closePanel = () => window.parent.postMessage('lvl-close', '*');
+        document.addEventListener('touchstart', e => {
+            skip = !!e.target.closest('input, select');
+            sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        }, { passive: true });
+        document.addEventListener('touchend', e => {
+            const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+            if (!skip && dx > 80 && Math.abs(dx) > Math.abs(dy) * 2) closePanel();
+        }, { passive: true });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
+    }
+</script>
+</body>
+</html>

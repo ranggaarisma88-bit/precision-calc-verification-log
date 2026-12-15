@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Level Compensation - Boiler & Capillary</title>
+    <link rel="icon" type="image/svg+xml" href="logo.svg">
+    <meta name="theme-color" content="#070a10">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Level Calc">
+    <link rel="apple-touch-icon" href="logo.svg">
+    <style>
+        :root {
+            --bg: #070a10;
+            --bg-elevated: #0d121c;
+            --card: rgba(16, 22, 34, 0.85);
+            --card-solid: #101622;
+            --input: #0a0e17;
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.14);
+
+            --gold: #e5b842;
+            --gold-dim: rgba(229, 184, 66, 0.14);
+            --green: #10e878;
+            --blue: #22d3ee;
+            --red: #ff453a;
+            --orange: #ff9f0a;
+            --violet: #b388ff;
+
+            --text: #eef2f8;
+            --dim: #8b95a8;
+            --muted: #5a6478;
+
+            --radius-lg: 14px;
+            --radius-md: 10px;
+            --radius-sm: 8px;
+            --mono: 'SF Mono', 'JetBrains Mono', 'Consolas', monospace;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background:
+                radial-gradient(circle at 15% 0%, rgba(229, 184, 66, 0.08), transparent 40%),
+                radial-gradient(circle at 85% 10%, rgba(34, 211, 238, 0.07), transparent 40%),
+                var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            min-height: 100dvh;
+            line-height: 1.4;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 520px;
+            padding: 12px 14px 28px;
+        }
+
+        /* HEADER */
+        .top-bar {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            padding: 14px 12px;
+            margin-bottom: 14px;
+            background: linear-gradient(180deg, rgba(22, 29, 44, 0.9), rgba(13, 18, 28, 0.85));
+            border: 1px solid var(--border);
+            border-bottom: 2px solid var(--gold);
+            border-radius: var(--radius-lg);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        }
+        .brand-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1.8px;
+            color: var(--gold);
+            background: var(--gold-dim);
+            border: 1px solid rgba(229, 184, 66, 0.25);
+            padding: 3px 10px;
+            border-radius: 999px;
+            margin-bottom: 6px;
+            text-transform: uppercase;
+        }
+        .brand-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green);
+        }
+        .brand {
+            font-size: 17px;
+            font-weight: 800;
+            letter-spacing: 1.5px;
+            color: #fff;
+        }
+        .sub {
+            font-size: 10px;
+            color: var(--dim);
+            letter-spacing: 2.2px;
+            margin-top: 2px;
+            font-weight: 600;
+        }
+
+        /* MAIN MODE TABS */
+        .mode-tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 14px;
+            background: var(--bg-elevated);
+            padding: 5px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+        .mode-tab {
+            padding: 10px 8px;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--dim);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .mode-tab:hover { color: var(--text); }
+        .mode-tab.active {
+            background: linear-gradient(135deg, #f0c554, #cfa02c);
+            color: #090c12;
+            box-shadow: 0 4px 14px rgba(229, 184, 66, 0.3);
+        }
+
+        /* PANELS & SECTIONS */
+        .panel-card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 12px;
+            margin-bottom: 10px;
+            backdrop-filter: blur(10px);
+        }
+
+        .section-title {
+            font-size: 10px;
+            font-weight: 800;
+            color: var(--gold);
+            margin: 4px 0 10px;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .section-title::after {
+            content: "";
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, rgba(229, 184, 66, 0.35), transparent);
+        }
+
+        .sub-tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin: 10px 0 8px;
+            background: var(--input);
+            padding: 4px;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border);
+        }
+        .sub-tab {
+            padding: 8px 6px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--dim);
+            font-size: 10px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .sub-tab.active {
+            border-color: rgba(229, 184, 66, 0.45);
+            color: var(--gold);
+            background: rgba(229, 184, 66, 0.12);
+        }
+        .sub-tab.active.subcooled-btn {
+            border-color: rgba(34, 211, 238, 0.45);
+            color: var(--blue);
+            background: rgba(34, 211, 238, 0.12);
+        }
+
+        /* GRID & INPUTS */
+        .row { display: flex; gap: 8px; margin-bottom: 8px; }
+        .row:last-child { margin-bottom: 0; }
+        .col { flex: 1; min-width: 0; }
+        .col-wide { flex: 1.45; min-width: 0; }
+
+        .col-label {
+            font-size: 9px;
+            color: var(--dim);
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            font-weight: 700;
+            margin-bottom: 4px;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .input-with-unit { display: flex; gap: 5px; }
+        .input-with-unit input { flex: 1.25; min-width: 0; }
+        .input-with-unit select { flex: 1; min-width: 0; font-size: 11px; padding: 0 22px 0 8px; }
+
+        input, select {
+            width: 100%;
+            height: 40px;
+            padding: 0 10px;
+            border-radius: var(--radius-sm);
+            font-size: 13px;
+            font-weight: 600;
+            text-align: center;
+            background: var(--input);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        /* Hilangkan spinner angka agar teks benar-benar di tengah */
+        input[type="number"]::-webkit-inner-spin-button,
+        input[type="number"]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type="number"] { -moz-appearance: textfield; }
+
+        input:focus, select:focus {
+            border-color: var(--gold);
+            box-shadow: 0 0 0 3px rgba(229, 184, 66, 0.14);
+            background: #0d1320;
+        }
+        input[readonly] {
+            background: rgba(10, 14, 23, 0.6);
+            color: var(--gold);
+            font-weight: 700;
+            border-color: var(--border);
+        }
+
+        /* Select presisi & simetris agar teks tidak tertabrak panah */
+        select {
+            text-align: center;
+            text-align-last: center;
+            -moz-text-align-last: center;
+            padding: 0 26px;
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%238b95a8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M4 6l4 4 4-4'/%3e%3c/svg%3e");
+            background-repeat: no-repeat;
+            background-position: right 8px center;
+            background-size: 13px;
+        }
+        select option {
+            background: #101622;
+            color: #eef2f8;
+            text-align: center;
+        }
+
+        /* Khusus dropdown Mounting agar ekstra presisi & lega */
+        .mounting-select {
+            font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            padding: 0 28px;
+        }
+
+        /* RANGE SLIDER */
+        input[type="range"] {
+            -webkit-appearance: none;
+            height: 8px;
+            background: linear-gradient(90deg, #1b2436, #28334b);
+            border-radius: 999px;
+            padding: 0;
+            border: 1px solid var(--border);
+            margin: 8px 0 12px;
+        }
+        input[type="range"]:focus { box-shadow: none; }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 22px;
+            height: 22px;
+            background: linear-gradient(135deg, #f3ca5a, #cfa02c);
+            border-radius: 50%;
+            border: 2px solid #090c12;
+            box-shadow: 0 0 12px rgba(229, 184, 66, 0.55);
+            cursor: pointer;
+            transition: transform 0.15s;
+        }
+        input[type="range"]::-webkit-slider-thumb:active { transform: scale(1.1); }
+
+        /* ACCORDION */
+        details.setup-group {
+            background: rgba(12, 17, 27, 0.75);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            margin-top: 8px;
+            overflow: hidden;
+            transition: border-color 0.2s;
+        }
+        details.setup-group[open] { border-color: rgba(229, 184, 66, 0.3); }
+        details.setup-group summary {
+            padding: 10px 12px;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: var(--dim);
+            text-transform: uppercase;
+            letter-spacing: 0.9px;
+            cursor: pointer;
+            list-style: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: color 0.2s;
+        }
+        details.setup-group summary::-webkit-details-marker { display: none; }
+        details.setup-group summary::after {
+            content: "▾";
+            font-size: 12px;
+            color: var(--gold);
+            transition: transform 0.2s ease;
+        }
+        details.setup-group[open] summary::after { transform: rotate(180deg); }
+        details.setup-group[open] summary {
+            color: var(--gold);
+            border-bottom: 1px solid var(--border);
+            background: rgba(229, 184, 66, 0.04);
+        }
+        .setup-body { padding: 10px; }
+        .hint-txt {
+            font-size: 9.5px;
+            color: var(--muted);
+            text-align: center;
+            margin-top: 8px;
+            line-height: 1.4;
+        }
+
+        /* NAMUR & mA SIM BOX */
+        .sim-box {
+            background: var(--input);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-md);
+            padding: 8px 10px;
+            margin-bottom: 8px;
+        }
+        .sim-row { display: flex; align-items: center; gap: 10px; }
+        .sim-label {
+            font-size: 8px;
+            font-weight: 800;
+            color: var(--dim);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+            width: 56px;
+            flex-shrink: 0;
+            text-align: center;
+            padding: 4px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border);
+        }
+        .namur-txt { font-size: 9px; font-weight: 800; letter-spacing: 0.6px; }
+        .sim-led { width: 10px; height: 10px; border-radius: 50%; transition: all 0.25s; }
+        .sim-led.normal { background: var(--green); box-shadow: 0 0 10px rgba(16, 232, 120, 0.65); }
+        .sim-led.low { background: #ffcc00; box-shadow: 0 0 10px rgba(255, 204, 0, 0.65); }
+        .sim-led.high { background: var(--orange); box-shadow: 0 0 10px rgba(255, 159, 10, 0.65); }
+        .sim-led.fault { background: var(--red); box-shadow: 0 0 12px rgba(255, 69, 58, 0.9); animation: ledBlink 0.55s infinite; }
+        @keyframes ledBlink { 0%,100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+        .sim-input-wrap { position: relative; flex: 1; }
+        .sim-input-wrap input {
+            height: 44px;
+            padding: 0 42px;
+            border: 1px solid rgba(34, 211, 238, 0.28);
+            background: #080d16;
+            font-size: 17px;
+            font-weight: 800;
+            color: #fff;
+        }
+        .sim-input-wrap input:focus {
+            border-color: var(--blue);
+            box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.14);
+        }
+        .sim-unit {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--blue);
+            font-weight: 800;
+            font-size: 11px;
+            pointer-events: none;
+            background: rgba(34, 211, 238, 0.1);
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+
+        /* QUICK PERCENT BUTTONS */
+        .btn-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 10px; }
+        .btn-pct {
+            padding: 9px 0;
+            background: var(--input);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-sm);
+            font-size: 11px;
+            color: var(--dim);
+            cursor: pointer;
+            font-weight: 700;
+            font-family: var(--mono);
+            transition: all 0.18s ease;
+        }
+        .btn-pct:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.25); }
+        .btn-pct:active { transform: scale(0.96); }
+        .btn-pct.active {
+            background: linear-gradient(135deg, #f0c554, #cfa02c);
+            color: #090c12;
+            border-color: #f9db82;
+            box-shadow: 0 4px 14px rgba(229, 184, 66, 0.4);
+        }
+        .btn-pct.active[data-pct="0"],
+        .btn-pct.active[data-pct="100"] {
+            background: linear-gradient(135deg, #ff5b52, #d92d20);
+            color: #fff;
+            border-color: #ff9f99;
+            box-shadow: 0 4px 14px rgba(255, 69, 58, 0.45);
+        }
+
+        /* HERO READOUT CARDS */
+        .hero-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+        .hero-card {
+            position: relative;
+            background: linear-gradient(180deg, rgba(20, 28, 43, 0.95), rgba(12, 17, 27, 0.95));
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-md);
+            padding: 12px 10px;
+            text-align: center;
+            transition: all 0.2s ease;
+            overflow: hidden;
+        }
+        .hero-card::before {
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+        }
+        .hero-card.critical {
+            border-color: rgba(255, 69, 58, 0.65);
+            background: linear-gradient(180deg, rgba(45, 12, 14, 0.9), rgba(22, 7, 8, 0.95));
+            box-shadow: 0 0 20px rgba(255, 69, 58, 0.2);
+        }
+        .hero-card.warning {
+            border-color: rgba(255, 159, 10, 0.6);
+            background: linear-gradient(180deg, rgba(42, 26, 8, 0.9), rgba(22, 14, 5, 0.95));
+        }
+        .hero-lbl {
+            font-size: 9px;
+            font-weight: 700;
+            color: var(--dim);
+            text-transform: uppercase;
+            letter-spacing: 0.9px;
+            margin-bottom: 4px;
+        }
+        .hero-val {
+            font-size: 19px;
+            font-weight: 800;
+            font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.3px;
+        }
+        .hero-sub {
+            font-size: 10.5px;
+            color: var(--dim);
+            margin-top: 3px;
+            font-family: var(--mono);
+            font-weight: 600;
+        }
+
+        /* LEVEL GAUGE BAR */
+        .level-wrap {
+            background: var(--input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 10px 10px 8px;
+            margin-bottom: 10px;
+        }
+        .level-bar {
+            height: 12px;
+            background: #141b29;
+            border-radius: 999px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            margin-bottom: 6px;
+        }
+        .level-fill {
+            height: 100%;
+            transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+            border-radius: 999px;
+        }
+        .level-fill.boiler { background: linear-gradient(90deg, #ff453a 0%, #22d3ee 45%, #10e878 85%, #ffffff 100%); }
+        .level-fill.capillary { background: linear-gradient(90deg, #ff453a, #ff9f0a, #10e878); }
+        .level-label {
+            text-align: center;
+            font-size: 10px;
+            font-family: var(--mono);
+            color: var(--dim);
+        }
+
+        /* RESULT LIST */
+        .result-box {
+            background: var(--input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 4px 12px;
+        }
+        .result-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 7px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            font-size: 11px;
+        }
+        .result-row:last-child { border-bottom: none; }
+        .result-lbl {
+            color: var(--dim);
+            font-size: 9.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.7px;
+        }
+        .result-val {
+            font-weight: 700;
+            font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 11.5px;
+            text-align: right;
+        }
+
+        .green { color: var(--green); }
+        .warn { color: var(--red); }
+        .gold { color: var(--gold); }
+        .blue { color: var(--blue); }
+        .orange { color: var(--orange); }
+        .violet { color: var(--violet); }
+
+        /* INFO BANNER */
+        .info-box {
+            background: rgba(16, 22, 34, 0.9);
+            border: 1px solid var(--border-strong);
+            padding: 10px 12px;
+            border-radius: var(--radius-md);
+            font-size: 11px;
+            color: var(--dim);
+            text-align: center;
+            line-height: 1.45;
+            margin-top: 10px;
+        }
+        .info-box.warning {
+            border-color: rgba(255, 159, 10, 0.5);
+            color: #ffb84d;
+            background: rgba(40, 24, 5, 0.85);
+        }
+        .info-box.critical {
+            border-color: rgba(255, 69, 58, 0.65);
+            color: #ff7b72;
+            background: rgba(45, 10, 12, 0.9);
+            font-weight: 700;
+        }
+
+        .temp-display {
+            font-size: 26px;
+            font-weight: 800;
+            font-family: var(--mono);
+            color: #fff;
+            text-align: center;
+            padding: 2px 0;
+        }
+        .temp-display.warn { color: var(--red); }
+
+        .signature {
+            text-align: center;
+            margin-top: 16px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border);
+            font-size: 8px;
+            letter-spacing: 1.2px;
+            color: var(--muted);
+            text-transform: uppercase;
+        }
+        .signature span {
+            color: var(--gold);
+            font-weight: 800;
+            display: block;
+            letter-spacing: 3px;
+            font-size: 10px;
+            margin-top: 3px;
+        }
+
+        @media (min-width: 768px) {
+            .container { max-width: 940px; padding: 18px 20px 32px; }
+            .grid-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 16px; align-items: start; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="top-bar">
+        <div class="brand-badge"><span class="brand-dot"></span> Instrumentation Tool</div>
+        <div class="brand">LEVEL COMPENSATION</div>
+        <div class="sub">BOILER DRUM &amp; REMOTE SEAL</div>
+    </div>
+
+    <div class="mode-tabs">
+        <button class="mode-tab active" id="tabBoiler" onclick="setMode('boiler')">Boiler Drum (Wet Leg)</button>
+        <button class="mode-tab" id="tabCapillary" onclick="setMode('capillary')">Remote Seal / Capillary</button>
+    </div>
+
+    <div class="grid-2">
+        <!-- KOLOM KIRI: INPUT -->
+        <div>
+            <!-- MODE BOILER -->
+            <div id="boilerInputs">
+                <div class="panel-card">
+                    <div class="section-title">Operational &amp; Simulation</div>
+                    <div class="sim-box">
+                        <div class="sim-row">
+                            <div class="sim-label">
+                                <span>NAMUR</span>
+                                <div class="sim-led normal" id="namurLed"></div>
+                                <span class="namur-txt green" id="namurText">OK</span>
+                            </div>
+                            <div class="sim-input-wrap">
+                                <input type="number" id="simMA" value="12.000" step="0.001" inputmode="decimal" oninput="onMAInput()">
+                                <span class="sim-unit">mA</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="btn-grid">
+                        <button class="btn-pct" data-pct="0" onclick="setQuickPct(0)">0%</button>
+                        <button class="btn-pct" data-pct="25" onclick="setQuickPct(25)">25%</button>
+                        <button class="btn-pct active" data-pct="50" onclick="setQuickPct(50)">50%</button>
+                        <button class="btn-pct" data-pct="75" onclick="setQuickPct(75)">75%</button>
+                        <button class="btn-pct" data-pct="100" onclick="setQuickPct(100)">100%</button>
+                    </div>
+
+                    <div class="row">
+                        <div class="col">
+                            <div class="col-label">Current DP (<span id="dpUnitLbl">mmH₂O</span>)</div>
+                            <input type="number" id="dpVal" value="-300" step="0.1" inputmode="decimal" oninput="onDPInput()">
+                        </div>
+                        <div class="col">
+                            <div class="col-label">SG Auto (Steam Table)</div>
+                            <input type="number" id="sgAuto" value="0.8468" readonly>
+                        </div>
+                    </div>
+
+                    <!-- MODE SATURATED VS SUBCOOLED -->
+                    <div class="sub-tabs">
+                        <button class="sub-tab active" id="subSat" onclick="setSteamMode('sat')">🔥 Saturated (Auto P↔T)</button>
+                        <button class="sub-tab subcooled-btn" id="subFree" onclick="setSteamMode('free')">❄️ Subcooled (Bebas P &amp; T)</button>
+                    </div>
+
+                    <div class="row">
+                        <div class="col col-wide">
+                            <div class="col-label">Steam Press</div>
+                            <div class="input-with-unit">
+                                <input type="number" id="steamPress" value="20.00" step="0.1" inputmode="decimal" oninput="onPressInput()">
+                                <select id="pressRef" onchange="onPressRefChange()">
+                                    <option value="barg">bar(g)</option>
+                                    <option value="bara">bar(a)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col">
+                            <div class="col-label">Drum Temp (°C)</div>
+                            <input type="number" id="drumTemp" value="214.9" step="1" inputmode="decimal" oninput="onTempInput()">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SETUP DRUM GEOMETRY -->
+                <details class="setup-group">
+                    <summary>Drum Geometry &amp; SG Override</summary>
+                    <div class="setup-body">
+                        <div class="row">
+                            <div class="col"><div class="col-label">Tap Distance (mm)</div><input type="number" id="tapDistance" value="600" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">NWL / Center (mm)</div><input type="number" id="centerline" value="300" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">Pot Offset (mm)</div><input type="number" id="potOffset" value="0" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                        <div class="row">
+                            <div class="col"><div class="col-label">SG Wet Leg</div><input type="number" id="sgWetLeg" value="1.0" step="0.01" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">SG Override (Manual)</div><input type="number" id="sgOverride" value="" step="0.001" placeholder="Auto" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                        <div class="hint-txt">NWL diukur dari Tap Bawah (tengah drum = ½ Tap Distance). Pot Offset = 0 jika Condensing Pot sejajar Tap Atas.</div>
+                    </div>
+                </details>
+
+                <!-- SETUP TRANSMITTER & DCS -->
+                <details class="setup-group">
+                    <summary>Setup Transmitter &amp; DCS</summary>
+                    <div class="setup-body">
+                        <div class="row">
+                            <div class="col"><div class="col-label">Tx Unit</div><select id="txUnit" onchange="debouncedCalc()"><option value="mmH2O">mmH₂O</option><option value="inH2O">inH₂O</option><option value="kPa">kPa</option><option value="mbar">mbar</option><option value="psi">psi</option><option value="bar">bar</option></select></div>
+                            <div class="col"><div class="col-label">LRV</div><input type="number" id="lrvVal" value="-600" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">URV</div><input type="number" id="urvVal" value="0" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                        <div class="row">
+                            <div class="col"><div class="col-label">DCS Low</div><input type="number" id="dcsLow" value="-300" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">DCS High</div><input type="number" id="dcsHigh" value="300" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">DCS Unit</div><input type="text" id="dcsUnit" value="mm" oninput="debouncedCalc()"></div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- SWELL / SHRINK -->
+                <details class="setup-group">
+                    <summary>Estimasi Swell / Shrink (Opsional)</summary>
+                    <div class="setup-body">
+                        <div class="row">
+                            <div class="col"><div class="col-label">Steam Flow (t/h)</div><input type="number" id="steamFlow" value="50" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">Feed Flow (t/h)</div><input type="number" id="feedFlow" value="50" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                    </div>
+                </details>
+            </div>
+
+            <!-- MODE CAPILLARY -->
+            <div id="capillaryInputs" style="display:none;">
+                <div class="panel-card">
+                    <div class="section-title">Simulation Temperature Area</div>
+                    <div class="temp-display" id="tempDisplay">30 °C</div>
+                    <input type="range" id="actTempSlider" min="0" max="350" value="30" step="1" oninput="syncTemp(this.value)">
+                    <div class="row">
+                        <div class="col"><div class="col-label">Actual Temp (°C)</div><input type="number" id="actTemp" value="30" step="1" inputmode="decimal" oninput="syncSlider(this.value)"></div>
+                        <div class="col"><div class="col-label">Cal Temp (°C)</div><input type="number" id="calTemp" value="30" step="1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        <div class="col"><div class="col-label">T Max Oil (°C)</div><input type="number" id="tMaxOil" value="300" readonly></div>
+                    </div>
+                </div>
+
+                <details class="setup-group" open>
+                    <summary>⚙️ Elevasi Seal &amp; Fill Fluid</summary>
+                    <div class="setup-body">
+                        <div class="row">
+                            <div class="col"><div class="col-label">HP Elev (m)</div><input type="number" id="hpLen" value="2" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">LP Elev (m)</div><input type="number" id="lpLen" value="4" step="0.1" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                        <div class="row">
+                            <div class="col-wide">
+                                <div class="col-label">Mounting Position</div>
+                                <select id="mounting" class="mounting-select" onchange="debouncedCalc()">
+                                    <option value="direct">HP Below LP</option>
+                                    <option value="reverse">LP Below HP</option>
+                                </select>
+                            </div>
+                            <div class="col">
+                                <div class="col-label">Oil Type</div>
+                                <select id="oilType" onchange="debouncedCalc()">
+                                    <option value="silicon">Silicon Oil</option>
+                                    <option value="glycerin">Glycerin</option>
+                                    <option value="neobee">Neobee M-20</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col"><div class="col-label">SG at Cal</div><input type="number" id="sgFluid" value="0.95" step="0.01" inputmode="decimal" oninput="debouncedCalc()"></div>
+                            <div class="col"><div class="col-label">Display Unit</div><select id="pressUnit" onchange="debouncedCalc()"><option value="mmH2O">mmH₂O</option><option value="inH2O">inH₂O</option><option value="kPa">kPa</option><option value="mbar">mbar</option><option value="bar">bar</option></select></div>
+                            <div class="col"><div class="col-label">Span (mmH₂O)</div><input type="number" id="spanMMH2O" value="1000" step="10" inputmode="decimal" oninput="debouncedCalc()"></div>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </div>
+
+        <!-- KOLOM KANAN: RESULT -->
+        <div>
+            <div class="panel-card">
+                <div class="section-title">Value Level</div>
+
+                <!-- BOILER RESULTS -->
+                <div id="boilerResults">
+                    <div class="hero-grid">
+                        <div class="hero-card" id="heroCardWR">
+                            <div class="hero-lbl">Level Actual (WR)</div>
+                            <div class="hero-val gold" id="heroWR">0.0 mm</div>
+                            <div class="hero-sub" id="heroWRPct">50.0%</div>
+                        </div>
+                        <div class="hero-card">
+                            <div class="hero-lbl">DCS Uncompensated</div>
+                            <div class="hero-val blue" id="heroDCS">0.0 mm</div>
+                            <div class="hero-sub" id="heroDCSPct">50.0%</div>
+                        </div>
+                    </div>
+
+                    <div class="level-wrap">
+                        <div class="level-bar"><div class="level-fill boiler" id="levelFillBoiler"></div></div>
+                        <div class="level-label" id="levelLabelBoiler">NR: 0.0 | WR: 0.0 | DCS: 0.0 mm</div>
+                    </div>
+
+                    <div class="result-box">
+                        <div class="result-row"><span class="result-lbl">Fasa Fluida Drum</span><span class="result-val gold" id="phaseStatus">🔥 SATURATED</span></div>
+                        <div class="result-row"><span class="result-lbl">Tinggi Air dr Tap Bawah</span><span class="result-val green" id="waterColHeight">300.0 mm</span></div>
+                        <div class="result-row"><span class="result-lbl">Level Swell Corr (NR)</span><span class="result-val violet" id="levelNR">0.0 mm (50.0%)</span></div>
+                        <div class="result-row"><span class="result-lbl">SG Hot / SG Steam</span><span class="result-val gold" id="sgUsed">0.8468 / 0.0106</span></div>
+                        <div class="result-row"><span class="result-lbl">Process Head / Wet Leg</span><span class="result-val green" id="headVsWet">300 / 600 mmH₂O</span></div>
+                        <div class="result-row"><span class="result-lbl">Δ SG Error</span><span class="result-val" id="sgError">+15.3%</span></div>
+                        <div class="result-row"><span class="result-lbl">Status Proses</span><span class="result-val green" id="levelStatus">✅ NORMAL</span></div>
+                    </div>
+                </div>
+
+                <!-- CAPILLARY RESULTS -->
+                <div id="capillaryResults" style="display:none;">
+                    <div class="hero-grid">
+                        <div class="hero-card">
+                            <div class="hero-lbl">Thermal Zero Shift</div>
+                            <div class="hero-val gold" id="shiftResult">0.00 mmH₂O</div>
+                            <div class="hero-sub" id="levelPct">0.00% dari Span</div>
+                        </div>
+                        <div class="hero-card">
+                            <div class="hero-lbl">SG Aktual Fluid</div>
+                            <div class="hero-val blue" id="sgActual">0.9500</div>
+                            <div class="hero-sub" id="deltaDensity">Δ 0.00%</div>
+                        </div>
+                    </div>
+
+                    <div class="level-wrap">
+                        <div class="level-bar"><div class="level-fill capillary" id="levelFillCap"></div></div>
+                        <div class="level-label" id="levelLabelCap">Zero Shift: 0.00 mmH₂O (0.00% span)</div>
+                    </div>
+
+                    <div class="result-box">
+                        <div class="result-row"><span class="result-lbl">SG at Cal Temp</span><span class="result-val gold" id="sgCal">0.9500</span></div>
+                        <div class="result-row"><span class="result-lbl">Drift Status</span><span class="result-val green" id="statusCap">✅ NORMAL</span></div>
+                        <div class="result-row"><span class="result-lbl">Fluid Temp Status</span><span class="result-val green" id="overheatWarn">✅ AMAN</span></div>
+                    </div>
+                </div>
+
+                <div class="info-box" id="infoBox">💡 Siap digunakan</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="signature">Made by<span>RANGGA.A</span></div>
+</div>
+
+<script>
+    let currentMode = 'boiler';
+    let steamMode = 'sat'; // 'sat' = Auto P<->T | 'free' = Bebas P & T (Subcooled / Hydrotest)
+    let lastSource = 'dp';
+    let steamSource = 'press';
+
+    const toMMH2OFactor = { mmh2o: 1, inh2o: 25.4, mbar: 10.197, kpa: 101.97, psi: 703.1, bar: 10197 };
+    const fromMMH2OFactor = { mmh2o: 1, inh2o: 0.03937, kpa: 0.00980665, mbar: 0.0980665, psi: 0.0014223, bar: 0.0000980665 };
+    const unitSymbol = { mmH2O: 'mmH₂O', inH2O: 'inH₂O', kPa: 'kPa', mbar: 'mbar', psi: 'psi', bar: 'bar' };
+    const oilExp = { silicon: 0.00107, glycerin: 0.0005, neobee: 0.00101 };
+    const oilTMax = { silicon: 300, glycerin: 200, neobee: 250 };
+
+    // IAPWS-IF97 Saturated Water & Steam Table: [T(°C), P_abs(bar), SG_water, SG_steam]
+    const steamTable = [
+        [0,     0.0061, 0.9998, 0.000005],
+        [25,    0.0317, 0.9970, 0.000023],
+        [50,    0.1235, 0.9881, 0.000083],
+        [80,    0.4738, 0.9718, 0.00029],
+        [100,   1.0133, 0.9584, 0.00060],
+        [120,   1.9867, 0.9434, 0.00112],
+        [150,   4.7616, 0.9166, 0.00255],
+        [180,   10.027, 0.8873, 0.00516],
+        [200,   15.549, 0.8643, 0.00786],
+        [212.4, 20.000, 0.8498, 0.01004],
+        [220,   23.180, 0.8403, 0.01160],
+        [240,   33.440, 0.8137, 0.01673],
+        [250,   39.740, 0.7994, 0.01996],
+        [260,   46.880, 0.7837, 0.02369],
+        [280,   64.120, 0.7508, 0.03315],
+        [300,   85.880, 0.7123, 0.04617],
+        [311.0, 100.00, 0.6884, 0.05546],
+        [320,   112.84, 0.6671, 0.06464],
+        [340,   146.01, 0.6105, 0.09276],
+        [350,   165.13, 0.5747, 0.11347],
+        [360,   186.51, 0.5283, 0.14399],
+        [370,   210.30, 0.4519, 0.20305]
+    ];
+
+    const $ = id => document.getElementById(id);
+    const clamp = (val, min, max) => isNaN(val) || !isFinite(val) ? min : Math.max(min, Math.min(max, val));
+
+    function lookupSteam(colIdx, val) {
+        if (val <= steamTable[0][colIdx]) {
+            const [t, p, sgW, sgS] = steamTable[0];
+            return { t, p, sgWater: sgW, sgSteam: sgS };
+        }
+        const last = steamTable[steamTable.length - 1];
+        if (val >= last[colIdx]) {
+            return { t: last[0], p: last[1], sgWater: last[2], sgSteam: last[3] };
+        }
+        for (let i = 0; i < steamTable.length - 1; i++) {
+            const a = steamTable[i], b = steamTable[i + 1];
+            if (val >= a[colIdx] && val <= b[colIdx]) {
+                const r = (val - a[colIdx]) / (b[colIdx] - a[colIdx]);
+                return {
+                    t: a[0] + r * (b[0] - a[0]),
+                    p: a[1] + r * (b[1] - a[1]),
+                    sgWater: a[2] + r * (b[2] - a[2]),
+                    sgSteam: a[3] + r * (b[3] - a[3])
+                };
+            }
+        }
+        return { t: 100, p: 1.0133, sgWater: 0.9584, sgSteam: 0.0006 };
+    }
+
+    const toMM = (v, u) => v * (toMMH2OFactor[u.toLowerCase()] || 1);
+    const fromMM = (v, u) => v * (fromMMH2OFactor[u.toLowerCase()] || 1);
+
+    function setMode(mode) {
+        currentMode = mode;
+        $('tabBoiler').classList.toggle('active', mode === 'boiler');
+        $('tabCapillary').classList.toggle('active', mode === 'capillary');
+        $('boilerInputs').style.display = mode === 'boiler' ? 'block' : 'none';
+        $('boilerResults').style.display = mode === 'boiler' ? 'block' : 'none';
+        $('capillaryInputs').style.display = mode === 'capillary' ? 'block' : 'none';
+        $('capillaryResults').style.display = mode === 'capillary' ? 'block' : 'none';
+        calc();
+    }
+
+    function setSteamMode(mode) {
+        steamMode = mode;
+        $('subSat').classList.toggle('active', mode === 'sat');
+        $('subFree').classList.toggle('active', mode === 'free');
+        if (mode === 'sat') {
+            onPressInput(true);
+        } else {
+            calc();
+        }
+    }
+
+    function onTempInput() {
+        steamSource = 'temp';
+        const temp = parseFloat($('drumTemp').value);
+        if (isNaN(temp)) return;
+        if (steamMode === 'sat') {
+            const st = lookupSteam(0, clamp(temp, 0, 370));
+            const ref = $('pressRef').value;
+            $('steamPress').value = ref === 'barg' ? Math.max(0, st.p - 1.0133).toFixed(2) : st.p.toFixed(2);
+        }
+        debouncedCalc();
+    }
+
+    function onPressInput(immediate = false) {
+        steamSource = 'press';
+        const pVal = parseFloat($('steamPress').value);
+        if (isNaN(pVal)) return;
+        if (steamMode === 'sat') {
+            const ref = $('pressRef').value;
+            if (ref === 'barg' && pVal <= 0) {
+                if (parseFloat($('drumTemp').value) >= 100) $('drumTemp').value = '30';
+            } else {
+                const pAbs = Math.max(0.0061, ref === 'barg' ? pVal + 1.0133 : pVal);
+                const st = lookupSteam(1, pAbs);
+                $('drumTemp').value = st.t.toFixed(1);
+            }
+        }
+        if (immediate) calc(); else debouncedCalc();
+    }
+
+    function onPressRefChange() {
+        const ref = $('pressRef').value;
+        if (steamMode === 'sat') {
+            const temp = clamp(parseFloat($('drumTemp').value) || 25, 0, 370);
+            const st = lookupSteam(0, temp);
+            $('steamPress').value = ref === 'barg' ? Math.max(0, st.p - 1.0133).toFixed(2) : st.p.toFixed(2);
+        } else {
+            const pVal = parseFloat($('steamPress').value) || 0;
+            const converted = ref === 'barg' ? Math.max(0, pVal - 1.0133) : pVal + 1.0133;
+            $('steamPress').value = converted.toFixed(2);
+        }
+        calc();
+    }
+
+    function updateNamurLED(mA) {
+        let cls = 'fault', txt = 'FAULT', txtCls = 'warn';
+        if (!isNaN(mA)) {
+            if (mA > 3.6 && mA < 3.8) { cls = 'low'; txt = 'LOW'; txtCls = 'orange'; }
+            else if (mA >= 3.8 && mA <= 20.5) { cls = 'normal'; txt = 'OK'; txtCls = 'green'; }
+            else if (mA > 20.5 && mA < 21.0) { cls = 'high'; txt = 'HIGH'; txtCls = 'orange'; }
+        }
+        $('namurLed').className = 'sim-led ' + cls;
+        $('namurText').innerText = txt;
+        $('namurText').className = 'namur-txt ' + txtCls;
+    }
+
+    function syncPctButtons(mA) {
+        const pct = ((mA - 4) / 16) * 100;
+        document.querySelectorAll('.btn-pct').forEach(btn => {
+            const target = parseFloat(btn.dataset.pct);
+            btn.classList.toggle('active', !isNaN(mA) && Math.abs(pct - target) < 0.2);
+        });
+    }
+
+    function onMAInput() {
+        lastSource = 'ma';
+        const ma = parseFloat($('simMA').value);
+        if (isNaN(ma)) {
+            updateNamurLED(NaN);
+            syncPctButtons(NaN);
+            return;
+        }
+        updateNamurLED(ma);
+        syncPctButtons(ma);
+
+        const txUnit = $('txUnit').value;
+        const lrvMM = toMM(parseFloat($('lrvVal').value) || 0, txUnit);
+        const urvMM = toMM(parseFloat($('urvVal').value) || 0, txUnit);
+        const span = urvMM - lrvMM;
+        if (Math.abs(span) < 0.001) return;
+
+        const pct = ((ma - 4) / 16) * 100;
+        const dpMM = lrvMM + (pct / 100) * span;
+        $('dpVal').value = fromMM(dpMM, txUnit).toFixed(2);
+        debouncedCalc();
+    }
+
+    function onDPInput() {
+        lastSource = 'dp';
+        debouncedCalc();
+    }
+
+    function setQuickPct(pct) {
+        const ma = 4 + (pct / 100) * 16;
+        $('simMA').value = ma.toFixed(3);
+        onMAInput();
+    }
+
+    function syncTemp(val) { $('actTemp').value = val; calc(); }
+    function syncSlider(val) { $('actTempSlider').value = val; calc(); }
+
+    let calcTimeout;
+    function debouncedCalc() { clearTimeout(calcTimeout); calcTimeout = setTimeout(calc, 60); }
+
+    function calc() {
+        const infoBox = $('infoBox');
+        infoBox.className = 'info-box';
+
+        if (currentMode === 'boiler') {
+            const txUnit = $('txUnit').value;
+            $('dpUnitLbl').innerText = unitSymbol[txUnit] || txUnit;
+
+            const lrvMM = toMM(parseFloat($('lrvVal').value) || 0, txUnit);
+            const urvMM = toMM(parseFloat($('urvVal').value) || 0, txUnit);
+            const dp = toMM(parseFloat($('dpVal').value) || 0, txUnit);
+            const span = urvMM - lrvMM;
+
+            const dcsLow = parseFloat($('dcsLow').value) || 0;
+            const dcsHigh = parseFloat($('dcsHigh').value) || 0;
+            const dcsSpan = dcsHigh - dcsLow;
+            const dcsUnit = $('dcsUnit').value || 'mm';
+
+            if (Math.abs(span) < 0.001 || Math.abs(dcsSpan) < 0.001) {
+                infoBox.innerHTML = '🚨 Span Transmitter atau DCS tidak boleh nol.';
+                infoBox.className = 'info-box critical';
+                return;
+            }
+
+            const tapDistance = Math.max(1, parseFloat($('tapDistance').value) || 600);
+            const centerline = parseFloat($('centerline').value) || 0;
+            const potOffset = parseFloat($('potOffset').value) || 0;
+            const sgWetLeg = Math.max(0.1, parseFloat($('sgWetLeg').value) || 1.0);
+
+            const pressRef = $('pressRef').value;
+            const pVal = Math.max(0, parseFloat($('steamPress').value) || 0);
+            const tempVal = clamp(parseFloat($('drumTemp').value) || 25, 0, 450);
+            const pAbs = Math.max(0.0061, pressRef === 'barg' ? pVal + 1.0133 : pVal);
+
+            // Deteksi Fasa Fluida: Saturated vs Subcooled vs Superheated
+            const stSatAtP = lookupSteam(1, pAbs);
+            const tSat = stSatAtP.t;
+            let sgAuto, sgSteam, phaseText, phaseCls;
+            let isSubcooled = false, isSuperheated = false;
+
+            if (steamMode === 'sat' && !(pressRef === 'barg' && pVal <= 0 && tempVal < 99.5)) {
+                sgAuto = stSatAtP.sgWater;
+                sgSteam = stSatAtP.sgSteam;
+                phaseText = `🔥 SATURATED (${tSat.toFixed(1)}°C)`;
+                phaseCls = 'gold';
+            } else if (tempVal < tSat - 0.5) {
+                isSubcooled = true;
+                const stTemp = lookupSteam(0, clamp(tempVal, 0, 370));
+                const dP = Math.max(0, pAbs - stTemp.p);
+                const compBeta = 0.000045 + 0.00000025 * clamp(tempVal, 0, 350);
+                sgAuto = clamp(stTemp.sgWater * (1 + compBeta * dP), 0.4, 1.02);
+                sgSteam = 0;
+                phaseText = `❄️ SUBCOOLED (Tsat: ${tSat.toFixed(1)}°C)`;
+                phaseCls = 'blue';
+            } else if (tempVal > tSat + 0.5) {
+                isSuperheated = true;
+                sgAuto = stSatAtP.sgWater;
+                sgSteam = stSatAtP.sgSteam;
+                phaseText = `⚠️ SUPERHEATED (>Tsat ${tSat.toFixed(1)}°C)`;
+                phaseCls = 'warn';
+            } else {
+                sgAuto = stSatAtP.sgWater;
+                sgSteam = stSatAtP.sgSteam;
+                phaseText = `🔥 SATURATED (${tSat.toFixed(1)}°C)`;
+                phaseCls = 'gold';
+            }
+
+            $('sgAuto').value = sgAuto.toFixed(4);
+            $('phaseStatus').innerText = phaseText;
+            $('phaseStatus').className = `result-val ${phaseCls}`;
+
+            const sgOverrideVal = parseFloat($('sgOverride').value);
+            const isManual = !isNaN(sgOverrideVal) && $('sgOverride').value.trim() !== '';
+            const sgHot = clamp(isManual ? sgOverrideVal : sgAuto, 0.3, 1.1);
+
+            const effectiveWetLeg = tapDistance + potOffset;
+            const wetLegPressMM = effectiveWetLeg * sgWetLeg;
+            const processHeadMM = dp + wetLegPressMM - (tapDistance * sgSteam);
+            const densityDiff = sgHot - sgSteam;
+            const waterColMM = densityDiff > 0.01 ? processHeadMM / densityDiff : 0;
+
+            const levelWR = waterColMM - centerline;
+            const levelWRPct = clamp(((levelWR - dcsLow) / dcsSpan) * 100, 0, 100);
+
+            const rawPct = ((dp - lrvMM) / span) * 100;
+            const levelDCSPct = clamp(rawPct, 0, 100);
+            const levelDCS = dcsLow + (levelDCSPct / 100) * dcsSpan;
+
+            const steamFlow = parseFloat($('steamFlow').value) || 0;
+            const feedFlow = parseFloat($('feedFlow').value) || 0;
+            const swell = isSubcooled ? 0 : (steamFlow - feedFlow) * (0.01 + pAbs * 0.0015);
+            const levelNR = levelWR + swell;
+            const levelNRPct = clamp(((levelNR - dcsLow) / dcsSpan) * 100, 0, 100);
+
+            const calcMA = 4 + (rawPct / 100) * 16;
+            if (lastSource !== 'ma' && document.activeElement !== $('simMA')) {
+                const displayMA = clamp(calcMA, 3.5, 22);
+                $('simMA').value = displayMA.toFixed(3);
+                updateNamurLED(displayMA);
+                syncPctButtons(displayMA);
+            }
+
+            const rawSimMA = parseFloat($('simMA').value);
+            const currentMA = isNaN(rawSimMA) ? calcMA : rawSimMA;
+            const isNamurFault = currentMA <= 3.6 || currentMA >= 21.0;
+
+            const sgError = ((sgWetLeg - sgHot) / sgWetLeg) * 100;
+
+            $('heroWR').innerText = `${levelWR.toFixed(1)} ${dcsUnit}`;
+            $('heroWRPct').innerText = `${levelWRPct.toFixed(1)}%`;
+            $('heroDCS').innerText = `${levelDCS.toFixed(1)} ${dcsUnit}`;
+            $('heroDCSPct').innerText = `${levelDCSPct.toFixed(1)}%`;
+
+            $('waterColHeight').innerText = `${waterColMM.toFixed(1)} mm`;
+            $('levelNR').innerText = `${levelNR.toFixed(1)} ${dcsUnit} (${levelNRPct.toFixed(1)}%)`;
+            $('sgUsed').innerText = `${sgHot.toFixed(4)} / ${sgSteam.toFixed(4)} ${isManual ? '[MAN]' : isSubcooled ? '[SUB]' : '[SAT]'}`;
+            $('headVsWet').innerText = `${fromMM(processHeadMM, txUnit).toFixed(1)} / ${fromMM(wetLegPressMM, txUnit).toFixed(1)} ${unitSymbol[txUnit]}`;
+            $('sgError').innerText = `${sgError >= 0 ? '+' : ''}${sgError.toFixed(1)}%`;
+            $('sgError').className = Math.abs(sgError) > 10 ? 'result-val orange' : 'result-val green';
+
+            let statusTxt = '✅ NORMAL', statusCls = 'green', cardCls = '', heroCls = 'gold';
+            if (isNamurFault) {
+                statusTxt = '🚨 TX FAULT (BAD PV)';
+                statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
+            } else if (levelNRPct <= 5) {
+                statusTxt = '⛔ LLWL TRIP (DRY DRUM!)';
+                statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
+            } else if (levelNRPct >= 95) {
+                statusTxt = '⛔ HHWL TRIP (OVER WATER!)';
+                statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
+            } else if (levelNRPct < 15) {
+                statusTxt = '🔴 LOW LEVEL (LWL)';
+                statusCls = 'orange'; cardCls = 'warning'; heroCls = 'orange';
+            } else if (levelNRPct > 85) {
+                statusTxt = '🔴 HIGH LEVEL (HWL)';
+                statusCls = 'orange'; cardCls = 'warning'; heroCls = 'orange';
+            }
+
+            $('levelStatus').innerText = statusTxt;
+            $('levelStatus').className = `result-val ${statusCls}`;
+            $('heroCardWR').className = `hero-card ${cardCls}`;
+            $('heroWR').className = `hero-val ${heroCls}`;
+
+            $('levelFillBoiler').style.width = `${levelNRPct}%`;
+            $('levelLabelBoiler').innerText = `NR: ${levelNR.toFixed(1)} | WR: ${levelWR.toFixed(1)} | DCS: ${levelDCS.toFixed(1)} ${dcsUnit}`;
+
+            if (isNamurFault) {
+                infoBox.innerHTML = `🚨 NAMUR FAULT (${currentMA.toFixed(2)} mA) — Kabel putus / sensor rusak!`;
+                infoBox.className = 'info-box critical';
+            } else if (isSuperheated) {
+                infoBox.innerHTML = `⚠️ PERINGATAN: Suhu ${tempVal.toFixed(1)}°C > Titik Didih (${tSat.toFixed(1)}°C) pada ${pAbs.toFixed(2)} bara — Air menguap / sensor PT atau RTD tidak sinkron!`;
+                infoBox.className = 'info-box warning';
+            } else if (levelNRPct <= 5) {
+                infoBox.innerHTML = `⛔ BAHAYA LLWL (${currentMA.toFixed(2)} mA / ${levelNRPct.toFixed(1)}%) — Sensor sehat, air drum habis! Risiko boiler TRIP / overheating!`;
+                infoBox.className = 'info-box critical';
+            } else if (levelNRPct >= 95) {
+                infoBox.innerHTML = `⛔ BAHAYA HHWL (${currentMA.toFixed(2)} mA / ${levelNRPct.toFixed(1)}%) — Drum Over Water !!`;
+                infoBox.className = 'info-box critical';
+            } else if (levelNRPct < 15 || levelNRPct > 85) {
+                infoBox.innerHTML = `⚠️ PERINGATAN LEVEL (${levelNRPct.toFixed(1)}%) | SG Air: ${sgAuto.toFixed(4)} | SG Uap: ${sgSteam.toFixed(4)}`;
+                infoBox.className = 'info-box warning';
+            } else if (isSubcooled) {
+                infoBox.innerHTML = `❄️ SUBCOOLED (${tempVal.toFixed(1)}°C < Tsat ${tSat.toFixed(1)}°C @ ${pAbs.toFixed(2)} bara) → Belum mendidih, SG Air: ${sgAuto.toFixed(4)} | SG Uap: 0`;
+            } else {
+                infoBox.innerHTML = `💡 Steam Table (${tempVal.toFixed(1)}°C / ${pAbs.toFixed(2)} bara) → SG Air: ${sgAuto.toFixed(4)} | SG Uap: ${sgSteam.toFixed(4)}`;
+            }
+
+        } else {
+            const hpLen = parseFloat($('hpLen').value) || 0;
+            const lpLen = parseFloat($('lpLen').value) || 0;
+            const calTemp = parseFloat($('calTemp').value) || 25;
+            const actTemp = parseFloat($('actTemp').value) || 30;
+            const sgFluid = Math.max(0.5, parseFloat($('sgFluid').value) || 0.95);
+            const spanMM = Math.max(10, parseFloat($('spanMMH2O').value) || 1000);
+            const oilType = $('oilType').value;
+            const mounting = $('mounting').value;
+            const pressUnit = $('pressUnit').value;
+
+            const tMax = oilTMax[oilType];
+            $('tMaxOil').value = tMax;
+            $('actTempSlider').max = tMax + 50;
+            $('actTempSlider').value = actTemp;
+
+            const tempDisplay = $('tempDisplay');
+            tempDisplay.innerText = actTemp + ' °C';
+            tempDisplay.className = actTemp > tMax ? 'temp-display warn' : 'temp-display';
+
+            const expCoef = oilExp[oilType];
+            const densityAct = sgFluid / (1 + expCoef * (actTemp - calTemp));
+            const deltaDensity = ((densityAct - sgFluid) / sgFluid) * 100;
+
+            let imbalanceCal = (hpLen - lpLen) * 1000 * sgFluid;
+            let imbalanceAct = (hpLen - lpLen) * 1000 * densityAct;
+            if (mounting === 'reverse') { imbalanceCal *= -1; imbalanceAct *= -1; }
+
+            const shiftMM = imbalanceAct - imbalanceCal;
+            const shiftVal = fromMM(shiftMM, pressUnit);
+            const unit = unitSymbol[pressUnit] || pressUnit;
+            const levelError = (shiftMM / spanMM) * 100;
+            const drift = Math.abs(levelError);
+
+            $('shiftResult').innerText = `${shiftVal.toFixed(2)} ${unit}`;
+            $('shiftResult').className = `hero-val ${drift > 2 ? 'orange' : 'gold'}`;
+            $('levelPct').innerText = `${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}% dari Span`;
+            $('sgActual').innerText = densityAct.toFixed(4);
+            $('deltaDensity').innerText = `Δ ${deltaDensity >= 0 ? '+' : ''}${deltaDensity.toFixed(2)}%`;
+            $('sgCal').innerText = sgFluid.toFixed(4);
+
+            $('statusCap').innerText = drift > 5 ? '⛔ DRIFT KRITIS' : drift > 2 ? '⚠️ DRIFT' : '✅ NORMAL';
+            $('statusCap').className = `result-val ${drift > 5 ? 'warn' : drift > 2 ? 'orange' : 'green'}`;
+
+            $('overheatWarn').innerText = actTemp > tMax ? '🔥 BOILING!' : actTemp > tMax * 0.85 ? '⚠️ WASPADA' : '✅ AMAN';
+            $('overheatWarn').className = `result-val ${actTemp > tMax ? 'warn' : actTemp > tMax * 0.85 ? 'orange' : 'green'}`;
+
+            $('levelFillCap').style.width = `${clamp(50 + levelError, 0, 100)}%`;
+            $('levelLabelCap').innerText = `Zero Shift: ${shiftVal.toFixed(2)} ${unit} (${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}% span)`;
+
+            if (actTemp > tMax) {
+                infoBox.innerHTML = `🔥 Suhu ${actTemp}°C melebihi T Max (${tMax}°C)! Fill fluid berisiko mendidih.`;
+                infoBox.className = 'info-box critical';
+            } else if (drift > 2) {
+                infoBox.innerHTML = `⚠️ Zero shift ${levelError.toFixed(2)}% akibat beda elevasi HP/LP saat suhu berubah.`;
+                infoBox.className = 'info-box warning';
+            } else {
+                infoBox.innerHTML = `💡 Suhu aman. Perubahan densitas fluida ${deltaDensity.toFixed(2)}%.`;
+            }
+        }
+    }
+
+    onPressInput(true);
+
+    // Dipakai di panel geser aplikasi utama: geser ke kanan / ESC untuk menutup.
+    if (window.parent !== window) {
+        let sx = 0, sy = 0, skip = true;
+        const closePanel = () => window.parent.postMessage('lvl-close', '*');
+        document.addEventListener('touchstart', e => {
+            skip = !!e.target.closest('input, select');
+            sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        }, { passive: true });
+        document.addEventListener('touchend', e => {
+            const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+            if (!skip && dx > 80 && Math.abs(dx) > Math.abs(dy) * 2) closePanel();
+        }, { passive: true });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
+    }
+</script>
+</body>
+</html>

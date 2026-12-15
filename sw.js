@@ -7,7 +7,7 @@
 // salah satu modul tidak ada di cache / beda versi, script.js langsung error.
 // Menambah / mengganti nama file JS => update PRECACHE DAN naikkan VERSION.
 
-const VERSION = 'v6';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v8';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
@@ -21,6 +21,10 @@ const PRECACHE = [
     // aplikasi utama & tambahan
     './script.js',
     './oleo-density.js',
+    // panel geser Level & Displacer
+    './level-slide.js',
+    './level.html',
+    './displacer.html',
     // aset
     './style.css',
     './manifest.json',
@@ -66,16 +70,19 @@ self.addEventListener('fetch', event => {
 
     // 1) Navigasi HTML → network-first, fallback ke cache index
     if (req.mode === 'navigate') {
+        // level.html / displacer.html (iframe) juga navigasi: simpan terpisah agar tidak menimpa index.html
+        const tool = url.pathname.match(/\/(level|displacer)(\.html)?$/);
+        const page = tool ? './' + tool[1] + '.html' : './index.html';
         event.respondWith(
             fetch(req)
                 .then(resp => {
                     if (resp && resp.ok) {
                         const clone = resp.clone();
-                        caches.open(CACHE_NAME).then(c => c.put('./index.html', clone));
+                        caches.open(CACHE_NAME).then(c => c.put(page, clone));
                     }
                     return resp;
                 })
-                .catch(() => caches.match('./index.html'))
+                .catch(() => caches.match(page))
         );
         return;
     }
