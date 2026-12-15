@@ -355,11 +355,40 @@
         .hd-icon { display: inline-flex; color: #c9a830; filter: drop-shadow(0 0 8px rgba(201,168,48,0.12)); animation: hdPulse 2.4s ease-in-out infinite; }
         .hd-brand { font-size: 14.5px; font-weight: 800; letter-spacing: 1.4px; line-height: 1.2; color: #f0f2f5; text-transform: uppercase; }
         .hd-dept { font-size: 9px; color: #c9a830; font-weight: 700; letter-spacing: 2.6px; text-indent: 2.6px; padding: 3px 13px; background: rgba(201,168,48,0.12); border: 1px solid #a88722; border-radius: 20px; text-transform: uppercase; }
-        .hd-tags { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-        .hd-tag { font-size: 8.5px; font-weight: 800; letter-spacing: 1.2px; padding: 3px 10px; border-radius: 20px; border: 1px solid rgba(201,168,48,0.45); color: #c9a830; }
-        .hd-tag.on { background: #c9a830; border-color: #c9a830; color: #0b0c0e; }
         @keyframes hdPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.62; } }
+
+        /* ---- Keterangan di bawah level: kartu kecil rapi (bukan satu baris panjang ber-"|") ---- */
+        .result-sub { width: 100%; }
+        .rs-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; width: 100%; }
+        .rs-chips.c3 { grid-template-columns: repeat(3, 1fr); }
+        .rs-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; padding: 7px 4px; border-radius: 9px; background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.08); }
+        .rs-chips:not(.c3) .rs-chip:last-child:nth-child(odd) { grid-column: 1 / -1; }
+        .rs-chip i { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--muted, #98a2b3); }
+        .rs-chip b { font: 700 11.5px/1.2 'Consolas', monospace; font-variant-numeric: tabular-nums; color: #f2f4f7; white-space: nowrap; }
+        .rs-chip b small { font: 600 9px/1 'Consolas', monospace; color: var(--muted, #98a2b3); margin-left: 4px; }
+        .rs-chip.ok b { color: var(--green); }
+        .rs-chip.bad b { color: var(--orange); }
+        .rs-notes { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+        .rs-note { font-size: 9.5px; font-weight: 700; color: var(--orange); text-align: center; text-wrap: balance; }
+        .level-label { display: flex; justify-content: space-around; align-items: center; gap: 6px; font-size: 10px; color: #f2f4f7; font-weight: 700; margin: 2px 2px 4px; }
+        .level-label span { white-space: nowrap; }
+        .level-label i { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--muted, #98a2b3); margin-right: 4px; }
+        .level-label em { font-style: normal; color: var(--red); letter-spacing: .6px; }
+        .ps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        .ps-title { font-size: 10px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; color: var(--gold); }
+        .ps-tag { font: 700 10px/1 'Consolas', monospace; padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14); color: #f2f4f7; white-space: nowrap; }
+        .ps-tag.green { color: var(--green); border-color: var(--green-border, rgba(0,230,118,.35)); }
+        .ps-note { font-size: 9.5px; line-height: 1.5; margin-top: 8px; color: #b0b8c4; text-align: left; text-wrap: pretty; }
+        .ps-note > span:first-child { font-weight: 800; letter-spacing: .8px; margin-right: 5px; text-transform: uppercase; }
+        .physics-strip .rs-chips { margin-top: 0; }
+        .physics-strip .rs-chip b { color: #f2f4f7; }
+        .physics-strip .rs-chip.gold b { color: var(--gold); }
+        .physics-strip .rs-chip.blue b { color: var(--blue); }
+        .physics-strip .rs-chip[style*="--c"] b { color: var(--c); }
+        .physics-strip .verdict { margin-top: 10px; }
     </style>
+    <script src="./tool-theme.js"></script>
+    <script src="./tool-spec.js" data-tool="displacer"></script>
 </head>
 <body>
 <div class="container">
@@ -367,7 +396,6 @@
         <div class="hd-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.35"/><polygon points="13 5 7 13 12 13 11 19 17 11 12 11 13 5" fill="currentColor" stroke="none"/></svg></div>
         <div class="hd-brand">ELECTRICAL &amp; INSTRUMENT</div>
         <div class="hd-dept">DEPARTMENT</div>
-        <div class="hd-tags"><span class="hd-tag">DISPLACER CORRECTION</span><span class="hd-tag on" id="modeBadge">SINGLE FLUID</span></div>
     </div>
 
     <div class="content">
@@ -628,7 +656,7 @@
         </div>
 
         <div class="level-bar"><div class="level-fill" id="levelFill" style="width:50%;"></div></div>
-        <div class="level-label" id="levelLabel">—</div>
+        <div class="level-label" id="levelLabel"><span>—</span></div>
 
         <div class="physics-strip" id="physicsStrip">
             <b>Prinsip Fisika:</b> Displacer mengukur gaya apung, bukan level.<br>
@@ -868,7 +896,6 @@ function setMode(m) {
     $('ptFluidIfaceWrap').style.display = m === 'interface' ? 'block' : 'none';
     $('tabSingle').classList.toggle('active', m === 'single');
     $('tabIface').classList.toggle('active', m === 'interface');
-    $('modeBadge').textContent = m === 'single' ? 'SINGLE FLUID' : 'INTERFACE LEVEL';
     saveState();
     calc();
 }
@@ -979,7 +1006,7 @@ function updateResultFromMA(ma) {
             ? `Arus ${ma.toFixed(3)} mA ≤ 3.6 mA (Loop Open / Sensor Fail Low)`
             : `Arus ${ma.toFixed(3)} mA ≥ 21.0 mA (Short / Sensor Fail High)`;
         $('levelFill').style.width = ma <= 3.6 ? '0%' : '100%';
-        $('levelLabel').innerText = `mA: ${ma.toFixed(3)} — OUT OF OPERATING RANGE`;
+        $('levelLabel').innerHTML = `<span><i style="text-transform:none">mA</i>${ma.toFixed(3)}</span><span><em>OUT OF OPERATING RANGE</em></span>`;
         if (mode === 'interface') updateVesselInterface(ma <= 3.6 ? 0 : 100, p.sgLAct, p.sgUAct);
         return;
     }
@@ -1014,21 +1041,28 @@ function updateResultFromMA(ma) {
 
     $('resMain').innerHTML = `${actLevel.toFixed(2)}<span class="unit-large">${esc(p.unit)}</span>`;
 
-    let rangeWarn = '';
-    if (actPct < -0.01) rangeWarn = ' • ⚠️ Di bawah LRV';
-    else if (actPct > 100.01) rangeWarn = ' • ⚠️ Over-range (Tenggelam penuh)';
+    const notes = [];
+    if (actPct < -0.01) notes.push('⚠️ Di bawah LRV');
+    else if (actPct > 100.01) notes.push('⚠️ Over-range (Tenggelam penuh)');
+    if (status === 'low') notes.push('⚠️ NAMUR Low (3.6–3.8 mA)');
+    else if (status === 'high') notes.push('⚠️ NAMUR High (20.5–21 mA)');
 
-    let lenInfo = '';
-    if (p.lenVal > 0) {
-        const physH = clamp(frAct, 0, 1) * p.lenVal;
-        lenInfo = ` | Tinggi fisik: ${physH.toFixed(2)}/${p.lenVal} ${p.lenUnit}`;
-    }
-
-    $('resSub').innerText =
-        `Actual: ${actPct.toFixed(2)}% | DCS: ${dcsRead.toFixed(2)} ${p.unit} (${dcsPct.toFixed(1)}%) | Err: ${errLevel >= 0 ? '+' : ''}${errLevel.toFixed(2)} ${p.unit}${lenInfo}${rangeWarn}${statusNote}`;
+    const u = esc(p.unit), errStr = `${errLevel >= 0 ? '+' : ''}${errLevel.toFixed(2)}`;
+    const physH = clamp(frAct, 0, 1) * p.lenVal;
+    $('resSub').innerHTML =
+        '<div class="rs-chips">' +
+        `<div class="rs-chip"><i>Actual</i><b>${actPct.toFixed(2)} %</b></div>` +
+        `<div class="rs-chip"><i>DCS</i><b>${dcsRead.toFixed(2)} ${u}${p.unit === '%' ? '' : `<small>${dcsPct.toFixed(1)}%</small>`}</b></div>` +
+        `<div class="rs-chip ${Math.abs(errLevel) < 0.005 ? 'ok' : 'bad'}"><i>Error</i><b>${errStr} ${u}</b></div>` +
+        (p.lenVal > 0 ? `<div class="rs-chip"><i>Tinggi Fisik</i><b>${physH.toFixed(2)} / ${p.lenVal} ${esc(p.lenUnit)}</b></div>` : '') +
+        '</div>' +
+        (notes.length ? '<div class="rs-notes">' + notes.map(n => `<div class="rs-note">${n}</div>`).join('') + '</div>' : '');
+    // teks polos untuk tombol Copy Summary
+    $('resSub').dataset.plain = `Actual: ${actPct.toFixed(2)}% | DCS: ${dcsRead.toFixed(2)} ${p.unit} (${dcsPct.toFixed(1)}%) | Err: ${errStr} ${p.unit}` +
+        (p.lenVal > 0 ? ` | Tinggi fisik: ${physH.toFixed(2)}/${p.lenVal} ${p.lenUnit}` : '') + notes.map(n => ' | ' + n).join('');
 
     $('levelFill').style.width = clamp(actPct, 0, 100) + '%';
-    $('levelLabel').innerText = `mA: ${ma.toFixed(3)} | Actual Level: ${actPct.toFixed(1)}% | DCS: ${dcsPct.toFixed(1)}%`;
+    $('levelLabel').innerHTML = `<span><i style="text-transform:none">mA</i>${ma.toFixed(3)}</span><span><i>Actual</i>${actPct.toFixed(1)}%</span><span><i>DCS</i>${dcsPct.toFixed(1)}%</span>`;
 }
 
 function toggleRefTable() {
@@ -1124,13 +1158,17 @@ function calc() {
         }
 
         const wetCalText = Math.abs(sgAct - sgCal) > 0.001 && lenVal > 0
-            ? `<br><span style="color:#8fd3ff">Wet-Cal Info:</span> Di fluida Cal (SG ${sgCal.toFixed(3)}), simulasi 100% proses setara rendam <b>${(lenVal * sgRatio).toFixed(2)} ${esc(lenUnit)}</b> (${(sgRatio * 100).toFixed(1)}% bandul).`
+            ? `<div class="ps-note"><span style="color:#8fd3ff">Wet-Cal</span>Di fluida Cal (SG ${sgCal.toFixed(3)}), simulasi 100% proses setara rendam <b style="color:var(--gold)">${(lenVal * sgRatio).toFixed(2)} ${esc(lenUnit)}</b> (${(sgRatio * 100).toFixed(1)}% bandul).</div>`
             : '';
-        const ptInfo = ptEnabled ? `<br><span style="color:var(--blue)">P&amp;T Comp ON:</span> T ${tCal}°C → ${tOp}°C | P ${pOp} bar` : '';
+        const ptInfo = ptEnabled ? `<div class="ps-note"><span style="color:var(--blue)">P&amp;T Comp ON</span>T ${tCal} → ${tOp} °C · P ${pOp} bar</div>` : '';
 
         $('physicsStrip').innerHTML =
-            `<b>Single Fluid Mode</b> — Correction Factor: <b style="color:var(--green)">×${corrFactor.toFixed(4)}</b><br>` +
-            `<span style="color:#cbd5e1">SG Cal: <b style="color:var(--gold)">${sgCal.toFixed(3)}</b> | SG Act: <b style="color:var(--blue)">${sgAct.toFixed(4)}</b> | Displacer: <b>${lenVal} ${esc(lenUnit)}</b></span>` +
+            `<div class="ps-head"><span class="ps-title">Single Fluid Mode</span><span class="ps-tag green">CF ×${corrFactor.toFixed(4)}</span></div>` +
+            '<div class="rs-chips c3">' +
+            `<div class="rs-chip gold"><i>SG Cal</i><b>${sgCal.toFixed(3)}</b></div>` +
+            `<div class="rs-chip blue"><i>SG Act</i><b>${sgAct.toFixed(4)}</b></div>` +
+            `<div class="rs-chip"><i>Displacer</i><b>${lenVal} ${esc(lenUnit)}</b></div>` +
+            '</div>' +
             ptInfo + wetCalText +
             `<div class="verdict ${vClass}">${vText}</div>`;
 
@@ -1234,12 +1272,19 @@ function calc() {
             vClass = 'exact'; vText = '✓ Error mid-span sangat kecil, cek tabel untuk 0% & 100%';
         }
 
-        const ptInfo = ptEnabled ? `<br><span style="color:var(--blue)">P&amp;T Comp ON:</span> T ${tCal}°C → ${tOp}°C | P ${pOp} bar (cairan penuh)` : '';
+        const ptInfo = ptEnabled ? `<div class="ps-note"><span style="color:var(--blue)">P&amp;T Comp ON</span>T ${tCal} → ${tOp} °C · P ${pOp} bar (cairan penuh)</div>` : '';
 
         $('physicsStrip').innerHTML =
-            '<b>Interface Level Mode</b> — syarat: displacer <u>harus terendam penuh</u> oleh kedua fluida.<br>' +
-            `<span style="color:#cbd5e1"><span style="color:#64a5ff">Lower</span> Cal/Act: <b>${sgLCal.toFixed(3)} / ${sgLAct.toFixed(4)}</b> | <span style="color:#ffa726">Upper</span> Cal/Act: <b>${sgUCal.toFixed(3)} / ${sgUAct.toFixed(4)}</b></span><br>` +
-            `<span style="color:#cbd5e1">ΔSG Cal: <b style="color:var(--gold)">${dSG_cal.toFixed(4)}</b> | ΔSG Act: <b style="color:var(--blue)">${dSG_act.toFixed(4)}</b> | Bandul: <b>${lenVal} ${esc(lenUnit)}</b></span>` +
+            `<div class="ps-head"><span class="ps-title">Interface Level Mode</span><span class="ps-tag">Bandul ${lenVal} ${esc(lenUnit)}</span></div>` +
+            '<div class="rs-chips c3">' +
+            `<div class="rs-chip blue"><i>SG Lower Cal</i><b>${sgLCal.toFixed(3)}</b></div>` +
+            `<div class="rs-chip" style="--c:#ffa726"><i>SG Upper Cal</i><b>${sgUCal.toFixed(3)}</b></div>` +
+            `<div class="rs-chip gold"><i>ΔSG Cal</i><b>${dSG_cal.toFixed(4)}</b></div>` +
+            `<div class="rs-chip blue"><i>SG Lower Act</i><b>${sgLAct.toFixed(4)}</b></div>` +
+            `<div class="rs-chip" style="--c:#ffa726"><i>SG Upper Act</i><b>${sgUAct.toFixed(4)}</b></div>` +
+            `<div class="rs-chip gold"><i>ΔSG Act</i><b>${dSG_act.toFixed(4)}</b></div>` +
+            '</div>' +
+            '<div class="ps-note">Syarat: displacer <u>harus terendam penuh</u> oleh kedua fluida.</div>' +
             ptInfo +
             `<div class="verdict ${vClass}">${vText}</div>`;
 
@@ -1286,7 +1331,7 @@ function copyResult() {
     const ma = $('simMA').value || '—';
     const dcs = $('simDCS').value || '—';
     const resMain = $('resMain').innerText.trim();
-    const resSub = $('resSub').innerText.trim();
+    const resSub = ($('resSub').querySelector('.rs-chips') ? $('resSub').dataset.plain : $('resSub').innerText).trim();
     const ptStr = ptEnabled ? `\nP&T Comp: T ${lastParams.tCal}→${lastParams.tOp}°C, P ${lastParams.pOp} bar` : '';
     let header = mode === 'single'
         ? `[DISPLACER CORRECTION - SINGLE FLUID]\nSG Cal: ${lastParams.sgCal} | SG Act: ${lastParams.sgAct.toFixed(4)}`

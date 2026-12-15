@@ -639,12 +639,21 @@
         .hd-icon { display: inline-flex; color: #c9a830; filter: drop-shadow(0 0 8px rgba(201,168,48,0.12)); animation: hdPulse 2.4s ease-in-out infinite; }
         .hd-brand { font-size: 14.5px; font-weight: 800; letter-spacing: 1.4px; line-height: 1.2; color: #f0f2f5; text-transform: uppercase; }
         .hd-dept { font-size: 9px; color: #c9a830; font-weight: 700; letter-spacing: 2.6px; text-indent: 2.6px; padding: 3px 13px; background: rgba(201,168,48,0.12); border: 1px solid #a88722; border-radius: 20px; text-transform: uppercase; }
-        .hd-tags { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-        .hd-tag { font-size: 8.5px; font-weight: 800; letter-spacing: 1.2px; padding: 3px 10px; border-radius: 20px; border: 1px solid rgba(201,168,48,0.45); color: #c9a830; }
-        .hd-tag.on { background: #c9a830; border-color: #c9a830; color: #0b0c0e; }
         @keyframes hdPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.62; } }
+
+        /* ---- Keterangan di bawah level: rapi & seimbang ---- */
+        .hint-txt, .info-box { text-wrap: balance; }
+        .hint-txt { padding: 0 8px; }
+        .level-label { display: flex; justify-content: space-around; align-items: center; gap: 6px; color: var(--text, var(--text1, #eef2f8)); font-weight: 700; }
+        .level-label span { white-space: nowrap; }
+        .level-label i { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: .9px; text-transform: uppercase; color: var(--muted, #5a6478); margin-right: 4px; }
+        .ib-head { font-weight: 800; letter-spacing: .3px; }
+        .ib-detail { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 14px; margin-top: 5px; font-size: 10px; font-weight: 600; font-family: var(--mono); font-variant-numeric: tabular-nums; opacity: .92; }
+        .ib-detail span { white-space: nowrap; }
+        .ib-note { margin-top: 5px; font-size: 10.5px; font-weight: 600; line-height: 1.45; text-wrap: balance; }
     </style>
     <script src="./tool-theme.js"></script>
+    <script src="./tool-spec.js" data-tool="level"></script>
 </head>
 <body>
 <div class="container">
@@ -652,7 +661,6 @@
         <div class="hd-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.35"/><polygon points="13 5 7 13 12 13 11 19 17 11 12 11 13 5" fill="currentColor" stroke="none"/></svg></div>
         <div class="hd-brand">ELECTRICAL &amp; INSTRUMENT</div>
         <div class="hd-dept">DEPARTMENT</div>
-        <div class="hd-tags"><span class="hd-tag">LEVEL COMPENSATION</span><span class="hd-tag on" id="modeBadge">BOILER DRUM</span></div>
     </div>
 
     <div class="mode-tabs">
@@ -839,7 +847,7 @@
 
                     <div class="level-wrap">
                         <div class="level-bar"><div class="level-fill boiler" id="levelFillBoiler"></div></div>
-                        <div class="level-label" id="levelLabelBoiler">NR: 0.0 | WR: 0.0 | DCS: 0.0 mm</div>
+                        <div class="level-label" id="levelLabelBoiler"><span><i>NR</i>0.0</span><span><i>WR</i>0.0</span><span><i>DCS</i>0.0 mm</span></div>
                     </div>
 
                     <div class="result-box">
@@ -870,7 +878,7 @@
 
                     <div class="level-wrap">
                         <div class="level-bar"><div class="level-fill capillary" id="levelFillCap"></div></div>
-                        <div class="level-label" id="levelLabelCap">Zero Shift: 0.00 mmH₂O (0.00% span)</div>
+                        <div class="level-label" id="levelLabelCap"><span><i>Zero Shift</i>0.00 mmH₂O</span><span><i>Span</i>0.00%</span></div>
                     </div>
 
                     <div class="result-box">
@@ -958,7 +966,6 @@
 
     function setMode(mode) {
         currentMode = mode;
-        $('modeBadge').innerText = mode === 'boiler' ? 'BOILER DRUM' : 'REMOTE SEAL';
         $('tabBoiler').classList.toggle('active', mode === 'boiler');
         $('tabCapillary').classList.toggle('active', mode === 'capillary');
         $('boilerInputs').style.display = mode === 'boiler' ? 'block' : 'none';
@@ -1082,6 +1089,15 @@
     let calcTimeout;
     function debouncedCalc() { clearTimeout(calcTimeout); calcTimeout = setTimeout(calc, 60); }
 
+    // Kotak info: judul + rincian (tiap item tidak terpotong di tengah) + catatan opsional
+    function setInfo(cls, head, items, note) {
+        const el = $('infoBox');
+        el.className = 'info-box' + (cls ? ' ' + cls : '');
+        el.innerHTML = `<div class="ib-head">${head}</div>` +
+            (items && items.length ? `<div class="ib-detail">${items.map(t => `<span>${t}</span>`).join('')}</div>` : '') +
+            (note ? `<div class="ib-note">${note}</div>` : '');
+    }
+
     function calc() {
         const infoBox = $('infoBox');
         infoBox.className = 'info-box';
@@ -1101,8 +1117,7 @@
             const dcsUnit = $('dcsUnit').value || 'mm';
 
             if (Math.abs(span) < 0.001 || Math.abs(dcsSpan) < 0.001) {
-                infoBox.innerHTML = '🚨 Span Transmitter atau DCS tidak boleh nol.';
-                infoBox.className = 'info-box critical';
+                setInfo('critical', '🚨 Span Transmitter atau DCS tidak boleh nol', null, null);
                 return;
             }
 
@@ -1226,27 +1241,22 @@
             $('heroWR').className = `hero-val ${heroCls}`;
 
             $('levelFillBoiler').style.width = `${levelNRPct}%`;
-            $('levelLabelBoiler').innerText = `NR: ${levelNR.toFixed(1)} | WR: ${levelWR.toFixed(1)} | DCS: ${levelDCS.toFixed(1)} ${dcsUnit}`;
+            $('levelLabelBoiler').innerHTML = `<span><i>NR</i>${levelNR.toFixed(1)}</span><span><i>WR</i>${levelWR.toFixed(1)}</span><span><i>DCS</i>${levelDCS.toFixed(1)} ${dcsUnit}</span>`;
 
             if (isNamurFault) {
-                infoBox.innerHTML = `🚨 NAMUR FAULT (${currentMA.toFixed(2)} mA) — Kabel putus / sensor rusak!`;
-                infoBox.className = 'info-box critical';
+                setInfo('critical', `🚨 NAMUR FAULT · ${currentMA.toFixed(2)} mA`, null, 'Kabel putus / sensor rusak!');
             } else if (isSuperheated) {
-                infoBox.innerHTML = `⚠️ PERINGATAN: Suhu ${tempVal.toFixed(1)}°C > Titik Didih (${tSat.toFixed(1)}°C) pada ${pAbs.toFixed(2)} bara — Air menguap / sensor PT atau RTD tidak sinkron!`;
-                infoBox.className = 'info-box warning';
+                setInfo('warning', '⚠️ PERINGATAN · SUHU DI ATAS TITIK DIDIH', [`T ${tempVal.toFixed(1)} °C`, `Tsat ${tSat.toFixed(1)} °C`, `${pAbs.toFixed(2)} bara`], 'Air menguap / sensor PT atau RTD tidak sinkron!');
             } else if (levelNRPct <= 5) {
-                infoBox.innerHTML = `⛔ BAHAYA LLWL (${currentMA.toFixed(2)} mA / ${levelNRPct.toFixed(1)}%) — Sensor sehat, air drum habis! Risiko boiler TRIP / overheating!`;
-                infoBox.className = 'info-box critical';
+                setInfo('critical', '⛔ BAHAYA LLWL', [`${currentMA.toFixed(2)} mA`, `${levelNRPct.toFixed(1)}%`], 'Sensor sehat, air drum habis! Risiko boiler TRIP / overheating!');
             } else if (levelNRPct >= 95) {
-                infoBox.innerHTML = `⛔ BAHAYA HHWL (${currentMA.toFixed(2)} mA / ${levelNRPct.toFixed(1)}%) — Drum Over Water !!`;
-                infoBox.className = 'info-box critical';
+                setInfo('critical', '⛔ BAHAYA HHWL', [`${currentMA.toFixed(2)} mA`, `${levelNRPct.toFixed(1)}%`], 'Drum Over Water!');
             } else if (levelNRPct < 15 || levelNRPct > 85) {
-                infoBox.innerHTML = `⚠️ PERINGATAN LEVEL (${levelNRPct.toFixed(1)}%) | SG Air: ${sgAuto.toFixed(4)} | SG Uap: ${sgSteam.toFixed(4)}`;
-                infoBox.className = 'info-box warning';
+                setInfo('warning', `⚠️ PERINGATAN LEVEL · ${levelNRPct.toFixed(1)}%`, [`SG Air ${sgAuto.toFixed(4)}`, `SG Uap ${sgSteam.toFixed(4)}`], null);
             } else if (isSubcooled) {
-                infoBox.innerHTML = `❄️ SUBCOOLED (${tempVal.toFixed(1)}°C < Tsat ${tSat.toFixed(1)}°C @ ${pAbs.toFixed(2)} bara) → Belum mendidih, SG Air: ${sgAuto.toFixed(4)} | SG Uap: 0`;
+                setInfo('', '❄️ SUBCOOLED · belum mendidih', [`${tempVal.toFixed(1)} °C &lt; Tsat ${tSat.toFixed(1)} °C`, `${pAbs.toFixed(2)} bara`, `SG Air ${sgAuto.toFixed(4)}`, 'SG Uap 0'], null);
             } else {
-                infoBox.innerHTML = `💡 Steam Table (${tempVal.toFixed(1)}°C / ${pAbs.toFixed(2)} bara) → SG Air: ${sgAuto.toFixed(4)} | SG Uap: ${sgSteam.toFixed(4)}`;
+                setInfo('', '💡 Steam Table', [`${tempVal.toFixed(1)} °C`, `${pAbs.toFixed(2)} bara`, `SG Air ${sgAuto.toFixed(4)}`, `SG Uap ${sgSteam.toFixed(4)}`], null);
             }
 
         } else {
@@ -1297,16 +1307,14 @@
             $('overheatWarn').className = `result-val ${actTemp > tMax ? 'warn' : actTemp > tMax * 0.85 ? 'orange' : 'green'}`;
 
             $('levelFillCap').style.width = `${clamp(50 + levelError, 0, 100)}%`;
-            $('levelLabelCap').innerText = `Zero Shift: ${shiftVal.toFixed(2)} ${unit} (${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}% span)`;
+            $('levelLabelCap').innerHTML = `<span><i>Zero Shift</i>${shiftVal.toFixed(2)} ${unit}</span><span><i>Span</i>${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}%</span>`;
 
             if (actTemp > tMax) {
-                infoBox.innerHTML = `🔥 Suhu ${actTemp}°C melebihi T Max (${tMax}°C)! Fill fluid berisiko mendidih.`;
-                infoBox.className = 'info-box critical';
+                setInfo('critical', '🔥 SUHU DI ATAS T MAX', [`${actTemp} °C`, `T Max ${tMax} °C`], 'Fill fluid berisiko mendidih.');
             } else if (drift > 2) {
-                infoBox.innerHTML = `⚠️ Zero shift ${levelError.toFixed(2)}% akibat beda elevasi HP/LP saat suhu berubah.`;
-                infoBox.className = 'info-box warning';
+                setInfo('warning', `⚠️ ZERO SHIFT ${levelError.toFixed(2)}%`, null, 'Akibat beda elevasi HP/LP saat suhu berubah.');
             } else {
-                infoBox.innerHTML = `💡 Suhu aman. Perubahan densitas fluida ${deltaDensity.toFixed(2)}%.`;
+                setInfo('', '💡 Suhu aman', [`Δ densitas ${deltaDensity.toFixed(2)}%`], null);
             }
         }
     }
