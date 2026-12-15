@@ -349,17 +349,25 @@
         .sig { text-align: center; padding: 14px 0 6px; border-top: 1px solid #1d212a; margin-top: 10px; }
         .sig-lic { font-size: 9px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; }
         .sig-name { color: var(--gold); font-weight: 800; display: block; letter-spacing: 2.5px; font-size: 10.5px; margin-top: 3px; }
+
+        /* Judul sama dengan header Signal Converter / Verification Log */
+        .top-bar { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; padding: 14px 12px 13px; border-bottom: 2px solid #c9a830; }
+        .hd-icon { display: inline-flex; color: #c9a830; filter: drop-shadow(0 0 8px rgba(201,168,48,0.12)); animation: hdPulse 2.4s ease-in-out infinite; }
+        .hd-brand { font-size: 14.5px; font-weight: 800; letter-spacing: 1.4px; line-height: 1.2; color: #f0f2f5; text-transform: uppercase; }
+        .hd-dept { font-size: 9px; color: #c9a830; font-weight: 700; letter-spacing: 2.6px; text-indent: 2.6px; padding: 3px 13px; background: rgba(201,168,48,0.12); border: 1px solid #a88722; border-radius: 20px; text-transform: uppercase; }
+        .hd-tags { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+        .hd-tag { font-size: 8.5px; font-weight: 800; letter-spacing: 1.2px; padding: 3px 10px; border-radius: 20px; border: 1px solid rgba(201,168,48,0.45); color: #c9a830; }
+        .hd-tag.on { background: #c9a830; border-color: #c9a830; color: #0b0c0e; }
+        @keyframes hdPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.62; } }
     </style>
 </head>
 <body>
 <div class="container">
     <div class="top-bar">
-        <div class="brand">ELECTRICAL &amp; INSTRUMENT</div>
-        <div class="sub">DEPARTMENT</div>
-        <div class="badges">
-            <span class="badge">DISPLACER CORRECTION</span>
-            <span class="badge active" id="modeBadge">SINGLE FLUID</span>
-        </div>
+        <div class="hd-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.35"/><polygon points="13 5 7 13 12 13 11 19 17 11 12 11 13 5" fill="currentColor" stroke="none"/></svg></div>
+        <div class="hd-brand">ELECTRICAL &amp; INSTRUMENT</div>
+        <div class="hd-dept">DEPARTMENT</div>
+        <div class="hd-tags"><span class="hd-tag">DISPLACER CORRECTION</span><span class="hd-tag on" id="modeBadge">SINGLE FLUID</span></div>
     </div>
 
     <div class="content">
