@@ -1251,8 +1251,8 @@
         if (isTwoCol) {
             hudHidden = r.bottom >= 30;
         } else {
-            if (r.top <= vh - 80) hudHidden = true;
-            else if (r.top > vh - 40) hudHidden = false;
+            const heroVisible = r.top < vh - 60 && r.bottom > 56;
+            hudHidden = heroVisible && window.scrollY > 40;
         }
         hud.classList.toggle('is-hidden', hudHidden);
     }
