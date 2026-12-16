@@ -156,6 +156,7 @@
             cursor: pointer;
             transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.2s ease, box-shadow 0.2s ease;
         }
+        .pv-hud.is-off { display: none !important; }
         .pv-hud.is-hidden {
             opacity: 0;
             transform: translateY(-10px) scale(0.97);
@@ -1229,12 +1230,19 @@
     const numVal = (id, def) => { const v = parseFloat($(id).value); return isNaN(v) ? def : v; };
     const clamp = (val, min, max) => isNaN(val) || !isFinite(val) ? min : Math.max(min, Math.min(max, val));
 
+    let hudEnabled = true;
+    try { hudEnabled = localStorage.getItem('pv_hud_enabled') !== '0'; } catch (e) {}
+
     let hudHidden = false;
     function updateHudVisibility() {
         const hud = $('pvHud');
+        if (!hud) return;
+        hud.classList.toggle('is-off', !hudEnabled);
+        if (!hudEnabled) return;
+
         const box = $(currentMode === 'boiler' ? 'boilerResults' : 'capillaryResults');
         const hero = box ? box.querySelector('.hero-grid') : null;
-        if (!hud || !hero) return;
+        if (!hero) return;
 
         const r = hero.getBoundingClientRect();
         const vh = window.innerHeight || document.documentElement.clientHeight;
@@ -1831,6 +1839,12 @@
 
     window.addEventListener('scroll', updateHudVisibility, { passive: true });
     window.addEventListener('resize', updateHudVisibility, { passive: true });
+    window.addEventListener('message', e => {
+        if (e.data && e.data.type === 'pv-hud-toggle') {
+            hudEnabled = !!e.data.enabled;
+            updateHudVisibility();
+        }
+    });
     document.querySelectorAll('details.setup-group').forEach(d => {
         d.addEventListener('toggle', () => setTimeout(updateHudVisibility, 20));
     });
