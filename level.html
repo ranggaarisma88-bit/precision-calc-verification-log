@@ -115,7 +115,7 @@
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 6px;
-            margin-bottom: 14px;
+            margin-bottom: 10px;
             background: var(--bg-elevated);
             padding: 5px;
             border-radius: 12px;
@@ -138,6 +138,131 @@
             color: #090c12;
             box-shadow: 0 4px 14px rgba(229, 184, 66, 0.3);
         }
+
+        /* STICKY PV HUD (Smart Single-line badge) */
+        .pv-hud {
+            position: sticky;
+            top: 8px;
+            z-index: 30;
+            margin-bottom: 10px;
+            border-radius: 999px;
+            background: var(--card-solid, #101622);
+            background: color-mix(in srgb, var(--card-solid, #101622) 92%, transparent);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--border-strong);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            overflow: hidden;
+            cursor: pointer;
+            transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .pv-hud.is-hidden {
+            opacity: 0;
+            transform: translateY(-10px) scale(0.97);
+            pointer-events: none;
+        }
+        @media (min-width: 768px) {
+            .pv-hud {
+                position: fixed;
+                top: 10px;
+                left: 50%;
+                width: min(500px, calc(100% - 32px));
+                margin-bottom: 0;
+                transform: translateX(-50%);
+            }
+            .pv-hud.is-hidden {
+                transform: translateX(-50%) translateY(-10px) scale(0.97);
+            }
+        }
+        .pv-hud[data-state="warning"] {
+            border-color: rgba(255, 159, 10, 0.65);
+            box-shadow: 0 8px 22px rgba(255, 159, 10, 0.18);
+        }
+        .pv-hud[data-state="critical"] {
+            border-color: rgba(255, 69, 58, 0.75);
+            box-shadow: 0 8px 22px rgba(255, 69, 58, 0.24);
+        }
+        .pv-hud-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 12px 6px;
+            white-space: nowrap;
+        }
+        .pv-hud-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green);
+        }
+        .pv-hud-dot.orange { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+        .pv-hud-dot.warn { background: var(--red); box-shadow: 0 0 8px var(--red); }
+        .pv-hud-item {
+            display: inline-flex;
+            align-items: baseline;
+            gap: 4px;
+            min-width: 0;
+        }
+        .pv-hud-item i {
+            font-style: normal;
+            font-size: 8.5px;
+            font-weight: 800;
+            color: var(--dim);
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+        }
+        .pv-hud-item b {
+            font-size: 11.5px;
+            font-weight: 800;
+            font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .pv-hud-sep {
+            width: 1px;
+            height: 12px;
+            background: var(--border-strong);
+            flex-shrink: 0;
+        }
+        .pv-hud-right {
+            margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
+        }
+        .pv-hud-pill {
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: rgba(34, 211, 238, 0.1);
+            border: 1px solid rgba(34, 211, 238, 0.25);
+            color: var(--blue);
+            font-size: 10px;
+            font-weight: 700;
+        }
+        .pv-hud-st {
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+        .pv-hud-bar {
+            height: 2px;
+            width: 100%;
+            background: rgba(255, 255, 255, 0.04);
+        }
+        .pv-hud-fill {
+            height: 100%;
+            width: 50%;
+            transition: width 0.2s ease;
+        }
+        .pv-hud-fill.boiler { background: linear-gradient(90deg, #ff453a 0%, #22d3ee 45%, #10e878 85%, #ffffff 100%); }
+        .pv-hud-fill.capillary { background: linear-gradient(90deg, #ff453a, #ff9f0a, #10e878); }
 
         /* PANELS & SECTIONS */
         .panel-card {
@@ -692,6 +817,21 @@
         <button class="mode-tab" id="tabCapillary" onclick="setMode('capillary')">Remote Seal / Capillary</button>
     </div>
 
+    <!-- STICKY PV HUD (Smart Single-line badge) -->
+    <div class="pv-hud" id="pvHud" data-state="" onclick="scrollToResults()" title="Klik untuk lompat ke detail hasil">
+        <div class="pv-hud-row">
+            <span class="pv-hud-dot" id="hudDot"></span>
+            <span class="pv-hud-item"><i id="hudLbl1">WR</i><b class="gold" id="hudVal1">0.0 mm</b></span>
+            <span class="pv-hud-sep"></span>
+            <span class="pv-hud-item"><i id="hudLbl2">DCS</i><b class="blue" id="hudVal2">0.0 mm</b></span>
+            <span class="pv-hud-right">
+                <span class="pv-hud-pill" id="hudExtraBadge">12.00 mA</span>
+                <span class="pv-hud-st green" id="hudStatusTxt">OK</span>
+            </span>
+        </div>
+        <div class="pv-hud-bar"><div class="pv-hud-fill boiler" id="hudBarFill"></div></div>
+    </div>
+
     <div class="grid-2">
         <!-- KOLOM KIRI: INPUT -->
         <div>
@@ -851,7 +991,7 @@
 
         <!-- KOLOM KANAN: RESULT -->
         <div>
-            <div class="panel-card">
+            <div class="panel-card" id="resultCard">
                 <div class="section-title">Value Level</div>
 
                 <!-- BOILER RESULTS -->
@@ -1088,6 +1228,47 @@
     const $ = id => document.getElementById(id);
     const numVal = (id, def) => { const v = parseFloat($(id).value); return isNaN(v) ? def : v; };
     const clamp = (val, min, max) => isNaN(val) || !isFinite(val) ? min : Math.max(min, Math.min(max, val));
+
+    let hudHidden = false;
+    function updateHudVisibility() {
+        const hud = $('pvHud');
+        const box = $(currentMode === 'boiler' ? 'boilerResults' : 'capillaryResults');
+        const hero = box ? box.querySelector('.hero-grid') : null;
+        if (!hud || !hero) return;
+
+        const r = hero.getBoundingClientRect();
+        const vh = window.innerHeight || document.documentElement.clientHeight;
+        const isTwoCol = window.matchMedia('(min-width: 768px)').matches;
+
+        if (isTwoCol) {
+            hudHidden = r.bottom >= 30;
+        } else {
+            if (r.top <= vh - 80) hudHidden = true;
+            else if (r.top > vh - 40) hudHidden = false;
+        }
+        hud.classList.toggle('is-hidden', hudHidden);
+    }
+
+    function scrollToResults() {
+        const card = $('resultCard');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function updateHUD(o) {
+        $('pvHud').setAttribute('data-state', o.state || '');
+        $('hudDot').className = 'pv-hud-dot ' + (o.statusCls || '');
+        $('hudLbl1').innerText = o.lbl1;
+        $('hudVal1').innerText = o.val1;
+        $('hudVal1').className = o.cls1 || 'gold';
+        $('hudLbl2').innerText = o.lbl2;
+        $('hudVal2').innerText = o.val2;
+        $('hudVal2').className = o.cls2 || 'blue';
+        $('hudExtraBadge').innerText = o.extraBadge;
+        $('hudStatusTxt').innerText = o.statusTxt;
+        $('hudStatusTxt').className = 'pv-hud-st ' + (o.statusCls || 'green');
+        $('hudBarFill').className = 'pv-hud-fill ' + o.barMode;
+        $('hudBarFill').style.width = `${clamp(o.barPct, 0, 100)}%`;
+    }
 
     function lookupSteam(colIdx, val) {
         if (val <= steamTable[0][colIdx]) {
@@ -1397,6 +1578,14 @@
 
             if (Math.abs(span) < 0.001 || Math.abs(dcsSpan) < 0.001) {
                 setInfo('critical', '🚨 Span Transmitter atau DCS tidak boleh nol', null, null);
+                updateHUD({
+                    state: 'critical',
+                    statusTxt: 'SPAN 0', statusCls: 'warn', extraBadge: `${numVal('simMA', 0).toFixed(2)} mA`,
+                    lbl1: 'WR', val1: '---', cls1: 'warn',
+                    lbl2: 'DCS', val2: '---', cls2: 'warn',
+                    barMode: 'boiler', barPct: 0
+                });
+                updateHudVisibility();
                 return;
             }
 
@@ -1496,21 +1685,21 @@
             $('sgError').innerText = `${sgError >= 0 ? '+' : ''}${sgError.toFixed(1)}%`;
             $('sgError').className = Math.abs(sgError) > 10 ? 'result-val orange' : 'result-val green';
 
-            let statusTxt = '✅ NORMAL', statusCls = 'green', cardCls = '', heroCls = 'gold';
+            let statusTxt = '✅ NORMAL', hudStatus = 'OK', statusCls = 'green', cardCls = '', heroCls = 'gold';
             if (isNamurFault) {
-                statusTxt = '🚨 TX FAULT (BAD PV)';
+                statusTxt = '🚨 TX FAULT (BAD PV)'; hudStatus = 'FAULT';
                 statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
             } else if (levelNRPct <= 5) {
-                statusTxt = '⛔ LLWL TRIP (DRY DRUM!)';
+                statusTxt = '⛔ LLWL TRIP (DRY DRUM!)'; hudStatus = 'LLWL';
                 statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
             } else if (levelNRPct >= 95) {
-                statusTxt = '⛔ HHWL TRIP (OVER WATER!)';
+                statusTxt = '⛔ HHWL TRIP (OVER WATER!)'; hudStatus = 'HHWL';
                 statusCls = 'warn'; cardCls = 'critical'; heroCls = 'warn';
             } else if (levelNRPct < 15) {
-                statusTxt = '🔴 LOW LEVEL (LWL)';
+                statusTxt = '🔴 LOW LEVEL (LWL)'; hudStatus = 'LWL';
                 statusCls = 'orange'; cardCls = 'warning'; heroCls = 'orange';
             } else if (levelNRPct > 85) {
-                statusTxt = '🔴 HIGH LEVEL (HWL)';
+                statusTxt = '🔴 HIGH LEVEL (HWL)'; hudStatus = 'HWL';
                 statusCls = 'orange'; cardCls = 'warning'; heroCls = 'orange';
             }
 
@@ -1525,6 +1714,16 @@
                 waterColMM, tap: tapDistance, centerline, potOffset, cardCls, unit: dcsUnit,
                 wr: levelWR, dcs: levelDCS, dcsPct: levelDCSPct, sgWet: sgWetLeg, sgHot, sgSteam,
                 dpTxt: `${fromMM(dp, txUnit).toFixed(1)} ${unitSymbol[txUnit] || txUnit}`
+            });
+            updateHUD({
+                state: cardCls,
+                statusTxt: hudStatus,
+                statusCls,
+                extraBadge: `${currentMA.toFixed(2)} mA`,
+                lbl1: 'WR', val1: `${levelWR.toFixed(1)}${dcsUnit}`, cls1: heroCls,
+                lbl2: 'DCS', val2: `${levelDCS.toFixed(1)}${dcsUnit}`, cls2: 'blue',
+                barMode: 'boiler',
+                barPct: levelNRPct
             });
 
             if (isNamurFault) {
@@ -1592,14 +1791,30 @@
 
             $('levelFillCap').style.width = `${clamp(50 + levelError, 0, 100)}%`;
             $('levelLabelCap').innerHTML = `<span><i>Zero Shift</i>${shiftVal.toFixed(2)} ${unit}</span><span><i>Span</i>${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}%</span>`;
+
+            const capState = (actTemp > tMax || drift > 5) ? 'critical' : (drift > 2 || actTemp > tMax * 0.85) ? 'warning' : '';
+            const capHudTxt = actTemp > tMax ? 'BOIL' : drift > 5 ? 'KRITIS' : drift > 2 ? 'DRIFT' : actTemp > tMax * 0.85 ? 'WASPADA' : 'AMAN';
+            const capHudCls = capState === 'critical' ? 'warn' : capState === 'warning' ? 'orange' : 'green';
+            const tempLabel = actTemp > tMax ? 'BOILING!' : actTemp > tMax * 0.85 ? 'WASPADA' : 'AMAN';
+
             updateSealDiagram({
                 hp: hpLen, lp: lpLen, cal: calTemp, act: actTemp, tMax, boiling: actTemp > tMax,
                 sgCal: sgFluid, sgAct: densityAct, fluid: $('oilType').selectedOptions[0].text,
                 mountTxt: $('mounting').selectedOptions[0].text.toUpperCase(),
                 cls: drift > 5 ? 'critical' : drift > 2 ? 'warning' : '',
-                status: actTemp > tMax ? 'BOILING!' : actTemp > tMax * 0.85 ? 'WASPADA' : 'AMAN',
+                status: tempLabel,
                 shift: `${shiftVal >= 0 ? '+' : ''}${shiftVal.toFixed(2)} ${unit}`,
                 pct: `${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}%`
+            });
+            updateHUD({
+                state: capState,
+                statusTxt: capHudTxt,
+                statusCls: capHudCls,
+                extraBadge: `${actTemp}°C`,
+                lbl1: 'SHIFT', val1: `${shiftVal.toFixed(2)}${unit}`, cls1: drift > 2 ? 'orange' : 'gold',
+                lbl2: 'SG', val2: densityAct.toFixed(4), cls2: 'blue',
+                barMode: 'capillary',
+                barPct: clamp(50 + levelError, 0, 100)
             });
 
             if (actTemp > tMax) {
@@ -1610,7 +1825,15 @@
                 setInfo('', '💡 Suhu aman', [`Δ densitas ${deltaDensity.toFixed(2)}%`], null);
             }
         }
+
+        updateHudVisibility();
     }
+
+    window.addEventListener('scroll', updateHudVisibility, { passive: true });
+    window.addEventListener('resize', updateHudVisibility, { passive: true });
+    document.querySelectorAll('details.setup-group').forEach(d => {
+        d.addEventListener('toggle', () => setTimeout(updateHudVisibility, 20));
+    });
 
     onPressInput(true);
 
