@@ -651,6 +651,28 @@
         .ib-detail { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 14px; margin-top: 5px; font-size: 10px; font-weight: 600; font-family: var(--mono); font-variant-numeric: tabular-nums; opacity: .92; }
         .ib-detail span { white-space: nowrap; }
         .ib-note { margin-top: 5px; font-size: 10.5px; font-weight: 600; line-height: 1.45; text-wrap: balance; }
+
+        /* ---- Diagram skematis (Boiler Drum & Remote Seal) ---- */
+        .dg-card { background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 6px 6px; margin-bottom: 10px; }
+        .dg-svg { display: block; width: 100%; height: auto; max-width: 440px; margin: 0 auto; font-family: 'Segoe UI', system-ui, sans-serif; overflow: visible; }
+        .dg-svg .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+        .dg-svg .lbl { font-size: 7.5px; font-weight: 800; letter-spacing: .6px; }
+        .dg-svg .sml { font-size: 7px; font-weight: 700; letter-spacing: .5px; }
+        .dg-svg .val { font-size: 10px; font-weight: 700; fill: var(--text); }
+        .dg-svg .f-gold { fill: var(--gold); } .dg-svg .f-blue { fill: var(--blue); } .dg-svg .f-orange { fill: var(--orange); }
+        .dg-svg .f-violet { fill: var(--violet); } .dg-svg .f-dim { fill: var(--dim); } .dg-svg .f-text { fill: var(--text); }
+        .dg-svg .f-green { fill: var(--green); } .dg-svg .f-red { fill: var(--red); } .dg-svg .f-st { fill: var(--st); }
+        .dg-svg .s-dim { stroke: var(--dim); } .dg-svg .s-gold { stroke: var(--gold); } .dg-svg .s-blue { stroke: var(--blue); }
+        .dg-svg .s-violet { stroke: var(--violet); } .dg-svg .s-st { stroke: var(--st); }
+        .dg-state-ok { --st: var(--gold); } .dg-state-warn { --st: var(--orange); } .dg-state-crit { --st: var(--red); }
+        .dg-svg .dg-outline { fill: none; stroke: var(--dim); stroke-opacity: .7; stroke-width: 2; }
+        .dg-svg .dg-pipe { fill: none; stroke: var(--dim); stroke-opacity: .45; stroke-width: 5.5; stroke-linejoin: round; }
+        .dg-svg .dg-fill { fill: none; stroke-width: 2.8; stroke-linejoin: round; }
+        .dg-svg .dg-lvl { stroke: var(--st); stroke-width: 2; stroke-dasharray: 6 3; transition: stroke .25s; }
+        .dg-svg .dg-dcsl { stroke: var(--blue); stroke-width: 1.4; stroke-dasharray: 2 3; }
+        .dg-svg .dg-nwl { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 3 3; stroke-opacity: .8; }
+        .dg-svg .dg-conn { fill: none; stroke-width: 1.3; }
+        .dg-note { margin-top: 4px; font-size: 8.5px; color: var(--muted); text-align: center; letter-spacing: .3px; }
     </style>
     <script src="./tool-theme.js"></script>
     <script src="./tool-spec.js" data-tool="level"></script>
@@ -846,6 +868,79 @@
                         </div>
                     </div>
 
+                    <div class="dg-card">
+                        <svg class="dg-svg dg-state-ok" id="dgDrum" viewBox="0 0 346 240" role="img" aria-label="Diagram level boiler drum dengan wet leg">
+                            <defs>
+                                <linearGradient id="dgVes" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--card-solid)"/><stop offset="1" style="stop-color:var(--bg-elevated)"/></linearGradient>
+                                <linearGradient id="dgWat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--blue);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--blue);stop-opacity:.18"/></linearGradient>
+                                <linearGradient id="dgStm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--dim);stop-opacity:.18"/><stop offset="1" style="stop-color:var(--dim);stop-opacity:.05"/></linearGradient>
+                                <filter id="dgGlow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="1.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                                <clipPath id="dgClip"><rect x="92" y="26" width="140" height="128" rx="30"/></clipPath>
+                            </defs>
+
+                            <rect x="92" y="26" width="140" height="128" rx="30" fill="url(#dgVes)"/>
+                            <g clip-path="url(#dgClip)">
+                                <rect x="92" y="26" width="140" height="128" fill="url(#dgStm)"/>
+                                <rect id="dgWater" x="92" y="90" width="140" height="64" fill="url(#dgWat)"/>
+                                <line id="dgNwl" class="dg-nwl" x1="92" y1="91" x2="232" y2="91"/>
+                                <line id="dgDcsLine" class="dg-dcsl" x1="92" y1="90" x2="232" y2="90"/>
+                                <line id="dgLvl" class="dg-lvl" x1="92" y1="90" x2="232" y2="90" filter="url(#dgGlow)"/>
+                            </g>
+                            <rect class="dg-outline" x="92" y="26" width="140" height="128" rx="30"/>
+                            <text class="sml f-dim" x="162" y="43" text-anchor="middle" opacity=".55">STEAM</text>
+                            <text class="sml f-dim" x="162" y="148" text-anchor="middle" opacity=".55">WATER</text>
+                            <text id="dgNwlTxt" class="sml f-dim" x="224" y="88" text-anchor="end">NWL</text>
+
+                            <!-- tap atas -> condensing pot -> wet leg -->
+                            <path id="dgNozTop" class="dg-pipe" d="M232,48 H278"/>
+                            <rect id="dgPot" x="278" y="37" width="24" height="22" rx="5" style="fill:var(--violet);fill-opacity:.22;stroke:var(--violet);stroke-width:1.4"/>
+                            <text id="dgPotTxt" class="sml f-violet" x="290" y="32" text-anchor="middle">POT</text>
+                            <line id="dgRefO" class="dg-pipe" x1="290" y1="59" x2="290" y2="182"/>
+                            <line id="dgRefI" class="dg-fill s-violet" x1="290" y1="59" x2="290" y2="182" stroke-opacity=".85"/>
+                            <text class="lbl f-violet" x="298" y="108">WET LEG</text>
+                            <text id="dgSgWet" class="sml mono f-text" x="298" y="119">SG 1.00</text>
+
+                            <!-- tap bawah -> process leg -->
+                            <path class="dg-pipe" d="M232,134 H260 V182"/>
+                            <path class="dg-fill s-blue" d="M232,134 H260 V182" stroke-opacity=".85"/>
+                            <text class="lbl f-blue" x="254" y="160" text-anchor="end">PROCESS</text>
+                            <text class="sml f-blue" x="254" y="170" text-anchor="end">LEG</text>
+
+                            <!-- jarak tap -->
+                            <line class="s-dim" x1="244" y1="48" x2="244" y2="134" stroke-width="1" stroke-opacity=".7"/>
+                            <line class="s-dim" x1="240" y1="48" x2="248" y2="48" stroke-width="1" stroke-opacity=".7"/>
+                            <line class="s-dim" x1="240" y1="134" x2="248" y2="134" stroke-width="1" stroke-opacity=".7"/>
+                            <text class="sml f-dim" x="249" y="88">TAP</text>
+                            <text id="dgTap" class="sml mono f-text" x="249" y="98">600 mm</text>
+                            <circle cx="232" cy="48" r="2.4" class="f-gold"/><circle cx="232" cy="134" r="2.4" class="f-gold"/>
+
+                            <!-- transmitter DP -->
+                            <rect x="248" y="182" width="54" height="26" rx="6" style="fill:var(--card-solid);stroke:var(--gold);stroke-width:1.6"/>
+                            <circle cx="260" cy="182" r="2.6" class="f-blue"/><circle cx="290" cy="182" r="2.6" class="f-violet"/>
+                            <text class="lbl f-gold" x="275" y="199" text-anchor="middle" style="font-size:9px">DP</text>
+                            <text class="sml f-blue" x="260" y="218" text-anchor="middle">H</text>
+                            <text class="sml f-violet" x="290" y="218" text-anchor="middle">L</text>
+                            <text id="dgDP" class="sml mono f-text" x="275" y="232" text-anchor="middle" style="font-size:8.5px">-300.0 mmH₂O</text>
+
+                            <!-- penanda kiri: level aktual & DCS -->
+                            <circle id="dgActDot" cx="92" cy="90" r="2.6" class="f-st"/>
+                            <path id="dgActConn" class="dg-conn s-st" d="M92,90 H86"/>
+                            <path id="dgActArr" class="f-st" d="M84,90 l6,-3 v6 z"/>
+                            <text id="dgActLbl" class="lbl f-st" x="80" y="88" text-anchor="end">ACTUAL (WR)</text>
+                            <text id="dgActVal" class="val mono" x="80" y="99" text-anchor="end">0.0 mm</text>
+                            <circle id="dgDcsDot" cx="92" cy="90" r="2.2" class="f-blue"/>
+                            <path id="dgDcsConn" class="dg-conn s-blue" d="M92,90 H86"/>
+                            <path id="dgDcsArr" class="f-blue" d="M84,90 l6,-3 v6 z"/>
+                            <text id="dgDcsLbl" class="lbl f-blue" x="80" y="88" text-anchor="end">DCS</text>
+                            <text id="dgDcsVal" class="val mono" x="80" y="99" text-anchor="end">0.0 mm</text>
+
+                            <!-- SG info -->
+                            <text class="sml f-dim" x="92" y="178">HOT <tspan id="dgSgHot" class="mono f-text">0.8468</tspan></text>
+                            <text class="sml f-dim" x="92" y="190">STEAM <tspan id="dgSgStm" class="mono f-text">0.0106</tspan></text>
+                        </svg>
+                        <div class="dg-note">Ilustrasi skematik, tidak berskala</div>
+                    </div>
+
                     <div class="level-wrap">
                         <div class="level-bar"><div class="level-fill boiler" id="levelFillBoiler"></div></div>
                         <div class="level-label" id="levelLabelBoiler"><span><i>NR</i>0.0</span><span><i>WR</i>0.0</span><span><i>DCS</i>0.0 mm</span></div>
@@ -875,6 +970,60 @@
                             <div class="hero-val blue" id="sgActual">0.9500</div>
                             <div class="hero-sub" id="deltaDensity">Δ 0.00%</div>
                         </div>
+                    </div>
+
+                    <div class="dg-card">
+                        <svg class="dg-svg dg-state-ok" id="dgSeal" viewBox="0 0 346 240" role="img" aria-label="Diagram remote seal dan kapiler">
+                            <defs>
+                                <linearGradient id="dgVes2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--card-solid)"/><stop offset="1" style="stop-color:var(--bg-elevated)"/></linearGradient>
+                                <linearGradient id="dgWat2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--blue);stop-opacity:.5"/><stop offset="1" style="stop-color:var(--blue);stop-opacity:.18"/></linearGradient>
+                                <linearGradient id="dgGauge" x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" style="stop-color:#38bdf8"/><stop id="dgGs1" offset=".25" style="stop-color:#34d399"/>
+                                    <stop id="dgGs2" offset=".5" style="stop-color:#ffb020"/><stop id="dgGs3" offset=".83" style="stop-color:#ff453a"/><stop offset="1" style="stop-color:#ff453a"/>
+                                </linearGradient>
+                                <clipPath id="dgSClip"><rect id="dgSClipR" x="30" y="40" width="72" height="150" rx="14"/></clipPath>
+                            </defs>
+
+                            <!-- bejana proses -->
+                            <rect id="dgSVes" x="30" y="40" width="72" height="150" rx="14" fill="url(#dgVes2)"/>
+                            <g clip-path="url(#dgSClip)"><rect id="dgSLiq" x="30" y="100" width="72" height="90" fill="url(#dgWat2)"/></g>
+                            <rect id="dgSOut" class="dg-outline" x="30" y="40" width="72" height="150" rx="14"/>
+                            <text id="dgMount" class="sml f-dim" x="30" y="30">HP BELOW LP</text>
+
+                            <!-- kapiler (di bawah seal) -->
+                            <path id="dgCapHPo" class="dg-pipe" d="M112,150 H152 V196"/><path id="dgCapHPi" class="dg-fill" d="M112,150 H152 V196"/>
+                            <path id="dgCapLPo" class="dg-pipe" d="M112,100 H188 V196"/><path id="dgCapLPi" class="dg-fill" d="M112,100 H188 V196"/>
+
+                            <!-- seal HP & LP -->
+                            <rect id="dgSealHP" x="102" y="142" width="10" height="16" rx="2.5" style="fill:var(--blue);fill-opacity:.35;stroke:var(--blue);stroke-width:1.5"/>
+                            <rect id="dgSealLP" x="102" y="92" width="10" height="16" rx="2.5" style="fill:var(--orange);fill-opacity:.35;stroke:var(--orange);stroke-width:1.5"/>
+                            <text id="dgTxtHP" class="lbl" x="118" y="144" style="fill:var(--blue)">HP <tspan class="mono f-text">2.0 m</tspan></text>
+                            <text id="dgTxtLP" class="lbl" x="118" y="94" style="fill:var(--orange)">LP <tspan class="mono f-text">4.0 m</tspan></text>
+
+                            <!-- transmitter -->
+                            <rect x="132" y="196" width="76" height="24" rx="6" style="fill:var(--card-solid);stroke:var(--gold);stroke-width:1.6"/>
+                            <circle id="dgPortA" cx="152" cy="196" r="2.6" class="f-blue"/><circle id="dgPortB" cx="188" cy="196" r="2.6" class="f-orange"/>
+                            <text id="dgPLblA" class="lbl f-blue" x="152" y="213" text-anchor="middle">HP</text>
+                            <text id="dgPLblB" class="lbl f-orange" x="188" y="213" text-anchor="middle">LP</text>
+                            <text class="sml f-gold" x="170" y="213" text-anchor="middle">DP</text>
+                            <text id="dgShift" class="lbl mono f-st" x="170" y="236" text-anchor="middle" style="font-size:8.5px">ZERO SHIFT 0.00</text>
+
+                            <!-- panel fill fluid & suhu -->
+                            <text class="sml f-dim" x="226" y="36">FILL FLUID</text>
+                            <text id="dgFluid" class="lbl f-gold" x="226" y="49" style="font-size:10px">SILICON OIL</text>
+                            <text class="sml f-dim" x="226" y="66">T CAL <tspan id="dgTcal" class="mono f-text">30 °C</tspan></text>
+                            <text class="sml f-dim" x="226" y="79">T ACT <tspan id="dgTact" class="mono f-st">30 °C</tspan></text>
+                            <text class="sml f-dim" x="226" y="92">SG CAL <tspan id="dgSgCal" class="mono f-text">0.9500</tspan></text>
+                            <text class="sml f-dim" x="226" y="105">SG ACT <tspan id="dgSgAct" class="mono f-st">0.9500</tspan></text>
+                            <rect x="226" y="122" width="108" height="7" rx="3.5" fill="url(#dgGauge)"/>
+                            <line id="dgTmaxTick" x1="313" y1="118" x2="313" y2="133" stroke="#ff453a" stroke-width="1.4"/>
+                            <text id="dgTmaxTxt" class="sml f-red" x="313" y="143" text-anchor="middle">T MAX 300</text>
+                            <circle id="dgMkCal" cx="233" cy="125.5" r="3.4" fill="none" style="stroke:var(--text);stroke-width:1.4"/>
+                            <circle id="dgMkAct" cx="233" cy="125.5" r="4.2" style="fill:var(--st);stroke:var(--card-solid);stroke-width:1.6"/>
+                            <circle id="dgStatDot" cx="229" cy="158" r="3" class="f-green"/>
+                            <text id="dgStatTxt" class="lbl f-green" x="236" y="161">AMAN</text>
+                        </svg>
+                        <div class="dg-note">Ilustrasi skematik, tidak berskala</div>
                     </div>
 
                     <div class="level-wrap">
@@ -1099,6 +1248,117 @@
             (note ? `<div class="ib-note">${note}</div>` : '');
     }
 
+
+    // ===== Diagram skematis =====
+    const svgAttr = (id, o) => { const e = $(id); if (e) for (const k in o) e.setAttribute(k, o[k]); return e; };
+    const svgTxt = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+    const stateCls = c => c === 'critical' ? 'dg-state-crit' : c === 'warning' ? 'dg-state-warn' : 'dg-state-ok';
+
+    function updateDrumDiagram(o) {
+        const Y_TOP = 48, Y_BOT = 134, D_TOP = 29, D_BOT = 151, X0 = 92;
+        const yOf = f => clamp(Y_BOT - f * (Y_BOT - Y_TOP), D_TOP, D_BOT);
+        const yA = yOf(o.waterColMM / o.tap), yD = yOf(o.dcsPct / 100), yN = yOf(o.centerline / o.tap);
+        $('dgDrum').setAttribute('class', 'dg-svg ' + stateCls(o.cardCls));
+
+        svgAttr('dgWater', { y: yA, height: 154 - yA });
+        svgAttr('dgLvl', { y1: yA, y2: yA });
+        svgAttr('dgDcsLine', { y1: yD, y2: yD });
+        svgAttr('dgNwl', { y1: yN, y2: yN });
+        svgAttr('dgNwlTxt', { y: yN - 3 });
+
+        // dua penanda kiri: jangan saling menimpa
+        let cA = yA, cD = yD;
+        if (Math.abs(cA - cD) < 26) { const mid = (cA + cD) / 2, up = cA <= cD; cA = mid + (up ? -13 : 13); cD = mid + (up ? 13 : -13); }
+        const place = (p, y, cy, hasDash) => {
+            svgAttr('dg' + p + 'Dot', { cy: y });
+            svgAttr('dg' + p + 'Conn', { d: `M${X0},${y} H88 L86,${cy}` });
+            svgAttr('dg' + p + 'Arr', { d: `M84,${cy} l6,-3 v6 z` });
+            svgAttr('dg' + p + 'Lbl', { y: cy - 2 });
+            svgAttr('dg' + p + 'Val', { y: cy + 9 });
+        };
+        place('Act', yA, cA); place('Dcs', yD, cD);
+        svgTxt('dgActVal', `${o.wr.toFixed(1)} ${o.unit}`);
+        svgTxt('dgDcsVal', `${o.dcs.toFixed(1)} ${o.unit}`);
+
+        // condensing pot mengikuti Pot Offset
+        const potY = clamp(Y_TOP - (o.potOffset / o.tap) * (Y_BOT - Y_TOP), 18, 80);
+        svgAttr('dgNozTop', { d: potY === Y_TOP ? 'M232,48 H278' : `M232,48 H256 V${potY} H278` });
+        svgAttr('dgPot', { y: potY - 11 });
+        svgAttr('dgPotTxt', { y: potY - 16 });
+        svgAttr('dgRefO', { y1: potY + 11 }); svgAttr('dgRefI', { y1: potY + 11 });
+
+        svgTxt('dgTap', `${o.tap.toFixed(0)} mm`);
+        svgTxt('dgSgWet', `SG ${o.sgWet.toFixed(2)}`);
+        svgTxt('dgSgHot', o.sgHot.toFixed(4));
+        svgTxt('dgSgStm', o.sgSteam.toFixed(4));
+        svgTxt('dgDP', o.dpTxt);
+    }
+
+    // warna fill fluid mengikuti suhu: biru (dingin) -> oranye -> merah (T max)
+    function tempColor(f) {
+        const st = [[0, [56, 189, 248]], [0.3, [52, 211, 153]], [0.6, [255, 176, 32]], [1, [255, 69, 58]]];
+        f = clamp(f, 0, 1);
+        for (let i = 0; i < st.length - 1; i++) {
+            const [a, ca] = st[i], [b, cb] = st[i + 1];
+            if (f <= b) { const r = (f - a) / (b - a); return `rgb(${ca.map((v, k) => Math.round(v + r * (cb[k] - v))).join(',')})`; }
+        }
+        return 'rgb(255,69,58)';
+    }
+
+    function updateSealDiagram(o) {
+        const Y_TX = 196, maxLen = Math.max(o.hp, o.lp, 0.5);
+        const k = Math.min(60, 130 / maxLen);
+        const yHP = Y_TX - Math.max(0, o.hp) * k, yLP = Y_TX - Math.max(0, o.lp) * k;
+        const top = Math.min(yHP, yLP) - 26, bot = Math.max(yHP, yLP) + 26;
+        $('dgSeal').setAttribute('class', 'dg-svg ' + stateCls(o.cls));
+
+        ['dgSVes', 'dgSOut', 'dgSClipR'].forEach(id => svgAttr(id, { y: top, height: bot - top }));
+        const liqY = Math.min(yHP, yLP) + (Math.abs(yHP - yLP)) * 0.35;
+        svgAttr('dgSLiq', { y: liqY, height: bot - liqY });
+        svgTxt('dgMount', o.mountTxt);
+        svgAttr('dgMount', { y: Math.max(14, top - 7) });
+
+        // seal bawah memakai port kiri, seal atas port kanan -> kapiler tidak saling silang
+        const hpLow = yHP >= yLP, xHP = hpLow ? 152 : 188, xLP = hpLow ? 188 : 152;
+        svgAttr('dgSealHP', { y: yHP - 8 }); svgAttr('dgSealLP', { y: yLP - 8 });
+        const pathHP = `M112,${yHP} H${xHP} V${Y_TX}`, pathLP = `M112,${yLP} H${xLP} V${Y_TX}`;
+        const col = tempColor(o.act / o.tMax);
+        ['HP', 'LP'].forEach(n => {
+            const d = n === 'HP' ? pathHP : pathLP;
+            svgAttr('dgCap' + n + 'o', { d });
+            svgAttr('dgCap' + n + 'i', { d, stroke: col, 'stroke-dasharray': o.boiling ? '3 3' : 'none' });
+        });
+        svgAttr('dgPortA', { cx: 152 }); svgAttr('dgPortB', { cx: 188 });
+        svgTxt('dgPLblA', hpLow ? 'HP' : 'LP'); svgTxt('dgPLblB', hpLow ? 'LP' : 'HP');
+        $('dgPLblA').setAttribute('class', 'lbl ' + (hpLow ? 'f-blue' : 'f-orange')); $('dgPLblB').setAttribute('class', 'lbl ' + (hpLow ? 'f-orange' : 'f-blue'));
+        $('dgPortA').setAttribute('class', hpLow ? 'f-blue' : 'f-orange'); $('dgPortB').setAttribute('class', hpLow ? 'f-orange' : 'f-blue');
+
+        // label panjang kapiler: di atas garis; pindah ke bawah bila dua seal berdekatan
+        const close = Math.abs(yHP - yLP) < 22;
+        // dua seal berdekatan: label seal bawah dipindah ke dalam bejana agar tidak menabrak kapiler
+        const lbl = (id, y, isLower) => (close && isLower)
+            ? svgAttr(id, { x: 96, y: y + 3, 'text-anchor': 'end' })
+            : svgAttr(id, { x: 118, y: y - 6, 'text-anchor': 'start' });
+        lbl('dgTxtHP', yHP, hpLow); lbl('dgTxtLP', yLP, !hpLow);
+        $('dgTxtHP').querySelector('tspan').textContent = `${o.hp.toFixed(1)} m`;
+        $('dgTxtLP').querySelector('tspan').textContent = `${o.lp.toFixed(1)} m`;
+
+        // panel suhu
+        svgTxt('dgFluid', o.fluid.toUpperCase());
+        svgTxt('dgTcal', `${o.cal} °C`); svgTxt('dgTact', `${o.act} °C`);
+        svgTxt('dgSgCal', o.sgCal.toFixed(4)); svgTxt('dgSgAct', o.sgAct.toFixed(4));
+        const range = o.tMax + 50, p = o.tMax / range;
+        svgAttr('dgGs1', { offset: (0.3 * p).toFixed(3) }); svgAttr('dgGs2', { offset: (0.6 * p).toFixed(3) }); svgAttr('dgGs3', { offset: p.toFixed(3) });
+        const gx = t => 226 + 108 * clamp(t / range, 0, 1);
+        svgAttr('dgMkCal', { cx: gx(o.cal) }); svgAttr('dgMkAct', { cx: gx(o.act) });
+        svgAttr('dgTmaxTick', { x1: gx(o.tMax), x2: gx(o.tMax) });
+        svgAttr('dgTmaxTxt', { x: clamp(gx(o.tMax), 250, 318) }); svgTxt('dgTmaxTxt', `T MAX ${o.tMax}`);
+        svgTxt('dgStatTxt', o.status);
+        const sc = o.status === 'AMAN' ? 'f-green' : o.status === 'WASPADA' ? 'f-orange' : 'f-red';
+        $('dgStatTxt').setAttribute('class', 'lbl ' + sc); $('dgStatDot').setAttribute('class', sc);
+        svgTxt('dgShift', `ZERO SHIFT ${o.shift} · ${o.pct}`);
+    }
+
     function calc() {
         const infoBox = $('infoBox');
         infoBox.className = 'info-box';
@@ -1243,6 +1503,11 @@
 
             $('levelFillBoiler').style.width = `${levelNRPct}%`;
             $('levelLabelBoiler').innerHTML = `<span><i>NR</i>${levelNR.toFixed(1)}</span><span><i>WR</i>${levelWR.toFixed(1)}</span><span><i>DCS</i>${levelDCS.toFixed(1)} ${dcsUnit}</span>`;
+            updateDrumDiagram({
+                waterColMM, tap: tapDistance, centerline, potOffset, cardCls, unit: dcsUnit,
+                wr: levelWR, dcs: levelDCS, dcsPct: levelDCSPct, sgWet: sgWetLeg, sgHot, sgSteam,
+                dpTxt: `${fromMM(dp, txUnit).toFixed(1)} ${unitSymbol[txUnit] || txUnit}`
+            });
 
             if (isNamurFault) {
                 setInfo('critical', `🚨 NAMUR FAULT · ${currentMA.toFixed(2)} mA`, null, 'Kabel putus / sensor rusak!');
@@ -1309,6 +1574,15 @@
 
             $('levelFillCap').style.width = `${clamp(50 + levelError, 0, 100)}%`;
             $('levelLabelCap').innerHTML = `<span><i>Zero Shift</i>${shiftVal.toFixed(2)} ${unit}</span><span><i>Span</i>${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}%</span>`;
+            updateSealDiagram({
+                hp: hpLen, lp: lpLen, cal: calTemp, act: actTemp, tMax, boiling: actTemp > tMax,
+                sgCal: sgFluid, sgAct: densityAct, fluid: $('oilType').selectedOptions[0].text,
+                mountTxt: $('mounting').selectedOptions[0].text.toUpperCase(),
+                cls: drift > 5 ? 'critical' : drift > 2 ? 'warning' : '',
+                status: actTemp > tMax ? 'BOILING!' : actTemp > tMax * 0.85 ? 'WASPADA' : 'AMAN',
+                shift: `${shiftVal >= 0 ? '+' : ''}${shiftVal.toFixed(2)} ${unit}`,
+                pct: `${levelError >= 0 ? '+' : ''}${levelError.toFixed(2)}%`
+            });
 
             if (actTemp > tMax) {
                 setInfo('critical', '🔥 SUHU DI ATAS T MAX', [`${actTemp} °C`, `T Max ${tMax} °C`], 'Fill fluid berisiko mendidih.');
