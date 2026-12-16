@@ -55,7 +55,7 @@ ATURAN SAAT UPGRADE
   /* ====================================================================
   1. KONSTANTA
   ==================================================================== */
-  const APP_VERSION = '2.6.0';
+  const APP_VERSION = '2.6.1';
   const DEFAULT_THEME = 'industrial';
   
   const THEME_COLORS = {
@@ -275,10 +275,59 @@ ATURAN SAAT UPGRADE
     return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
   }
 
+  // Animasi baru dipakai setelah INIT selesai, supaya halaman tidak "bergerak" saat dimuat
+  let uiReady = false;
+  const PANEL_ANIM_MS = 240;
+  const panelAnims = new WeakMap(); // elemen -> { anim, show } yang sedang berjalan
+
+  const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  // Tampil/sembunyi dengan animasi tinggi + fade. Aman dipanggil berulang dengan keadaan yang sama.
+  function setVisible(el, show, display = '') {
+    if (!el) return;
+    const run = panelAnims.get(el);
+    if (run && run.show === show) return;
+    const wasShown = run ? run.show : getComputedStyle(el).display !== 'none';
+    // Ukur dulu sebelum animasi lama dibatalkan, supaya tap cepat berbalik dari posisi terakhir
+    const fromHeight = el.getClientRects().length ? el.getBoundingClientRect().height : 0;
+    if (run) {
+      run.anim.cancel();
+      panelAnims.delete(el);
+      el.style.overflow = '';
+    }
+    el.style.display = show ? display : 'none';
+    if (wasShown === show || !uiReady || !el.animate || reduceMotion()) return;
+    
+    el.style.display = display; // saat menutup, tetap tampil sampai animasi selesai
+    if (!el.getClientRects().length) { // induk tersembunyi: tidak ada yang perlu dianimasikan
+      if (!show) el.style.display = 'none';
+      return;
+    }
+    const cs = getComputedStyle(el);
+    const full = { height: el.getBoundingClientRect().height + 'px', opacity: cs.opacity };
+    const zero = { height: '0px', opacity: 0 };
+    ['marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].forEach(p => {
+      full[p] = cs[p];
+      zero[p] = '0px';
+    });
+    el.style.overflow = 'hidden';
+    const anim = el.animate(
+      [{ ...(show ? zero : full), height: fromHeight + 'px' }, show ? full : zero],
+      { duration: PANEL_ANIM_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+    );
+    panelAnims.set(el, { anim, show });
+    anim.onfinish = () => {
+      if (!show) el.style.display = 'none';
+      el.style.overflow = '';
+      panelAnims.delete(el);
+      anim.cancel(); // lepas fill: kembali ke ukuran asli (tinggi otomatis)
+    };
+  }
+
   // Buka/tutup panel ber-tombol ON/OFF
   function setPanelOpen(contentId, toggleId, labelId, isOpen) {
     const content = calc$(contentId), toggle = calc$(toggleId), label = calc$(labelId);
-    if (content) content.style.display = isOpen ? '' : 'none';
+    setVisible(content, isOpen);
     if (toggle) toggle.classList.toggle('calc-toggle-off', !isOpen);
     if (label) label.textContent = isOpen ? 'ON' : 'OFF';
   }
@@ -358,10 +407,29 @@ ATURAN SAAT UPGRADE
   function setTheme(themeName) {
     vibrate(15);
     try { localStorage.setItem('app_theme', themeName); } catch (e) {}
-    applyTheme(themeName);
+    crossFadeTheme(() => {
+      applyTheme(themeName);
+      logDrawChart(); // canvas membaca warna tema, jadi digambar ulang di dalam transisi
+    });
     setTimeout(closeThemeMenu, 280);
-    logDrawChart();
     showToast('Theme: ' + themeName);
+  }
+
+  // Cross-fade seluruh layar; browser tanpa View Transitions langsung ganti seperti biasa
+  let themeSwaps = 0;
+  function crossFadeTheme(update) {
+    if (!document.startViewTransition || reduceMotion()) {
+      update();
+      return;
+    }
+    const root = document.documentElement;
+    themeSwaps++;
+    root.classList.add('theme-swapping');
+    const vt = document.startViewTransition(update);
+    vt.ready.catch(() => {}); // ditolak bila transisi dilewati (mis. tap tema beruntun)
+    vt.finished.finally(() => {
+      if (--themeSwaps === 0) root.classList.remove('theme-swapping');
+    });
   }
 
   function toggleThemeMenu() {
@@ -478,7 +546,6 @@ ATURAN SAAT UPGRADE
   ==================================================================== */
   function calcSaveState() {
     try {
-      const refContent = document.getElementById('refTableContent');
       const data = {
         sm: calc$('sm').value,
         cjcTemp: calc$('cjcTemp').value,
@@ -521,7 +588,7 @@ ATURAN SAAT UPGRADE
         dpUnit: calc$('dpUnit').value,
         dpShowMode: calc$('dpShowMode').value,
         refMode: calcRefMode,
-        refTableOpen: refContent ? refContent.style.display !== 'none' : true,
+        refTableOpen: !calc$('refTableToggle')?.classList.contains('calc-toggle-off'),
         calibMode: calibMode,
         calibTarget: calc$('calibTarget') ? calc$('calibTarget').value : '',
         calibSensorMv: calc$('calibSensorMv') ? calc$('calibSensorMv').value : '',
@@ -1450,7 +1517,6 @@ ATURAN SAAT UPGRADE
     const isGas = calc$('fm')?.value === 'gs';
     const isOn = isGas && calc$('ejxFixedMode')?.value === 'on';
     if (calc$('ejxFixedBox')) calc$('ejxFixedBox').style.display = isGas ? 'block' : 'none';
-    setPanelOpen('ejxFixedContent', 'ejxFixedToggle', 'ejxFixedToggleLabel', isOn);
     
     // Flow Fix disembunyikan (dan tidak dipakai) selama EJX-MV ON; Kfactor EJX sudah final
     if (calc$('ff')) calc$('ff').style.display = (isFlowMode(calc$('fm')?.value) && !isOn) ? 'flex' : 'none';
@@ -1467,6 +1533,8 @@ ATURAN SAAT UPGRADE
     if (calc$('ejxBenchToggleLabel')) calc$('ejxBenchToggleLabel').textContent = benchOn ? 'ON' : 'OFF';
     calcTrackEjxBench(benchOn);
     if (calc$('ejxSpOffsetRow')) calc$('ejxSpOffsetRow').style.display = benchOn ? 'flex' : 'none';
+    // dipanggil setelah isi panel diatur, supaya tinggi yang dianimasikan sudah final
+    setPanelOpen('ejxFixedContent', 'ejxFixedToggle', 'ejxFixedToggleLabel', isOn);
     calcSyncFlowBasisRow();
   }
 
@@ -1477,7 +1545,6 @@ ATURAN SAAT UPGRADE
     // Coriolis bukan meter DP: Global DP Standard disembunyikan (pengaturannya tetap tersimpan, muncul lagi di mode DP)
     if (box) box.style.display = (isFlow && fm !== 'co') ? 'block' : 'none';
     const isOn = isFlow && calc$('gDpStdMode')?.value === 'on';
-    setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
     
     // IF97 hanya berlaku untuk Fluid Library = Steam
     const eosEl = calc$('gDpEosMode');
@@ -1499,6 +1566,7 @@ ATURAN SAAT UPGRADE
     const elem = DP_ELEMENTS[elemKey] || DP_ELEMENTS.orifice_flange;
     if (calc$('gDpBoreWrap')) calc$('gDpBoreWrap').style.display = elem.type === 'pitot' ? 'none' : '';
     if (calc$('gDpBoreLbl')) calc$('gDpBoreLbl').textContent = elem.type === 'vcone' ? 'Cone dc (mm)' : 'Bore d (mm)';
+    setPanelOpen('gDpStdContent', 'gDpStdToggle', 'gDpStdToggleLabel', isOn);
     calcSyncFlowBasisRow();
   }
 
@@ -2086,7 +2154,8 @@ ATURAN SAAT UPGRADE
 
   function calcTglP() {
     vibrate(15);
-    calc$('pp').style.display = calc$('pb').value === 'hi' ? 'none' : 'block';
+    if (uiReady) calcUpd(); // isi register dulu agar tinggi panel sudah benar saat dibuka
+    setVisible(calc$('pp'), calc$('pb').value !== 'hi', 'block');
     calcScheduleUpdate();
   }
 
@@ -2114,15 +2183,11 @@ ATURAN SAAT UPGRADE
     const c = document.getElementById('refTableContent'),
           l = calc$('refTableLabel'),
           t = calc$('refTableToggle');
-    if (c.style.display === 'none') {
-      c.style.display = '';
-      l.textContent = 'ON';
-      t.classList.remove('calc-toggle-off');
-    } else {
-      c.style.display = 'none';
-      l.textContent = 'OFF';
-      t.classList.add('calc-toggle-off');
-    }
+    // Status dibaca dari toggle: saat animasi menutup, display belum 'none'
+    const open = t.classList.contains('calc-toggle-off');
+    setVisible(c, open);
+    l.textContent = open ? 'ON' : 'OFF';
+    t.classList.toggle('calc-toggle-off', !open);
     calcSaveStateDebounced();
   }
 
@@ -2615,7 +2680,7 @@ ATURAN SAAT UPGRADE
     calcUpdateGlobalDiagnostics(null);
     calcDamping.reset();
     calcClearPctButtons();
-    calc$('pp').style.display = 'none';
+    setVisible(calc$('pp'), false);
     calc$('pb').value = 'hi';
     calc$('fm').value = 'ln';
     calcTglF();
@@ -3191,4 +3256,5 @@ ATURAN SAAT UPGRADE
   initPWA();
   initFlowStepsSwitch();
   initFlowPopup();
+  requestAnimationFrame(() => { uiReady = true; });
 })();

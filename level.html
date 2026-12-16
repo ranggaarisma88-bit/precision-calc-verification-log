@@ -800,6 +800,17 @@
         .dg-svg .dg-nwl { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 3 3; stroke-opacity: .8; }
         .dg-svg .dg-conn { fill: none; stroke-width: 1.3; }
         .dg-note { margin-top: 4px; font-size: 8.5px; color: var(--muted); text-align: center; letter-spacing: .3px; }
+
+        /* ---- Transisi halus ---- */
+        @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        #boilerInputs, #boilerResults, #capillaryInputs, #capillaryResults { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+        .info-box { transition: background-color 0.25s, border-color 0.25s, color 0.25s; }
+        .hero-val, .result-val, .temp-display, .namur-txt, .pv-hud-st { transition: color 0.25s; }
+        .dg-svg .f-st, .dg-svg .s-st, .dg-svg .dg-lvl, .dg-svg .dg-lvl-glow, .dg-svg .dg-fill { transition: fill 0.25s, stroke 0.25s; }
+        details.setup-group.is-closing summary::after { transform: none; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+        }
     </style>
     <script src="./tool-theme.js"></script>
     <script src="./tool-spec.js" data-tool="level"></script>
@@ -1445,8 +1456,84 @@
             (note ? `<div class="ib-note">${note}</div>` : '');
     }
 
+    // ===== Transisi halus =====
+    let motionReady = false; // aktif setelah render pertama, supaya halaman tidak "bergerak" saat dimuat
+    const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Geser angka di dalam atribut SVG (y, height, d, ...) menuju nilai baru
+    const NUM_RE = /-?\d*\.?\d+/g;
+    const tweens = new Map(); // elemen -> { atribut: job }
+    let tweenFrame = 0;
+
+    function tweenAttr(el, name, value, snap) {
+        const to = String(value);
+        let jobs = tweens.get(el);
+        const running = jobs && jobs[name];
+        if (running && running.to === to && !snap) return;
+        const from = el.getAttribute(name);
+        const a = from && from.match(NUM_RE), b = to.match(NUM_RE);
+        // hanya dianimasikan bila bentuk teksnya sama dan cuma angkanya yang berubah
+        const canTween = a && b && a.length === b.length && from !== to && from.replace(NUM_RE, '#') === to.replace(NUM_RE, '#');
+        if (snap || !canTween || !motionReady || reduceMotion()) {
+            if (running) delete jobs[name];
+            el.setAttribute(name, to);
+            return;
+        }
+        if (!jobs) tweens.set(el, jobs = {});
+        jobs[name] = { to, a: a.map(Number), b: b.map(Number), start: performance.now() };
+        if (!tweenFrame) tweenFrame = requestAnimationFrame(tweenStep);
+    }
+
+    function tweenStep(now) {
+        tweenFrame = 0;
+        tweens.forEach((jobs, el) => {
+            for (const name in jobs) {
+                const j = jobs[name];
+                const t = clamp((now - j.start) / 320, 0, 1), ease = 1 - Math.pow(1 - t, 3);
+                let i = 0;
+                el.setAttribute(name, t === 1 ? j.to : j.to.replace(NUM_RE, () => {
+                    const k = i++;
+                    return +(j.a[k] + (j.b[k] - j.a[k]) * ease).toFixed(3);
+                }));
+                if (t === 1) delete jobs[name];
+            }
+            if (!Object.keys(jobs).length) tweens.delete(el);
+        });
+        if (tweens.size) tweenFrame = requestAnimationFrame(tweenStep);
+    }
+
+    // Accordion: buka/tutup meluncur, bisa dibalik di tengah jalan
+    function initSmoothDetails() {
+        document.querySelectorAll('details.setup-group').forEach(d => {
+            const summary = d.querySelector('summary');
+            let anim = null, opening = d.open;
+            summary.addEventListener('click', e => {
+                if (!d.animate || reduceMotion()) return; // perilaku bawaan browser
+                e.preventDefault();
+                const from = d.getBoundingClientRect().height;
+                opening = anim ? !opening : !d.open;
+                if (anim) anim.cancel();
+                d.open = true; // isi tetap tampil selama animasi
+                d.classList.toggle('is-closing', !opening);
+                const border = d.offsetHeight - d.clientHeight;
+                const to = opening ? d.getBoundingClientRect().height : summary.offsetHeight + border;
+                anim = d.animate({ height: [from + 'px', to + 'px'] }, { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+                anim.onfinish = () => {
+                    anim = null;
+                    d.open = opening;
+                    d.classList.remove('is-closing');
+                    updateHudVisibility();
+                };
+            });
+        });
+    }
+
     // ===== Diagram skematis =====
-    const svgAttr = (id, o) => { const e = $(id); if (e) for (const k in o) e.setAttribute(k, o[k]); return e; };
+    const svgAttr = (id, o) => {
+        const e = $(id), snap = 'text-anchor' in o; // label yang pindah perataan tidak digeser
+        if (e) for (const k in o) tweenAttr(e, k, o[k], snap);
+        return e;
+    };
     const svgTxt = (id, t) => { const e = $(id); if (e) e.textContent = t; };
     const stateCls = c => c === 'critical' ? 'dg-state-crit' : c === 'warning' ? 'dg-state-warn' : 'dg-state-ok';
 
@@ -1850,6 +1937,8 @@
     });
 
     onPressInput(true);
+    initSmoothDetails();
+    requestAnimationFrame(() => { motionReady = true; });
 
     // Dipakai di panel geser aplikasi utama: geser ke kanan / ESC untuk menutup.
     if (window.parent !== window) {

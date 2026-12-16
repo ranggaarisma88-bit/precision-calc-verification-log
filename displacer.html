@@ -153,8 +153,7 @@
             background: #0d1219; border: 1px solid #1e2e40;
             border-radius: 14px; padding: 12px; margin-bottom: 10px; display: none;
         }
-        .pt-box.open { display: block; animation: fadeIn 0.2s ease; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+        .pt-box.open { display: block; }
         .pt-note { font-size: 9px; color: #8cb8d8; text-align: center; margin-top: 8px; line-height: 1.45; }
 
         .vessel-wrap { margin: 4px 0 8px; display: flex; justify-content: center; }
@@ -386,6 +385,16 @@
         .physics-strip .rs-chip.blue b { color: var(--blue); }
         .physics-strip .rs-chip[style*="--c"] b { color: var(--c); }
         .physics-strip .verdict { margin-top: 10px; }
+
+        /* ---- Transisi halus ---- */
+        @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        #panelSingle, #panelInterface, #ptFluidSingleWrap, #ptFluidIfaceWrap, #betaSingleCol, #betaIfaceRow,
+        #betaLowerCol, #betaUpperCol, #errBanner, .sim-box.is-locked .sim-lock-banner { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+        #refTableBox { display: flow-root; }
+        .namur-txt, #lockLbl { transition: color 0.25s; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+        }
     </style>
     <script src="./tool-theme.js"></script>
     <script src="./tool-spec.js" data-tool="displacer"></script>
@@ -670,6 +679,7 @@
                 <span style="font-size:7.5px;color:var(--muted);letter-spacing:1px" id="refTableLabel">ON</span>
             </label>
         </div>
+        <div id="refTableBox">
         <table id="refTableWrap">
             <thead><tr>
                 <th id="thLevel">Actual<br>Level</th>
@@ -680,6 +690,7 @@
             </tr></thead>
             <tbody id="tableBody"></tbody>
         </table>
+        </div>
 
         <div class="section-title">Formula Reference</div>
         <div class="formula-box" id="formulaBox"></div>
@@ -815,6 +826,85 @@ function debouncedCalc() {
 
 let mode = 'single', ptEnabled = false, lockMA = false, hasValidParams = true, lastParams = null;
 
+// ===== Transisi halus =====
+let motionReady = false; // aktif setelah render pertama, supaya halaman tidak "bergerak" saat dimuat
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Geser angka di dalam atribut SVG (y, height, d, ...) menuju nilai baru
+const NUM_RE = /-?\d*\.?\d+/g;
+const tweens = new Map(); // elemen -> { atribut: job }
+let tweenFrame = 0;
+
+function tweenAttr(el, name, value, snap) {
+    const to = String(value);
+    let jobs = tweens.get(el);
+    const running = jobs && jobs[name];
+    if (running && running.to === to && !snap) return;
+    const from = el.getAttribute(name);
+    const a = from && from.match(NUM_RE), b = to.match(NUM_RE);
+    // hanya dianimasikan bila bentuk teksnya sama dan cuma angkanya yang berubah
+    const canTween = a && b && a.length === b.length && from !== to && from.replace(NUM_RE, '#') === to.replace(NUM_RE, '#');
+    if (snap || !canTween || !motionReady || reduceMotion()) {
+        if (running) delete jobs[name];
+        el.setAttribute(name, to);
+        return;
+    }
+    if (!jobs) tweens.set(el, jobs = {});
+    jobs[name] = { to, a: a.map(Number), b: b.map(Number), start: performance.now() };
+    if (!tweenFrame) tweenFrame = requestAnimationFrame(tweenStep);
+}
+
+function tweenStep(now) {
+    tweenFrame = 0;
+    tweens.forEach((jobs, el) => {
+        for (const name in jobs) {
+            const j = jobs[name];
+            const t = clamp((now - j.start) / 320, 0, 1), ease = 1 - Math.pow(1 - t, 3);
+            let i = 0;
+            el.setAttribute(name, t === 1 ? j.to : j.to.replace(NUM_RE, () => {
+                const k = i++;
+                return +(j.a[k] + (j.b[k] - j.a[k]) * ease).toFixed(3);
+            }));
+            if (t === 1) delete jobs[name];
+        }
+        if (!Object.keys(jobs).length) tweens.delete(el);
+    });
+    if (tweens.size) tweenFrame = requestAnimationFrame(tweenStep);
+}
+
+// Tampil/sembunyi dengan animasi tinggi + fade; tap cepat berbalik dari posisi terakhir
+const panelAnims = new WeakMap();
+function setVisible(el, show, display = '') {
+    const run = panelAnims.get(el);
+    if (run && run.show === show) return;
+    const wasShown = run ? run.show : getComputedStyle(el).display !== 'none';
+    const fromHeight = el.getClientRects().length ? el.getBoundingClientRect().height : 0;
+    if (run) { run.anim.cancel(); panelAnims.delete(el); el.style.overflow = ''; }
+    el.style.display = show ? display : 'none';
+    if (wasShown === show || !motionReady || !el.animate || reduceMotion()) return;
+
+    el.style.display = display; // saat menutup, tetap tampil sampai animasi selesai
+    const cs = getComputedStyle(el);
+    const full = { height: el.getBoundingClientRect().height + 'px', opacity: 1 };
+    const zero = { height: '0px', opacity: 0 };
+    ['marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].forEach(p => {
+        full[p] = cs[p];
+        zero[p] = '0px';
+    });
+    el.style.overflow = 'hidden';
+    const anim = el.animate(
+        [{ ...(show ? zero : full), height: fromHeight + 'px' }, show ? full : zero],
+        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+    );
+    panelAnims.set(el, { anim, show });
+    anim.onfinish = () => {
+        if (!show) el.style.display = 'none';
+        el.style.overflow = '';
+        panelAnims.delete(el);
+        anim.cancel();
+    };
+}
+
 function setLED(status) {
     const led = $('namurLed'), txt = $('namurTxt');
     if (led) led.className = 'sim-led ' + status;
@@ -860,6 +950,7 @@ function togglePT(forceState) {
     ptEnabled = typeof forceState === 'boolean' ? forceState : !ptEnabled;
     $('ptToggle').classList.toggle('toggle-off', !ptEnabled);
     $('ptToggleLabel').textContent = ptEnabled ? 'ON' : 'OFF';
+    setVisible($('ptBox'), ptEnabled, 'block');
     $('ptBox').classList.toggle('open', ptEnabled);
 
     ['sgAct', 'sgLAct', 'sgUAct'].forEach(id => {
@@ -1067,16 +1158,11 @@ function updateResultFromMA(ma) {
 }
 
 function toggleRefTable() {
-    const tbl = $('refTableWrap'), lbl = $('refTableLabel'), tgl = $('refTableToggle');
-    if (tbl.style.display === 'none') {
-        tbl.style.display = '';
-        lbl.textContent = 'ON';
-        tgl.classList.remove('toggle-off');
-    } else {
-        tbl.style.display = 'none';
-        lbl.textContent = 'OFF';
-        tgl.classList.add('toggle-off');
-    }
+    const lbl = $('refTableLabel'), tgl = $('refTableToggle');
+    const show = tgl.classList.contains('toggle-off'); // status dari toggle: aman saat animasi berjalan
+    setVisible($('refTableBox'), show);
+    lbl.textContent = show ? 'ON' : 'OFF';
+    tgl.classList.toggle('toggle-off', !show);
 }
 
 function updateVesselInterface(pct, sgL, sgU) {
@@ -1086,12 +1172,12 @@ function updateVesselInterface(pct, sgL, sgU) {
 
     const ifLine = $('ifLine'), ifArrow = $('ifArrow'), ifDot = $('ifDot'), svgIfPct = $('svgIfPct');
     const upper = $('upperFluid'), lower = $('lowerFluid');
-    if (ifLine) { ifLine.setAttribute('y1', yPos); ifLine.setAttribute('y2', yPos); }
-    if (ifDot) { ifDot.setAttribute('cy', yPos); }
-    if (ifArrow) { ifArrow.setAttribute('y1', yPos); ifArrow.setAttribute('y2', yPos); }
-    if (svgIfPct) { svgIfPct.setAttribute('y', yPos + 3); svgIfPct.textContent = `IF ${pClamp.toFixed(0)}%`; }
-    if (upper) upper.setAttribute('height', yPos - 25);
-    if (lower) { lower.setAttribute('y', yPos); lower.setAttribute('height', 165 - yPos); }
+    if (ifLine) { tweenAttr(ifLine, 'y1', yPos); tweenAttr(ifLine, 'y2', yPos); }
+    if (ifDot) { tweenAttr(ifDot, 'cy', yPos); }
+    if (ifArrow) { tweenAttr(ifArrow, 'y1', yPos); tweenAttr(ifArrow, 'y2', yPos); }
+    if (svgIfPct) { tweenAttr(svgIfPct, 'y', yPos + 3); svgIfPct.textContent = `IF ${pClamp.toFixed(0)}%`; }
+    if (upper) tweenAttr(upper, 'height', yPos - 25);
+    if (lower) { tweenAttr(lower, 'y', yPos); tweenAttr(lower, 'height', 165 - yPos); }
     if ($('svgSgL')) $('svgSgL').textContent = sgL.toFixed(3);
     if ($('svgSgU')) $('svgSgU').textContent = sgU.toFixed(3);
 }
@@ -1404,6 +1490,7 @@ loadState();
 togglePT(ptEnabled);
 onFluidChange();
 setMode(mode);
+requestAnimationFrame(() => { motionReady = true; });
 
     // Dipakai di panel geser aplikasi utama: geser ke kanan / ESC untuk menutup.
     if (window.parent !== window) {
