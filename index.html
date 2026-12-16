@@ -25,8 +25,131 @@
     <link rel="stylesheet" href="./style.css">
     
     <style>
+        /* ==========================================
+           ORIGINAL STYLES (Dipertahankan)
+           ========================================== */
         .calc-row { align-items: flex-end; }
         .calc-sim-row-bottom + .calc-sim-row-bottom { margin-top: 8px; }
+
+        /* ==========================================
+           ✨ SMOOTH UI ENHANCEMENT (Ditambahkan)
+           Tidak mengubah struktur, hanya mempercantik
+           ========================================== */
+        
+        /* 1. Global Smooth Transitions untuk Theme Switching & Interactions */
+        html {
+            scroll-behavior: smooth;
+        }
+        body, .ui-card, .calc-input, .calc-select, button, .calc-toggle-track-mini, .modal-content, .flow-popup, .theme-popup {
+            transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                        color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                        border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                        box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+                        transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+                        opacity 0.3s ease;
+        }
+
+        /* 2. Card Hover Lift Effect */
+        .ui-card {
+            will-change: transform, box-shadow;
+        }
+        .ui-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+        }
+
+        /* 3. Smooth Input & Select Focus Glow */
+        .calc-input:focus, .calc-select:focus, .log-input:focus {
+            border-color: var(--accent-color, #c9a830) !important;
+            box-shadow: 0 0 0 3px rgba(201, 168, 48, 0.15) !important;
+            transform: translateY(-1px);
+            outline: none;
+        }
+
+        /* 4. Button Smooth Press & Hover */
+        .custom-apply-btn, .log-btn-add, .log-btn-auto, .log-btn-print, .conv-btn-swap, .pwa-install-btn {
+            position: relative;
+            overflow: hidden;
+        }
+        .custom-apply-btn:hover, .log-btn-add:hover, .log-btn-auto:hover, .log-btn-print:hover, .conv-btn-swap:hover {
+            transform: translateY(-1px);
+            filter: brightness(1.1);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+        .custom-apply-btn:active, .log-btn-add:active, .log-btn-auto:active {
+            transform: translateY(1px) scale(0.98);
+        }
+
+        /* 5. Toggle Switch Smooth Animation */
+        .calc-toggle-mini {
+            cursor: pointer;
+        }
+        .calc-toggle-track-mini {
+            transition: background-color 0.3s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* 6. Tab Content Smooth Fade */
+        .tab-content {
+            opacity: 0;
+            transform: translateY(10px);
+            transition: opacity 0.3s ease, transform 0.3s ease;
+            display: none; /* Dipertahankan untuk logic JS */
+        }
+        .tab-content.active {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        /* 7. Modal & Popup Smooth Appearance */
+        .modal-overlay, .flow-popup, .theme-popup, .pwa-install-bubble {
+            transition: opacity 0.3s ease, visibility 0.3s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .modal-content, .flow-popup > div, .theme-popup {
+            transform: scale(0.95) translateY(10px);
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        /* Class ini bisa ditambahkan via JS saat membuka modal untuk efek smooth */
+        .modal-overlay.show .modal-content, 
+        .flow-popup.show, 
+        .theme-popup.show {
+            transform: scale(1) translateY(0);
+        }
+
+        /* 8. Custom Smooth Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.05);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(201, 168, 48, 0.4);
+            border-radius: 4px;
+            transition: background 0.3s ease;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(201, 168, 48, 0.7);
+        }
+
+        /* 9. Progress Bar Smooth Fill */
+        .calc-progress-bar-fill {
+            transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.3s ease;
+        }
+
+        /* 10. Table Row Hover (Verification Log) */
+        .log-table tbody tr {
+            transition: background-color 0.2s ease;
+        }
+        .log-table tbody tr:hover {
+            background-color: rgba(201, 168, 48, 0.05);
+        }
+
+        /* 11. Prevent Layout Shift during loading */
+        .calc-res-box, .co-val, .conv-result-val {
+            min-height: 1.2em;
+        }
     </style>
 </head>
 <body data-modern-select>

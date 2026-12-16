@@ -8,42 +8,93 @@
     window.__modernSelect = true;
 
     const ROOT = '[data-modern-select]';
+    
+    // ✨ CSS Smooth & Simetris (Tanpa Layout Shift)
     const CSS = `
-    select.ms-native { display:none !important; }
-    button.ms-trigger { position:relative; display:block; width:100%; text-align:center; cursor:pointer; line-height:normal; }
-    button.ms-trigger { background-image:none; }
-    button.ms-trigger:disabled { opacity:.5; cursor:not-allowed; }
-    .ms-label { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .ms-chev { position:absolute; right:10px; top:50%; margin-top:-6px; width:12px; height:12px; color:var(--text3,#969da8); pointer-events:none; transition:transform .2s ease, color .2s ease; }
-    button.ms-trigger:hover .ms-chev, button.ms-trigger.ms-open .ms-chev { color:var(--gold,#c9a830); }
-    button.ms-trigger.ms-open { border-color:var(--gold,#c9a830); box-shadow:0 0 0 3px var(--gold-tint,rgba(201,168,48,.12)); }
-    button.ms-trigger.ms-open .ms-chev { transform:rotate(180deg); }
+    select.ms-native { display: none !important; }
+    
+    /* Trigger Button - Smooth transitions tanpa mengubah ukuran/posisi */
+    button.ms-trigger { 
+        position: relative; display: block; width: 100%; text-align: center; cursor: pointer; line-height: normal; 
+        transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+    }
+    button.ms-trigger { background-image: none; }
+    button.ms-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
+    
+    .ms-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    
+    /* Chevron - Rotasi halus */
+    .ms-chev { 
+        position: absolute; right: 10px; top: 50%; margin-top: -6px; width: 12px; height: 12px; 
+        color: var(--text3, #969da8); pointer-events: none; 
+        transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s ease; 
+    }
+    button.ms-trigger:hover .ms-chev, button.ms-trigger.ms-open .ms-chev { color: var(--gold, #c9a830); }
+    button.ms-trigger.ms-open { 
+        border-color: var(--gold, #c9a830); 
+        box-shadow: 0 0 0 3px var(--gold-tint, rgba(201,168,48,0.15)); 
+    }
+    button.ms-trigger.ms-open .ms-chev { transform: rotate(180deg); }
 
-    .ms-list { position:fixed; z-index:10005; display:none; box-sizing:border-box; padding:5px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
-        background:var(--card,#15171c); border:1px solid var(--border2,#2e333d); border-radius:14px;
-        box-shadow:0 18px 44px rgba(0,0,0,.5), 0 0 0 1px var(--gold-tint,rgba(201,168,48,.12));
-        font-family:var(--font-sans,system-ui,-apple-system,'Segoe UI',sans-serif);
-        opacity:0; transform:translateY(-6px) scale(.98); transform-origin:top center;
-        transition:opacity .14s ease, transform .18s cubic-bezier(.22,1,.36,1); }
-    .ms-list.up { transform:translateY(6px) scale(.98); transform-origin:bottom center; }
-    .ms-list.open { display:block; }
-    .ms-list.show { opacity:1; transform:none; }
-    .ms-list::-webkit-scrollbar { width:5px; }
-    .ms-list::-webkit-scrollbar-thumb { background:var(--border2,#2e333d); border-radius:3px; }
-    .ms-item { position:relative; display:flex; align-items:center; justify-content:center; min-height:38px; padding:8px 30px; border-radius:9px;
-        font-size:12.5px; font-weight:600; letter-spacing:.2px; line-height:1.25; text-align:center; color:var(--text1,#f0f2f5);
-        cursor:pointer; user-select:none; -webkit-user-select:none; transition:background .12s ease, color .12s ease; }
-    .ms-item + .ms-item { margin-top:2px; }
-    .ms-item.act { background:var(--surface-alt,#21252e); }
-    .ms-item.sel { background:var(--gold-tint,rgba(201,168,48,.12)); color:var(--gold,#c9a830); font-weight:800; }
-    .ms-item.dis { opacity:.4; cursor:not-allowed; }
-    .ms-item svg { position:absolute; right:10px; width:14px; height:14px; opacity:0; }
-    .ms-item.sel svg { opacity:1; }
-    .ms-group { padding:8px 10px 4px; font-size:9px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; color:var(--text3,#969da8); }
-    body.lvl-open .ms-list { display:none !important; }
-    @media (prefers-reduced-motion:reduce) { .ms-list, .ms-chev { transition:none; } }
-    @media print { .ms-list { display:none !important; } }
+    /* Dropdown List - Pop & Fade yang halus */
+    .ms-list { 
+        position: fixed; z-index: 10005; display: none; box-sizing: border-box; padding: 5px; 
+        overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        background: var(--card, #15171c); border: 1px solid var(--border2, #2e333d); border-radius: 14px;
+        box-shadow: 0 18px 44px rgba(0,0,0,0.5), 0 0 0 1px var(--gold-tint, rgba(201,168,48,0.12));
+        font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
+        opacity: 0; transform: translateY(-6px) scale(0.98); transform-origin: top center;
+        transition: opacity 0.15s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); 
+    }
+    .ms-list.up { transform: translateY(6px) scale(0.98); transform-origin: bottom center; }
+    .ms-list.open { display: block; }
+    .ms-list.show { opacity: 1; transform: translateY(0) scale(1); } /* Explicit transform untuk kehalusan maksimal */
+    
+    /* Custom Scrollbar yang smooth */
+    .ms-list::-webkit-scrollbar { width: 5px; }
+    .ms-list::-webkit-scrollbar-thumb { background: var(--border2, #2e333d); border-radius: 3px; transition: background 0.2s ease; }
+    .ms-list::-webkit-scrollbar-thumb:hover { background: var(--gold, #c9a830); }
+    
+    /* List Items - Hover halus tanpa geser */
+    .ms-item { 
+        position: relative; display: flex; align-items: center; justify-content: center; 
+        min-height: 38px; padding: 8px 30px; border-radius: 9px;
+        font-size: 12.5px; font-weight: 600; letter-spacing: 0.2px; line-height: 1.25; 
+        text-align: center; color: var(--text1, #f0f2f5);
+        cursor: pointer; user-select: none; -webkit-user-select: none; 
+        transition: background-color 0.15s ease, color 0.15s ease; 
+    }
+    .ms-item + .ms-item { margin-top: 2px; }
+    .ms-item.act { background: var(--surface-alt, #21252e); }
+    .ms-item.sel { 
+        background: var(--gold-tint, rgba(201,168,48,0.12)); 
+        color: var(--gold, #c9a830); 
+        font-weight: 800; 
+    }
+    .ms-item:hover:not(.sel):not(.dis) { background: rgba(255, 255, 255, 0.05); }
+    .ms-item.dis { opacity: 0.4; cursor: not-allowed; }
+    
+    /* Checkmark - Fade in halus */
+    .ms-item svg { 
+        position: absolute; right: 10px; width: 14px; height: 14px; 
+        opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease; 
+        transform: scale(0.8);
+    }
+    .ms-item.sel svg { opacity: 1; transform: scale(1); }
+    
+    .ms-group { 
+        padding: 8px 10px 4px; font-size: 9px; font-weight: 800; 
+        letter-spacing: 1.2px; text-transform: uppercase; color: var(--text3, #969da8); 
+    }
+    
+    body.lvl-open .ms-list { display: none !important; }
+    
+    @media (prefers-reduced-motion: reduce) { 
+        .ms-list, .ms-chev, .ms-item, .ms-item svg { transition: none !important; } 
+    }
+    @media print { .ms-list { display: none !important; } }
     `;
+
     const CHEV = '<svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
@@ -61,7 +112,7 @@
 
     function enhance(sel) {
         if (insts.has(sel) || sel.multiple || sel.size > 1) return;
-        if (sel.hidden || sel.style.display === 'none') return;      // select penyimpan state (tidak tampil) dibiarkan
+        if (sel.hidden || sel.style.display === 'none') return;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = sel.className + ' ms-trigger';
@@ -82,7 +133,6 @@
         sel.tabIndex = -1;
         sel.setAttribute('aria-hidden', 'true');
 
-        // script.js mengubah select lewat .value / .selectedIndex -> tombol ikut diperbarui
         ['value', 'selectedIndex'].forEach(k => {
             const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, k);
             Object.defineProperty(sel, k, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, v); sync(inst); } });
@@ -93,7 +143,7 @@
 
         btn.addEventListener('click', () => (cur === inst ? close() : open(inst)));
         btn.addEventListener('keydown', e => {
-            if (cur) return;                                          // saat terbuka ditangani handler global
+            if (cur) return;
             if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); open(inst); }
         });
         if (sel.id) document.querySelectorAll('label[for="' + sel.id + '"]').forEach(l =>
@@ -133,7 +183,7 @@
 
     function position() {
         const r = cur.btn.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, gap = 6, edge = 8;
-        const w = Math.min(Math.max(r.width, 132), vw - edge * 2);        // dropdown sempit tetap punya daftar yang lega
+        const w = Math.min(Math.max(r.width, 132), vw - edge * 2);
         list.style.width = w + 'px';
         list.style.maxHeight = 'none';
         const natural = list.offsetHeight;
@@ -184,10 +234,10 @@
         const inst = cur, o = inst && inst.sel.options[i];
         if (!o || o.disabled) return;
         const changed = inst.sel.selectedIndex !== i;
-        inst.sel.selectedIndex = i;                                    // sync() lewat setter
+        inst.sel.selectedIndex = i;
         close();
         inst.btn.focus({ preventScroll: true });
-        if (changed) {                                                 // memicu onchange="..." yang sudah ada
+        if (changed) {
             inst.sel.dispatchEvent(new Event('input', { bubbles: true }));
             inst.sel.dispatchEvent(new Event('change', { bubbles: true }));
         }
@@ -218,7 +268,7 @@
         }
         else if (k === 'Enter' || k === ' ') { e.preventDefault(); choose(actIdx); }
         else if (k === 'Tab') close();
-        else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {          // ketik huruf = lompat ke pilihan
+        else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
             typed += k.toLowerCase();
             clearTimeout(typedTimer); typedTimer = setTimeout(() => (typed = ''), 700);
             const opts = Array.from(cur.sel.options);
@@ -240,7 +290,7 @@
         const scan = root => root.querySelectorAll('select').forEach(enhance);
         document.querySelectorAll(ROOT).forEach(root => {
             scan(root);
-            let queued = false;                                       // gabungkan banyak perubahan DOM jadi satu pemindaian
+            let queued = false;
             new MutationObserver(() => {
                 if (queued) return;
                 queued = true;
