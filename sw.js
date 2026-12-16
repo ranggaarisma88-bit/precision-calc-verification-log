@@ -7,7 +7,7 @@
 // salah satu modul tidak ada di cache / beda versi, script.js langsung error.
 // Menambah / mengganti nama file JS => update PRECACHE DAN naikkan VERSION.
 
-const VERSION = 'v12';                          // ← NAIKKAN SETIAP DEPLOY
+const VERSION = 'v13';                          // ← NAIKKAN SETIAP DEPLOY
 const CACHE_NAME = 'precision-calc-' + VERSION;
 const PRECACHE = [
     './',
@@ -26,6 +26,8 @@ const PRECACHE = [
     './level.html',
     './displacer.html',
     './tool-theme.js',
+    './tool-spec.js',
+    './modern-select.js',
     // aset
     './style.css',
     './manifest.json',

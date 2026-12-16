@@ -108,7 +108,7 @@
         }
         label .tag { font-size: 7px; color: #cbd5e1; opacity: 0.8; }
 
-        input, select {
+        input, select, button.ms-trigger {
             width: 100%; height: 42px; padding: 0 8px; border-radius: 10px;
             font-size: 13.5px; font-weight: 600; text-align: center;
             background: var(--input); color: #fff; border: 1px solid var(--border);
@@ -116,11 +116,11 @@
             font-variant-numeric: tabular-nums;
             transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
         }
-        select {
+        select, button.ms-trigger {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             font-size: 12px; font-weight: 600; text-align-last: center; cursor: pointer;
         }
-        input:focus, select:focus {
+        input:focus, select:focus, button.ms-trigger:focus-visible {
             border-color: var(--gold);
             box-shadow: 0 0 0 2.5px rgba(212,175,55,0.18);
         }
@@ -134,10 +134,10 @@
 
         .fluid-lower label { color: #64a5ff; }
         .fluid-upper label { color: #ffa726; }
-        .fluid-lower input, .fluid-lower select { border-color: #21375c; }
-        .fluid-upper input, .fluid-upper select { border-color: #4a3419; }
-        .fluid-lower input:focus, .fluid-lower select:focus { border-color: #4488ff; box-shadow: 0 0 0 2.5px rgba(68,136,255,0.2); }
-        .fluid-upper input:focus, .fluid-upper select:focus { border-color: #ff9500; box-shadow: 0 0 0 2.5px rgba(255,149,0,0.2); }
+        .fluid-lower input, .fluid-lower select, .fluid-lower button.ms-trigger { border-color: #21375c; }
+        .fluid-upper input, .fluid-upper select, .fluid-upper button.ms-trigger { border-color: #4a3419; }
+        .fluid-lower input:focus, .fluid-lower select:focus, .fluid-lower button.ms-trigger.ms-open { border-color: #4488ff; box-shadow: 0 0 0 2.5px rgba(68,136,255,0.2); }
+        .fluid-upper input:focus, .fluid-upper select:focus, .fluid-upper button.ms-trigger.ms-open { border-color: #ff9500; box-shadow: 0 0 0 2.5px rgba(255,149,0,0.2); }
 
         .btn-sync {
             height: 42px; padding: 0 11px; background: #181c24; border: 1px solid #353c48;
@@ -389,8 +389,9 @@
     </style>
     <script src="./tool-theme.js"></script>
     <script src="./tool-spec.js" data-tool="displacer"></script>
+    <script src="./modern-select.js"></script>
 </head>
-<body>
+<body data-modern-select>
 <div class="container">
     <div class="top-bar">
         <div class="hd-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.35"/><polygon points="13 5 7 13 12 13 11 19 17 11 12 11 13 5" fill="currentColor" stroke="none"/></svg></div>
@@ -1409,7 +1410,7 @@ setMode(mode);
         let sx = 0, sy = 0, skip = true;
         const closePanel = () => window.parent.postMessage('lvl-close', '*');
         document.addEventListener('touchstart', e => {
-            skip = !!e.target.closest('input, select');
+            skip = !!e.target.closest('input, select, button.ms-trigger, .ms-list');
             sx = e.touches[0].clientX; sy = e.touches[0].clientY;
         }, { passive: true });
         document.addEventListener('touchend', e => {
