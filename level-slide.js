@@ -35,9 +35,16 @@
         border-radius:50%; background:var(--gold-tint,rgba(201,168,48,.12)); color:var(--gold,#c9a830); border:1px solid var(--gold,#c9a830); }
     .lvl-seg { flex:1; max-width:360px; display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:999px;
         background:var(--input,#22252d); border:1px solid var(--border2,#2e333d); }
-    .lvl-seg button { padding:8px 6px; border:0; border-radius:999px; background:transparent; color:var(--text3,#969da8);
-        font:800 11px/1 system-ui,sans-serif; letter-spacing:1px; text-transform:uppercase; cursor:pointer; }
+    .lvl-seg button { padding:7px 8px; border:0; border-radius:999px; background:transparent; color:var(--text3,#969da8);
+        display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;
+        font:800 10.5px/1 system-ui,sans-serif; letter-spacing:.8px; text-transform:uppercase; cursor:pointer; transition:all .2s; }
     .lvl-seg button[aria-pressed="true"] { background:var(--gold,#c9a830); color:var(--active-text,#0b0c0e); }
+    .lvl-state { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border-radius:999px;
+        font:800 8.5px/1 system-ui,sans-serif; letter-spacing:.5px;
+        background:rgba(255,255,255,.06); color:var(--text3,#969da8); }
+    .lvl-state::before { content:""; width:5px; height:5px; border-radius:50%; background:currentColor; opacity:.6; }
+    .lvl-seg button[aria-pressed="true"] .lvl-state { background:rgba(11,12,14,.85); color:#10e878; }
+    .lvl-seg button[aria-pressed="true"] .lvl-state::before { opacity:1; box-shadow:0 0 6px #10e878; }
     .lvl-frame { flex:1; width:100%; border:0; background:var(--bg,#0c0d10); }
     .lvl-frame[hidden] { display:none; }
     @media (prefers-reduced-motion:reduce) { .lvl-handle svg { animation:none; } .lvl-panel, .lvl-panel.show { transition:none; } }
@@ -64,7 +71,7 @@
     panel.innerHTML =
         '<div class="lvl-bar"><button type="button" class="lvl-back" aria-label="Kembali">' + chevron(RIGHT) +
         '</button><div class="lvl-seg">' +
-        Object.keys(TOOLS).map(k => `<button type="button" data-tool="${k}" aria-pressed="false">${TOOLS[k].label}</button>`).join('') +
+        Object.keys(TOOLS).map(k => `<button type="button" data-tool="${k}" aria-pressed="false"><span>${TOOLS[k].label}</span><span class="lvl-state">OFF</span></button>`).join('') +
         '</div></div>';
 
     document.body.append(handle, panel);
@@ -89,7 +96,12 @@
             frames[key] = f;
         }
         Object.keys(frames).forEach(k => { frames[k].hidden = k !== key; });
-        tabs.forEach(t => t.setAttribute('aria-pressed', String(t.dataset.tool === key)));
+        tabs.forEach(t => {
+            const on = t.dataset.tool === key;
+            t.setAttribute('aria-pressed', String(on));
+            const st = t.querySelector('.lvl-state');
+            if (st) st.textContent = on ? 'ON' : 'OFF';
+        });
         // Di Displacer (halaman terakhir) panah otomatis menghadap kiri = kembali ke Level.
         // Di Level panah menghadap kanan = tutup panel, kembali ke halaman utama.
         const atEnd = key !== Object.keys(TOOLS)[0];
