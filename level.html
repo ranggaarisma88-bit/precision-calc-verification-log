@@ -668,7 +668,8 @@
         .dg-svg .dg-outline { fill: none; stroke: var(--dim); stroke-opacity: .7; stroke-width: 2; }
         .dg-svg .dg-pipe { fill: none; stroke: var(--dim); stroke-opacity: .45; stroke-width: 5.5; stroke-linejoin: round; }
         .dg-svg .dg-fill { fill: none; stroke-width: 2.8; stroke-linejoin: round; }
-        .dg-svg .dg-lvl { stroke: var(--st); stroke-width: 2; stroke-dasharray: 6 3; transition: stroke .25s; }
+        .dg-svg .dg-lvl-glow { stroke: var(--st); stroke-width: 5; stroke-opacity: .22; stroke-dasharray: 6 3; }
+        .dg-svg .dg-lvl { stroke: var(--st); stroke-width: 2; stroke-dasharray: 6 3; }
         .dg-svg .dg-dcsl { stroke: var(--blue); stroke-width: 1.4; stroke-dasharray: 2 3; }
         .dg-svg .dg-nwl { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 3 3; stroke-opacity: .8; }
         .dg-svg .dg-conn { fill: none; stroke-width: 1.3; }
@@ -874,7 +875,6 @@
                                 <linearGradient id="dgVes" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--card-solid)"/><stop offset="1" style="stop-color:var(--bg-elevated)"/></linearGradient>
                                 <linearGradient id="dgWat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--blue);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--blue);stop-opacity:.18"/></linearGradient>
                                 <linearGradient id="dgStm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--dim);stop-opacity:.18"/><stop offset="1" style="stop-color:var(--dim);stop-opacity:.05"/></linearGradient>
-                                <filter id="dgGlow" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="1.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
                                 <clipPath id="dgClip"><rect x="92" y="26" width="140" height="128" rx="30"/></clipPath>
                             </defs>
 
@@ -884,7 +884,8 @@
                                 <rect id="dgWater" x="92" y="90" width="140" height="64" fill="url(#dgWat)"/>
                                 <line id="dgNwl" class="dg-nwl" x1="92" y1="91" x2="232" y2="91"/>
                                 <line id="dgDcsLine" class="dg-dcsl" x1="92" y1="90" x2="232" y2="90"/>
-                                <line id="dgLvl" class="dg-lvl" x1="92" y1="90" x2="232" y2="90" filter="url(#dgGlow)"/>
+                                <line id="dgLvlGlow" class="dg-lvl-glow" x1="92" y1="90" x2="232" y2="90"/>
+                                <line id="dgLvl" class="dg-lvl" x1="92" y1="90" x2="232" y2="90"/>
                             </g>
                             <rect class="dg-outline" x="92" y="26" width="140" height="128" rx="30"/>
                             <text class="sml f-dim" x="162" y="43" text-anchor="middle" opacity=".55">STEAM</text>
@@ -1085,6 +1086,7 @@
     ];
 
     const $ = id => document.getElementById(id);
+    const numVal = (id, def) => { const v = parseFloat($(id).value); return isNaN(v) ? def : v; };
     const clamp = (val, min, max) => isNaN(val) || !isFinite(val) ? min : Math.max(min, Math.min(max, val));
 
     function lookupSteam(colIdx, val) {
@@ -1168,11 +1170,11 @@
     function onPressRefChange() {
         const ref = $('pressRef').value;
         if (steamMode === 'sat') {
-            const temp = clamp(parseFloat($('drumTemp').value) || 25, 0, 370);
+            const temp = clamp(numVal('drumTemp', 25), 0, 370);
             const st = lookupSteam(0, temp);
             $('steamPress').value = ref === 'barg' ? Math.max(0, st.p - 1.0133).toFixed(2) : st.p.toFixed(2);
         } else {
-            const pVal = parseFloat($('steamPress').value) || 0;
+            const pVal = numVal('steamPress', 0);
             const converted = ref === 'barg' ? Math.max(0, pVal - 1.0133) : pVal + 1.0133;
             $('steamPress').value = converted.toFixed(2);
         }
@@ -1211,10 +1213,13 @@
         syncPctButtons(ma);
 
         const txUnit = $('txUnit').value;
-        const lrvMM = toMM(parseFloat($('lrvVal').value) || 0, txUnit);
-        const urvMM = toMM(parseFloat($('urvVal').value) || 0, txUnit);
+        const lrvMM = toMM(numVal('lrvVal', 0), txUnit);
+        const urvMM = toMM(numVal('urvVal', 0), txUnit);
         const span = urvMM - lrvMM;
-        if (Math.abs(span) < 0.001) return;
+        if (Math.abs(span) < 0.001) {
+            debouncedCalc();
+            return;
+        }
 
         const pct = ((ma - 4) / 16) * 100;
         const dpMM = lrvMM + (pct / 100) * span;
@@ -1234,7 +1239,10 @@
     }
 
     function syncTemp(val) { $('actTemp').value = val; calc(); }
-    function syncSlider(val) { $('actTempSlider').value = val; calc(); }
+    function syncSlider(val) {
+        if (!isNaN(parseFloat(val))) $('actTempSlider').value = val;
+        calc();
+    }
 
     let calcTimeout;
     function debouncedCalc() { clearTimeout(calcTimeout); calcTimeout = setTimeout(calc, 60); }
@@ -1248,7 +1256,6 @@
             (note ? `<div class="ib-note">${note}</div>` : '');
     }
 
-
     // ===== Diagram skematis =====
     const svgAttr = (id, o) => { const e = $(id); if (e) for (const k in o) e.setAttribute(k, o[k]); return e; };
     const svgTxt = (id, t) => { const e = $(id); if (e) e.textContent = t; };
@@ -1261,6 +1268,7 @@
         $('dgDrum').setAttribute('class', 'dg-svg ' + stateCls(o.cardCls));
 
         svgAttr('dgWater', { y: yA, height: 154 - yA });
+        svgAttr('dgLvlGlow', { y1: yA, y2: yA });
         svgAttr('dgLvl', { y1: yA, y2: yA });
         svgAttr('dgDcsLine', { y1: yD, y2: yD });
         svgAttr('dgNwl', { y1: yN, y2: yN });
@@ -1269,7 +1277,7 @@
         // dua penanda kiri: jangan saling menimpa
         let cA = yA, cD = yD;
         if (Math.abs(cA - cD) < 26) { const mid = (cA + cD) / 2, up = cA <= cD; cA = mid + (up ? -13 : 13); cD = mid + (up ? 13 : -13); }
-        const place = (p, y, cy, hasDash) => {
+        const place = (p, y, cy) => {
             svgAttr('dg' + p + 'Dot', { cy: y });
             svgAttr('dg' + p + 'Conn', { d: `M${X0},${y} H88 L86,${cy}` });
             svgAttr('dg' + p + 'Arr', { d: `M84,${cy} l6,-3 v6 z` });
@@ -1333,9 +1341,8 @@
         $('dgPLblA').setAttribute('class', 'lbl ' + (hpLow ? 'f-blue' : 'f-orange')); $('dgPLblB').setAttribute('class', 'lbl ' + (hpLow ? 'f-orange' : 'f-blue'));
         $('dgPortA').setAttribute('class', hpLow ? 'f-blue' : 'f-orange'); $('dgPortB').setAttribute('class', hpLow ? 'f-orange' : 'f-blue');
 
-        // label panjang kapiler: di atas garis; pindah ke bawah bila dua seal berdekatan
+        // label panjang kapiler: di atas garis; pindah ke dalam bejana bila dua seal berdekatan
         const close = Math.abs(yHP - yLP) < 22;
-        // dua seal berdekatan: label seal bawah dipindah ke dalam bejana agar tidak menabrak kapiler
         const lbl = (id, y, isLower) => (close && isLower)
             ? svgAttr(id, { x: 96, y: y + 3, 'text-anchor': 'end' })
             : svgAttr(id, { x: 118, y: y - 6, 'text-anchor': 'start' });
@@ -1367,13 +1374,24 @@
             const txUnit = $('txUnit').value;
             $('dpUnitLbl').innerText = unitSymbol[txUnit] || txUnit;
 
-            const lrvMM = toMM(parseFloat($('lrvVal').value) || 0, txUnit);
-            const urvMM = toMM(parseFloat($('urvVal').value) || 0, txUnit);
-            const dp = toMM(parseFloat($('dpVal').value) || 0, txUnit);
+            const lrvMM = toMM(numVal('lrvVal', 0), txUnit);
+            const urvMM = toMM(numVal('urvVal', 0), txUnit);
             const span = urvMM - lrvMM;
 
-            const dcsLow = parseFloat($('dcsLow').value) || 0;
-            const dcsHigh = parseFloat($('dcsHigh').value) || 0;
+            let dp = toMM(numVal('dpVal', 0), txUnit);
+            if (lastSource === 'ma') {
+                const maNow = parseFloat($('simMA').value);
+                if (!isNaN(maNow) && Math.abs(span) >= 0.001) {
+                    const pctNow = ((maNow - 4) / 16) * 100;
+                    dp = lrvMM + (pctNow / 100) * span;
+                    if (document.activeElement !== $('dpVal')) {
+                        $('dpVal').value = fromMM(dp, txUnit).toFixed(2);
+                    }
+                }
+            }
+
+            const dcsLow = numVal('dcsLow', 0);
+            const dcsHigh = numVal('dcsHigh', 0);
             const dcsSpan = dcsHigh - dcsLow;
             const dcsUnit = $('dcsUnit').value || 'mm';
 
@@ -1382,14 +1400,14 @@
                 return;
             }
 
-            const tapDistance = Math.max(1, parseFloat($('tapDistance').value) || 600);
-            const centerline = parseFloat($('centerline').value) || 0;
-            const potOffset = parseFloat($('potOffset').value) || 0;
-            const sgWetLeg = Math.max(0.1, parseFloat($('sgWetLeg').value) || 1.0);
+            const tapDistance = Math.max(1, numVal('tapDistance', 600));
+            const centerline = numVal('centerline', 0);
+            const potOffset = numVal('potOffset', 0);
+            const sgWetLeg = Math.max(0.1, numVal('sgWetLeg', 1.0));
 
             const pressRef = $('pressRef').value;
-            const pVal = Math.max(0, parseFloat($('steamPress').value) || 0);
-            const tempVal = clamp(parseFloat($('drumTemp').value) || 25, 0, 450);
+            const pVal = Math.max(0, numVal('steamPress', 0));
+            const tempVal = clamp(numVal('drumTemp', 25), 0, 450);
             const pAbs = Math.max(0.0061, pressRef === 'barg' ? pVal + 1.0133 : pVal);
 
             // Deteksi Fasa Fluida: Saturated vs Subcooled vs Superheated
@@ -1446,8 +1464,8 @@
             const levelDCSPct = clamp(rawPct, 0, 100);
             const levelDCS = dcsLow + (levelDCSPct / 100) * dcsSpan;
 
-            const steamFlow = parseFloat($('steamFlow').value) || 0;
-            const feedFlow = parseFloat($('feedFlow').value) || 0;
+            const steamFlow = numVal('steamFlow', 0);
+            const feedFlow = numVal('feedFlow', 0);
             const swell = isSubcooled ? 0 : (steamFlow - feedFlow) * (0.01 + pAbs * 0.0015);
             const levelNR = levelWR + swell;
             const levelNRPct = clamp(((levelNR - dcsLow) / dcsSpan) * 100, 0, 100);
@@ -1526,12 +1544,12 @@
             }
 
         } else {
-            const hpLen = parseFloat($('hpLen').value) || 0;
-            const lpLen = parseFloat($('lpLen').value) || 0;
-            const calTemp = parseFloat($('calTemp').value) || 25;
-            const actTemp = parseFloat($('actTemp').value) || 30;
-            const sgFluid = Math.max(0.5, parseFloat($('sgFluid').value) || 0.95);
-            const spanMM = Math.max(10, parseFloat($('spanMMH2O').value) || 1000);
+            const hpLen = numVal('hpLen', 0);
+            const lpLen = numVal('lpLen', 0);
+            const calTemp = numVal('calTemp', 25);
+            const actTemp = numVal('actTemp', 30);
+            const sgFluid = Math.max(0.5, numVal('sgFluid', 0.95));
+            const spanMM = Math.max(10, numVal('spanMMH2O', 1000));
             const oilType = $('oilType').value;
             const mounting = $('mounting').value;
             const pressUnit = $('pressUnit').value;
