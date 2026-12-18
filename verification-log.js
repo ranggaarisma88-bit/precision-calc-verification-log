@@ -198,6 +198,7 @@
             log$('log-lrv').value = (s.lrv !== undefined && s.lrv !== null) ? s.lrv : '';
             log$('log-urv').value = (s.urv !== undefined && s.urv !== null) ? s.urv : '';
             log$('log-unit').value = s.unit || '';
+            logSyncUnitDropdownActive();
             const validMode = s.mode && Array.from(log$('log-vMode').options).some(o => o.value === s.mode);
             log$('log-vMode').value = validMode ? s.mode : 'ma';
             if (log$('log-coldJunction')) log$('log-coldJunction').value = (s.cj !== undefined && s.cj !== null) ? s.cj : '';
@@ -266,6 +267,8 @@
             try { localStorage.removeItem('log_settings'); } catch (e) {}
             try { localStorage.removeItem('log_logs'); } catch (e) {}
             ['log-tech', 'log-tag', 'log-sn', 'log-area', 'log-lrv', 'log-urv', 'log-unit', 'log-actIn', 'log-maMeasured'].forEach(id => log$(id).value = '');
+            logCloseUnitDropdown();
+            logSyncUnitDropdownActive();
             log$('log-vMode').value = 'ma';
             if (log$('log-coldJunction')) log$('log-coldJunction').value = '';
             if (log$('log-leadOhm')) log$('log-leadOhm').value = '0';
@@ -336,7 +339,9 @@
                 unitInput.disabled = true;
                 unitInput.style.background = 'var(--card)';
                 unitInput.style.borderColor = 'var(--gold)';
+                logCloseUnitDropdown();
             }
+            logSyncUnitDropdownActive();
             log$('log-clampMsg').innerText = logGetClampMsg();
             logUpdateTolUnit();
             logUpd();
@@ -747,9 +752,7 @@
                 `<div><div style="font-size:8.5px;color:var(--text3);">AS FOUND</div><div style="font-weight:bold;color:${!m.afEval ? 'var(--text3)' : m.afEval.allPass ? 'var(--green)' : 'var(--red)'};">${afTxt}</div></div>` +
                 `<div><div style="font-size:8.5px;color:var(--text3);">AS LEFT</div><div style="font-weight:bold;color:${!m.alEval ? 'var(--text3)' : m.alEval.allPass ? 'var(--green)' : 'var(--red)'};">${alTxt}</div></div>`;
         }
-
-
-        /* ====================================================================
+/* ====================================================================
            18. LOG - IMPORT, INPUT DATA & AUTO STEP
            ==================================================================== */
         function logSyncConfigFromConverter(silent) {
@@ -1255,6 +1258,149 @@
             setTimeout(() => { window.print(); }, 100);
             setTimeout(() => { logIsPrinting = false; logDrawChart(); }, 1000);
         }
+
+        /* ====================================================================
+           20b. LOG - DROPDOWN SATUAN UNIT
+           ==================================================================== */
+        const LOG_UNIT_GROUPS = [
+            { label: 'Temperature', items: ['°C', '°F', 'K'] },
+            { label: 'Pressure', items: ['bar', 'mbar', 'kPa', 'MPa', 'psi', 'kg/cm²', 'mmH₂O', 'inH₂O', 'mmHg'] },
+            { label: 'Flow', items: ['m³/h', 'Nm³/h', 'Sm³/h', 'SCFM', 'L/min', 'L/h', 'kg/h', 't/h', 'lb/h', 'GPM'] },
+            { label: 'Level & Process', items: ['%', 'mm', 'cm', 'm', 'pH', 'ppm', 'μS/cm', 'Hz', 'RPM'] }
+        ];
+
+        function logSyncUnitDropdownActive() {
+            const cur = (log$('log-unit')?.value || '').trim();
+            let matched = false;
+            document.querySelectorAll('#logUnitDropdown .unit-dd-chip').forEach(btn => {
+                const isMatch = cur !== '' && btn.dataset.unit === cur;
+                btn.classList.toggle('active', isMatch);
+                btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+                if (isMatch) matched = true;
+            });
+            const customInp = log$('logUnitCustomInp');
+            if (customInp) customInp.value = (!matched && cur !== '') ? cur : '';
+        }
+
+        function logOpenUnitDropdown() {
+            const wrap = log$('logUnitPickerWrap');
+            const dd = log$('logUnitDropdown');
+            const inp = log$('log-unit');
+            if (!wrap || !dd || !inp || inp.disabled) return;
+            logSyncUnitDropdownActive();
+            wrap.classList.add('open');
+            dd.classList.add('show');
+            wrap.closest('.ui-card')?.classList.add('unit-card-open');
+            inp.setAttribute('aria-expanded', 'true');
+        }
+
+        function logCloseUnitDropdown() {
+            const wrap = log$('logUnitPickerWrap');
+            const dd = log$('logUnitDropdown');
+            const inp = log$('log-unit');
+            if (!wrap || !dd) return;
+            wrap.classList.remove('open');
+            dd.classList.remove('show');
+            wrap.closest('.ui-card')?.classList.remove('unit-card-open');
+            if (inp) inp.setAttribute('aria-expanded', 'false');
+        }
+
+        function logToggleUnitDropdown() {
+            const dd = log$('logUnitDropdown');
+            const inp = log$('log-unit');
+            if (!dd || !inp || inp.disabled) return;
+            vibrate(10);
+            if (dd.classList.contains('show')) logCloseUnitDropdown();
+            else logOpenUnitDropdown();
+        }
+
+        function logSelectUnitOption(val) {
+            const inp = log$('log-unit');
+            if (!inp || inp.disabled) return;
+            inp.value = val;
+            logSyncUnitDropdownActive();
+            logUpd();
+            logUpdateTolUnit();
+            logSaveSettings();
+            logCloseUnitDropdown();
+        }
+
+        function logInitUnitDropdown() {
+            const dd = log$('logUnitDropdown');
+            const inp = log$('log-unit');
+            const wrap = log$('logUnitPickerWrap');
+            if (!dd || !inp || !wrap) return;
+
+            const groupsHtml = LOG_UNIT_GROUPS.map(g =>
+                `<div class="unit-dd-group">` +
+                    `<div class="unit-dd-cat">${escapeHtml(g.label)}</div>` +
+                    `<div class="unit-dd-grid">` +
+                        g.items.map(u => `<button type="button" class="unit-dd-chip" role="option" data-unit="${escapeHtml(u)}">${escapeHtml(u)}</button>`).join('') +
+                    `</div>` +
+                `</div>`
+            ).join('');
+
+            dd.innerHTML =
+                `<div class="unit-dd-scroll">${groupsHtml}</div>` +
+                `<div class="unit-dd-custom">` +
+                    `<input type="text" class="unit-dd-custom-inp" id="logUnitCustomInp" placeholder="Custom unit..." maxlength="8" autocomplete="off">` +
+                    `<button type="button" class="unit-dd-custom-btn" id="logUnitCustomApply">OK</button>` +
+                    `<button type="button" class="unit-dd-clear-btn" id="logUnitCustomClear" title="Kosongkan unit" aria-label="Kosongkan unit">✕</button>` +
+                `</div>`;
+
+            inp.addEventListener('click', logToggleUnitDropdown);
+            inp.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    logToggleUnitDropdown();
+                }
+            });
+
+            dd.addEventListener('click', e => {
+                e.stopPropagation();
+                const chip = e.target.closest('.unit-dd-chip');
+                if (chip) {
+                    vibrate(12);
+                    logSelectUnitOption(chip.dataset.unit || '');
+                }
+            });
+
+            const customInp = log$('logUnitCustomInp');
+            const applyBtn = log$('logUnitCustomApply');
+            const clearBtn = log$('logUnitCustomClear');
+            if (applyBtn && customInp) {
+                applyBtn.addEventListener('click', () => {
+                    vibrate(12);
+                    logSelectUnitOption(customInp.value.trim());
+                });
+                customInp.addEventListener('keydown', e => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        vibrate(12);
+                        logSelectUnitOption(customInp.value.trim());
+                    }
+                });
+            }
+            if (clearBtn) {
+                clearBtn.addEventListener('click', () => {
+                    vibrate(12);
+                    logSelectUnitOption('');
+                });
+            }
+
+            document.addEventListener('click', e => {
+                if (wrap.classList.contains('open') && !wrap.contains(e.target)) {
+                    logCloseUnitDropdown();
+                }
+            });
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Escape') logCloseUnitDropdown();
+            });
+
+            logSyncUnitDropdownActive();
+        }
+
+        logInitUnitDropdown();
 
         return {
             logAddLog, logAutoStep, logChgMode, logClearLogs,

@@ -120,6 +120,12 @@
     .lvl-panel.show .lvl-frame { opacity: 1; }
     .lvl-frame[hidden] { display: none; opacity: 0; transition: none; }
     
+    /* Drag - panel mengikuti jari tanpa transisi, lalu dilepas dengan animasi */
+    .lvl-handle, .lvl-bar { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .lvl-handle.grabbing { opacity: 0; transition: none; }
+    .lvl-panel.dragging { visibility: visible; transition: none; will-change: transform; }
+    .lvl-panel.dragging .lvl-frame { opacity: 1; transition: none; pointer-events: none; }
+
     @media (prefers-reduced-motion: reduce) { 
         .lvl-handle svg { animation: none; } 
         .lvl-panel, .lvl-panel.show, .lvl-frame { transition: none; } 
@@ -213,8 +219,9 @@
     }
     function close() {
         if (!isOpen()) return;
+        // Tutup langsung (tanpa menunggu popstate) supaya animasi mulai seketika
+        hide();
         if (history.state && history.state.lvlSlide) history.back();
-        else hide();
     }
     window.addEventListener('popstate', e => (e.state && e.state.lvlSlide ? show() : hide()));
     if (history.state && history.state.lvlSlide) history.replaceState(null, '');
@@ -232,16 +239,131 @@
         if (fromTool && e.data === 'lvl-close') goBack();
     });
 
-    function swipe(el, dir, action) {
-        let x = 0, y = 0;
-        el.addEventListener('touchstart', e => { x = e.touches[0].clientX; y = e.touches[0].clientY; }, { passive: true });
-        el.addEventListener('touchend', e => {
-            const dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
-            if (dx * dir > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) action();
-        }, { passive: true });
+    // ===== Gestur geser: panel mengikuti jari secara real-time =====
+    const EASE = 'cubic-bezier(.22,1,.36,1)';
+    const CLOSED = 1.05;                         // posisi tertutup = 105% lebar panel
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const firstTool = Object.keys(TOOLS)[0];
+
+    // Lepas panel dari posisi drag ke posisi akhir. Durasi menyesuaikan sisa jarak.
+    function settle(x, w, toOpen) {
+        const total = w * CLOSED;
+        const remain = toOpen ? x : total - x;
+        const ms = Math.round(180 + 180 * Math.min(1, Math.max(0, remain / total)));
+        void panel.offsetWidth; // pastikan posisi drag terakhir sudah ter-render
+        panel.style.transition = reduceMotion.matches ? 'none'
+            : `transform ${ms}ms ${EASE}, visibility 0s linear ${toOpen ? 0 : ms}ms`;
+        panel.classList.remove('dragging');
+        panel.style.transform = '';
+        setTimeout(() => { panel.style.transition = ''; }, ms + 60);
     }
-    swipe(handle, -1, open);
-    swipe(bar, 1, goBack);
+
+    // Pembantu drag horizontal. dir: -1 = geser kiri, +1 = geser kanan.
+    function makeDrag(el, dir, h) {
+        let id = null, sx = 0, sy = 0, active = false, pts = [], raf = 0, lastDx = 0, suppress = false;
+
+        el.addEventListener('pointerdown', e => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            if (id !== null || !h.canStart()) return;
+            id = e.pointerId; sx = e.clientX; sy = e.clientY; active = false;
+            pts = [{ x: e.clientX, t: e.timeStamp }];
+            if (h.prepare) h.prepare();
+        });
+
+        el.addEventListener('pointermove', e => {
+            if (e.pointerId !== id) return;
+            const dx = e.clientX - sx, dy = e.clientY - sy;
+            if (!active) {
+                if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { id = null; return; }  // scroll vertikal
+                if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+                if (dx * dir < 0) { id = null; return; }                                     // arah salah
+                active = true;
+                try { el.setPointerCapture(id); } catch (err) {}
+                h.begin();
+            }
+            pts.push({ x: e.clientX, t: e.timeStamp });
+            while (pts.length > 2 && e.timeStamp - pts[0].t > 100) pts.shift();
+            lastDx = dx;
+            if (!raf) raf = requestAnimationFrame(() => { raf = 0; h.move(lastDx); });
+        });
+
+        function finish(e) {
+            if (e.pointerId !== id) return;
+            const wasActive = active;
+            id = null; active = false;
+            if (raf) { cancelAnimationFrame(raf); raf = 0; }
+            if (!wasActive) return;
+            const a = pts[0], b = pts[pts.length - 1];
+            const dt = Math.max(1, b.t - a.t);
+            const vel = (b.x - a.x) / dt;            // px per ms
+            suppress = true;
+            setTimeout(() => { suppress = false; }, 80);
+            // pointercancel kadang melaporkan clientX = 0, jadi pakai posisi terakhir yang valid
+            h.end(e.type === 'pointerup' ? e.clientX - sx : lastDx, vel);
+        }
+        el.addEventListener('pointerup', finish);
+        el.addEventListener('pointercancel', finish);
+        el.addEventListener('lostpointercapture', finish);
+
+        // Cegah klik tak sengaja setelah drag
+        el.addEventListener('click', e => {
+            if (suppress) { e.stopImmediatePropagation(); e.preventDefault(); suppress = false; }
+        }, true);
+    }
+
+    // Buka: tarik handle ke kiri
+    (function () {
+        let w = 0;
+        makeDrag(handle, -1, {
+            canStart: () => !isOpen(),
+            prepare: () => { select(current); },          // muat iframe lebih awal
+            begin() {
+                w = panel.offsetWidth;
+                panel.style.transform = `translateX(${w * CLOSED}px)`;
+                panel.classList.add('dragging');
+                handle.classList.add('grabbing');
+            },
+            move(dx) {
+                const x = Math.min(w * CLOSED, Math.max(0, w * CLOSED + dx));
+                panel.style.transform = `translateX(${x}px)`;
+            },
+            end(dx, vel) {
+                const x = Math.min(w * CLOSED, Math.max(0, w * CLOSED + dx));
+                const toOpen = vel < -0.35 || (vel < 0.35 && -dx > Math.min(w * 0.3, 140));
+                handle.classList.remove('grabbing');
+                if (toOpen) open();
+                settle(x, w, toOpen);
+            }
+        });
+    })();
+
+    // Tutup / kembali: tarik bar ke kanan
+    (function () {
+        let w = 0, simple = false;
+        makeDrag(bar, 1, {
+            canStart: () => isOpen(),
+            begin() {
+                w = panel.offsetWidth;
+                simple = current !== firstTool;           // di tab kedua: cukup pindah tab
+                if (simple) return;
+                panel.classList.add('dragging');
+            },
+            move(dx) {
+                if (simple) return;
+                panel.style.transform = `translateX(${Math.min(w * CLOSED, Math.max(0, dx))}px)`;
+            },
+            end(dx, vel) {
+                if (simple) { if (dx > 60 || vel > 0.5) goBack(); return; }
+                const x = Math.min(w * CLOSED, Math.max(0, dx));
+                const toClose = vel > 0.35 || (vel > -0.35 && dx > Math.min(w * 0.3, 140));
+                if (toClose) close();
+                settle(x, w, !toClose);
+            }
+        });
+    })();
+
+    // Pemanasan: mulai muat iframe saat handle disentuh/di-hover
+    ['pointerenter', 'focus'].forEach(ev => handle.addEventListener(ev, () => { if (!isOpen()) select(current); }, { once: true }));
 
     let dimTimer;
     window.addEventListener('scroll', () => {

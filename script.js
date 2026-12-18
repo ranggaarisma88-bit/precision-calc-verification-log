@@ -456,6 +456,7 @@ ATURAN SAAT UPGRADE
       setTimeout(() => { logDrawChart(); }, 60);
     }
     closeThemeMenu();
+    closeUnitDropdown();
     updateStickyPvHud();
   }
 
@@ -475,6 +476,7 @@ ATURAN SAAT UPGRADE
       if (e.key !== 'Escape') return;
       document.getElementById('specModal')?.classList.remove('active');
       closeThemeMenu();
+      closeUnitDropdown();
     });
     
     document.addEventListener('click', e => {
@@ -484,6 +486,10 @@ ATURAN SAAT UPGRADE
           !popup.contains(e.target) &&
           themeBtn && !themeBtn.contains(e.target)) {
         closeThemeMenu();
+      }
+      const unitWrap = calc$('unitPickerWrap');
+      if (unitWrap && unitWrap.classList.contains('open') && !unitWrap.contains(e.target)) {
+        closeUnitDropdown();
       }
     });
   }
@@ -739,8 +745,7 @@ ATURAN SAAT UPGRADE
       return false;
     }
   }
-
-  /* ====================================================================
+/* ====================================================================
   8. FLOW ENGINE - adapter ke flow-engine.js
   Rumus & logika flow ada di flow-engine.js. Di sini hanya menyambungkan:
   - io.str      : membaca isi field HTML berdasarkan id
@@ -1429,6 +1434,7 @@ ATURAN SAAT UPGRADE
           absPhysics = isAbsPhysicsFlowActive();
           
     calcEl.actualUnitLbl.textContent = unit;
+    calcSyncRangeUnit();
     calcClearCoriolisResult(); // diisi ulang oleh calcUpdateFinalPV bila Coriolis aktif & valid
     calcSyncEjxBenchPa(mA);
     calcSyncUndoState();
@@ -1950,8 +1956,7 @@ ATURAN SAAT UPGRADE
     calcRefreshCustomTable();
     calcOnParamChange();
   }
-
-  /* ====================================================================
+/* ====================================================================
   Coriolis (fm = 'co')
   PV <-> mA tetap linear murni (engine). Di sini hanya input densitas dan tampilan
   turunan: Mass, Actual Vol, dan Ref Vol ditampilkan terpisah (tidak digabung "Volume").
@@ -2002,6 +2007,7 @@ ATURAN SAAT UPGRADE
     if (!el) return;
     const st = calcCoriolisUnitState();
     if (st.isDefault && st.typedRaw !== st.want) el.value = st.want;
+    calcSyncRangeUnit();
   }
   function calcUpdateCoriolisUnitWarn() {
     const w = calc$('coUnitWarn');
@@ -2159,7 +2165,135 @@ ATURAN SAAT UPGRADE
     calcScheduleUpdate();
   }
 
+  // Satuan di bawah angka LRV/URV mengikuti kolom UNIT
+  function calcSyncRangeUnit() {
+    const txt = (calc$('unit')?.value || '').trim() || '—';
+    document.querySelectorAll('[data-range-unit]').forEach(el => { el.textContent = txt; });
+  }
+
+  /* ---- Dropdown Satuan UNIT (LRV/URV) ---- */
+  const UNIT_GROUPS = [
+    { label: 'Temperature', items: ['°C', '°F', 'K'] },
+    { label: 'Pressure', items: ['bar', 'mbar', 'kPa', 'MPa', 'psi', 'kg/cm²', 'mmH₂O', 'inH₂O', 'mmHg'] },
+    { label: 'Flow', items: ['m³/h', 'Nm³/h', 'Sm³/h', 'SCFM', 'L/min', 'L/h', 'kg/h', 't/h', 'lb/h', 'GPM'] },
+    { label: 'Level & Process', items: ['%', 'mm', 'cm', 'm', 'pH', 'ppm', 'μS/cm', 'Hz', 'RPM'] }
+  ];
+
+  function initUnitDropdown() {
+    const dd = calc$('unitDropdown');
+    if (!dd) return;
+    const groupsHtml = UNIT_GROUPS.map(g =>
+      `<div class="unit-dd-group">` +
+        `<div class="unit-dd-cat">${escapeHtml(g.label)}</div>` +
+        `<div class="unit-dd-grid">` +
+          g.items.map(u => `<button type="button" class="unit-dd-chip" role="option" data-unit="${escapeHtml(u)}">${escapeHtml(u)}</button>`).join('') +
+        `</div>` +
+      `</div>`
+    ).join('');
+
+    dd.innerHTML =
+      `<div class="unit-dd-scroll">${groupsHtml}</div>` +
+      `<div class="unit-dd-custom">` +
+        `<input type="text" class="unit-dd-custom-inp" id="unitCustomInp" placeholder="Custom unit..." maxlength="8" autocomplete="off">` +
+        `<button type="button" class="unit-dd-custom-btn" id="unitCustomApply">OK</button>` +
+        `<button type="button" class="unit-dd-clear-btn" id="unitCustomClear" title="Kosongkan unit" aria-label="Kosongkan unit">✕</button>` +
+      `</div>`;
+
+    dd.addEventListener('click', e => {
+      e.stopPropagation();
+      const chip = e.target.closest('.unit-dd-chip');
+      if (chip) {
+        vibrate(12);
+        selectUnitOption(chip.dataset.unit || '');
+      }
+    });
+
+    const customInp = calc$('unitCustomInp');
+    const applyBtn = calc$('unitCustomApply');
+    const clearBtn = calc$('unitCustomClear');
+    if (applyBtn && customInp) {
+      applyBtn.addEventListener('click', () => {
+        vibrate(12);
+        selectUnitOption(customInp.value.trim());
+      });
+      customInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          vibrate(12);
+          selectUnitOption(customInp.value.trim());
+        }
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        vibrate(12);
+        selectUnitOption('');
+      });
+    }
+    syncUnitDropdownActive();
+  }
+
+  function syncUnitDropdownActive() {
+    const cur = (calc$('unit')?.value || '').trim();
+    let matched = false;
+    document.querySelectorAll('#unitDropdown .unit-dd-chip').forEach(btn => {
+      const isMatch = cur !== '' && btn.dataset.unit === cur;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      if (isMatch) matched = true;
+    });
+    const customInp = calc$('unitCustomInp');
+    if (customInp) customInp.value = (!matched && cur !== '') ? cur : '';
+  }
+
+  function openUnitDropdown() {
+    const wrap = calc$('unitPickerWrap');
+    const dd = calc$('unitDropdown');
+    const inp = calc$('unit');
+    const lbl = calc$('unitPickLabel');
+    if (!wrap || !dd || !inp) return;
+    closeThemeMenu();
+    syncUnitDropdownActive();
+    wrap.classList.add('open');
+    dd.classList.add('show');
+    wrap.closest('.ui-card')?.classList.add('unit-card-open');
+    inp.setAttribute('aria-expanded', 'true');
+    if (lbl) lbl.textContent = 'tutup ▴';
+  }
+
+  function closeUnitDropdown() {
+    const wrap = calc$('unitPickerWrap');
+    const dd = calc$('unitDropdown');
+    const inp = calc$('unit');
+    const lbl = calc$('unitPickLabel');
+    if (!wrap || !dd) return;
+    wrap.classList.remove('open');
+    dd.classList.remove('show');
+    wrap.closest('.ui-card')?.classList.remove('unit-card-open');
+    if (inp) inp.setAttribute('aria-expanded', 'false');
+    if (lbl) lbl.textContent = 'pilih ▾';
+  }
+
+  function toggleUnitDropdown() {
+    vibrate(10);
+    const dd = calc$('unitDropdown');
+    if (!dd) return;
+    if (dd.classList.contains('show')) closeUnitDropdown();
+    else openUnitDropdown();
+  }
+
+  function selectUnitOption(val) {
+    const inp = calc$('unit');
+    if (!inp) return;
+    inp.value = val;
+    syncUnitDropdownActive();
+    calcOnParamChange();
+    calcSaveStateDebounced();
+    closeUnitDropdown();
+  }
+
   function calcOnParamChange() {
+    calcSyncRangeUnit();
     const unit = calcActiveFlowUnit();
     document.querySelectorAll('#customInputsContainer .custom-entry-unit').forEach(sp => {
       sp.textContent = unit;
@@ -2463,7 +2597,8 @@ ATURAN SAAT UPGRADE
     updateADCDisplay(raw, target);
     calcScheduleUpdate();
   }
-/* ====================================================================
+
+  /* ====================================================================
   13. KALKULATOR - TABEL REFERENSI
   ==================================================================== */
   function calcRefreshCustomTable() {
@@ -2674,6 +2809,7 @@ ATURAN SAAT UPGRADE
     ejxBenchAutoKey = '';
     calc$('cjcTemp').value = '25';
     calc$('unit').value = '';
+    closeUnitDropdown();
     calc$('ffm').value = 'off';
     calc$('dpShowMode').value = 'off';
     if (calc$('dpInfoLine')) calc$('dpInfoLine').style.display = 'none';
@@ -2728,8 +2864,7 @@ ATURAN SAAT UPGRADE
     calcScheduleUpdate();
     showToast('Calculator data cleared');
   }
-
-  /* ====================================================================
+/* ====================================================================
   15-20. LOG VERIFIKASI - adapter ke verification-log.js
   Seluruh kode log (pengaturan, range & PV, tabel, import, auto step,
   grafik, cetak / PDF) ada di verification-log.js. Di sini hanya menyuntikkan helper
@@ -3149,7 +3284,7 @@ ATURAN SAAT UPGRADE
     // kalkulator
     calcSp, calcOnMiInput, calcSetSrc, calcActualToMA, calcActualDPToMA, calcOnDpDirChange,
     calcOnParamChange, calcOnCjcChange, calcOnCoriolisChange, calcToggleCoTotInfo,
-    calcTglS, calcTglF, calcTglP, calcClr,
+    calcTglS, calcTglF, calcTglP, calcClr, toggleUnitDropdown,
     toggleEjxFlowFixed, toggleEjxBenchMode,
     toggleGlobalDpStd, onGlobalDpFluidChange, onGlobalDpParamChange, onGlobalDpOutTypeChange,
     toggleFlowPopup, openFlowPopup, closeFlowPopup,
@@ -3251,6 +3386,7 @@ ATURAN SAAT UPGRADE
   initLogSyncButton();
   loadTheme();
   initCalculator();
+  initUnitDropdown();
   initLog();
   window.addEventListener('beforeunload', persistAll);
   initPWA();
