@@ -158,6 +158,10 @@
 
         .vessel-wrap { margin: 4px 0 8px; display: flex; justify-content: center; }
         .vessel-svg { width: 100%; max-width: 285px; height: auto; }
+        /* Diagram kini di atas kontrol mA/%: dipadatkan supaya grafik + tombol muat satu layar */
+        #ifaceViz .ui-card { padding: 6px 10px; margin: 10px 0 0; }
+        #ifaceViz .vessel-wrap { margin: 0; }
+        #ifaceViz .vessel-svg { max-width: 340px; }
 
         /* Field Input & NAMUR - Presisi Modern */
         .sim-box {
@@ -367,6 +371,16 @@
         .rs-chip b small { font: 600 9px/1 'Consolas', monospace; color: var(--muted, #98a2b3); margin-left: 4px; }
         .rs-chip.ok b { color: var(--green); }
         .rs-chip.bad b { color: var(--orange); }
+        /* Correction Result diringkas: angka utama lebih kecil, chip lebih rapat (hemat tinggi layar) */
+        .res-box { font-size: 25px; min-height: 0; padding: 8px 12px 9px; margin-top: 4px; border-radius: 14px; }
+        .res-box .res-tag { font-size: 7.5px; margin-bottom: 1px; letter-spacing: 1.8px; }
+        .res-box .unit-large { font-size: 13px; margin-left: 5px; }
+        .res-box .result-sub { margin-top: 5px; }
+        .res-box .rs-chips { margin-top: 0; gap: 5px; }
+        .res-box .rs-chip { padding: 4px 4px 5px; gap: 1px; border-radius: 8px; }
+        .res-box .rs-chip i { font-size: 7.5px; letter-spacing: .9px; }
+        .res-box .rs-chip b { font-size: 10.5px; }
+        .res-box .rs-chip b small { font-size: 8.5px; }
         .rs-notes { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
         .rs-note { font-size: 9.5px; font-weight: 700; color: var(--orange); text-align: center; text-wrap: balance; }
         .level-label { display: flex; justify-content: space-around; align-items: center; gap: 6px; font-size: 10px; color: #f2f4f7; font-weight: 700; margin: 2px 2px 4px; }
@@ -388,7 +402,7 @@
 
         /* ---- Transisi halus ---- */
         @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-        #panelSingle, #panelInterface, #ptFluidSingleWrap, #ptFluidIfaceWrap, #betaSingleCol, #betaIfaceRow,
+        #panelSingle, #panelInterface, #ifaceViz, #ptFluidSingleWrap, #ptFluidIfaceWrap, #betaSingleCol, #betaIfaceRow,
         #betaLowerCol, #betaUpperCol, #errBanner, .sim-box.is-locked .sim-lock-banner { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
         #refTableBox { display: flow-root; }
         .namur-txt, #lockLbl { transition: color 0.25s; }
@@ -415,28 +429,20 @@
             <div class="tab" id="tabIface" onclick="setMode('interface')">Interface Level</div>
         </div>
 
-        <!-- SINGLE FLUID INPUTS -->
-        <div id="panelSingle">
-            <div class="section-title">Calibration &amp; Process SG</div>
-            <div class="ui-card">
-                <div class="row">
-                    <div class="col"><label>SG Cal <span class="tag">(Design)</span></label><input type="text" inputmode="decimal" id="sgCal" placeholder="1.00" oninput="debouncedCalc()"></div>
-                    <div class="col"><label>SG Actual <span class="tag" id="sgActTag">(Process)</span></label><input type="text" inputmode="decimal" id="sgAct" placeholder="0.85" oninput="debouncedCalc()"></div>
-                </div>
-                <div class="row">
-                    <div class="col"><label>LRV (4 mA)</label><input type="text" inputmode="decimal" id="lrv" placeholder="0" oninput="debouncedCalc()"></div>
-                    <div class="col"><label>URV (20 mA)</label><input type="text" inputmode="decimal" id="urv" placeholder="100" oninput="debouncedCalc()"></div>
-                    <div class="col"><label>Unit</label><input type="text" id="unit" placeholder="%" oninput="debouncedCalc()"></div>
-                </div>
-            </div>
+        <div class="error-banner" id="errBanner"></div>
+
+        <div class="section-title">Correction Result</div>
+        <div class="res-box" id="resBox">
+            <div class="res-tag" id="resTag">ACTUAL LEVEL (CORRECTED)</div>
+            <div><span id="resMain">—</span></div>
+            <div class="result-sub" id="resSub">Masukkan mA atau DCS reading untuk melihat level aktual</div>
         </div>
 
-        <!-- INTERFACE LEVEL INPUTS -->
-        <div id="panelInterface" style="display:none;">
-            <div class="section-title">Vessel Interface Diagram</div>
+        <!-- DIAGRAM INTERFACE (naik ke atas, dekat hasil & kontrol) -->
+        <div id="ifaceViz" style="display:none;">
             <div class="ui-card">
                 <div class="vessel-wrap">
-                    <svg class="vessel-svg" viewBox="0 0 260 195" xmlns="http://www.w3.org/2000/svg">
+                    <svg class="vessel-svg" viewBox="0 0 300 172" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram displacer interface dengan fluida atas dan bawah">
                         <defs>
                             <linearGradient id="vesselGrad" x1="0" y1="0" x2="1" y2="0">
                                 <stop offset="0%" stop-color="#171b22"/><stop offset="50%" stop-color="#272c37"/><stop offset="100%" stop-color="#101319"/>
@@ -486,14 +492,16 @@
                         <!-- Upper Actual: Lurus horizontal simetris -->
                         <circle cx="170" cy="50" r="2.2" fill="#ff9f0a"/>
                         <line x1="170" y1="50" x2="196" y2="50" stroke="#ff9f0a" stroke-width="1.3" marker-end="url(#arrowOrange)"/>
-                        <text x="202" y="47" font-size="8" fill="#ff9f0a" font-family="'Segoe UI',sans-serif" font-weight="700">UPPER ACT</text>
-                        <text x="202" y="59" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgU">1.000</text>
+                        <text x="202" y="40" font-size="9.5" fill="#ffb84d" font-family="'Segoe UI',sans-serif" font-weight="800" id="svgFluidU">Water / Air</text>
+                        <text x="202" y="52" font-size="7" fill="#ff9f0a" font-family="'Segoe UI',sans-serif" font-weight="700" letter-spacing="0.8" opacity="0.85">UPPER ACT</text>
+                        <text x="202" y="65" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgU">1.000</text>
 
                         <!-- Lower Actual: Lurus horizontal simetris -->
                         <circle cx="170" cy="140" r="2.2" fill="#5c9eff"/>
                         <line x1="170" y1="140" x2="196" y2="140" stroke="#5c9eff" stroke-width="1.3" marker-end="url(#arrowBlue)"/>
-                        <text x="202" y="137" font-size="8" fill="#5c9eff" font-family="'Segoe UI',sans-serif" font-weight="700">LOWER ACT</text>
-                        <text x="202" y="149" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgL">1.200</text>
+                        <text x="202" y="130" font-size="9.5" fill="#8dbbff" font-family="'Segoe UI',sans-serif" font-weight="800" id="svgFluidL">Glycerine</text>
+                        <text x="202" y="142" font-size="7" fill="#5c9eff" font-family="'Segoe UI',sans-serif" font-weight="700" letter-spacing="0.8" opacity="0.85">LOWER ACT</text>
+                        <text x="202" y="155" font-size="10.5" fill="#fff" font-family="'Consolas',monospace" font-weight="700" id="svgSgL">1.200</text>
 
                         <!-- Interface Line Indicator -->
                         <circle id="ifDot" cx="90" cy="95" r="2.2" fill="#d4af37"/>
@@ -502,7 +510,89 @@
                     </svg>
                 </div>
             </div>
+        </div>
 
+        <div class="level-bar"><div class="level-fill" id="levelFill" style="width:50%;"></div></div>
+        <div class="level-label" id="levelLabel"><span>—</span></div>
+
+        <div class="section-title">Field Input &amp; NAMUR</div>
+        <div class="sim-box" id="simBox">
+            <div class="sim-lock-banner">INPUT LOCKED — BUKA GEMBOK UNTUK MENGUBAH NILAI</div>
+            <div class="sim-grid">
+                <div class="sim-col">
+                    <label>NAMUR</label>
+                    <div class="namur-pill">
+                        <div class="sim-led normal" id="namurLed"></div>
+                        <span class="namur-txt" id="namurTxt">OK</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label>TX / HART</label>
+                    <div class="sim-input-wrap">
+                        <input type="text" id="simMA" placeholder="12.000" oninput="simulateFromMA()" inputmode="decimal">
+                        <span class="sim-unit">mA</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label>DCS READ</label>
+                    <div class="sim-input-wrap">
+                        <input type="text" id="simDCS" placeholder="90.00" oninput="simulateFromDCS()" inputmode="decimal">
+                        <span class="sim-unit" id="simDcsUnit">cm</span>
+                    </div>
+                </div>
+                <div class="sim-col">
+                    <label id="lockLbl">UNLOCK</label>
+                    <button type="button" class="lock-btn" id="lockMA" onclick="toggleLockMA()" title="Kunci / Buka nilai input" aria-label="Kunci input">
+                        <!-- SVG Icon diisi JS -->
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="btn-grid" id="btnGrid">
+            <button type="button" class="btn-pct" onclick="setQuickPct(0,this)">0%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(25,this)">25%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(50,this)">50%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(75,this)">75%</button>
+            <button type="button" class="btn-pct" onclick="setQuickPct(100,this)">100%</button>
+        </div>
+        <div class="quick-hint">Tombol cepat mensimulasikan bacaan mA / DCS (4–20 mA)</div>
+
+        <div class="action-row">
+            <button type="button" class="btn-action primary" id="btnCopy" onclick="copyResult()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span id="copyBtnTxt">Copy Summary</span>
+            </button>
+            <button type="button" class="btn-action danger" onclick="resetDefaults()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                Reset Default
+            </button>
+        </div>
+
+        <div class="physics-strip" id="physicsStrip">
+            <b>Prinsip Fisika:</b> Displacer mengukur gaya apung, bukan level.<br>
+            Masukkan data untuk melihat analisis koreksi.
+        </div>
+
+        <!-- SETUP & KALIBRASI (di bawah hasil & kontrol) -->
+        <!-- SINGLE FLUID INPUTS -->
+        <div id="panelSingle">
+            <div class="section-title">Calibration &amp; Process SG</div>
+            <div class="ui-card">
+                <div class="row">
+                    <div class="col"><label>SG Cal <span class="tag">(Design)</span></label><input type="text" inputmode="decimal" id="sgCal" placeholder="1.00" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>SG Actual <span class="tag" id="sgActTag">(Process)</span></label><input type="text" inputmode="decimal" id="sgAct" placeholder="0.85" oninput="debouncedCalc()"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>LRV (4 mA)</label><input type="text" inputmode="decimal" id="lrv" placeholder="0" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>URV (20 mA)</label><input type="text" inputmode="decimal" id="urv" placeholder="100" oninput="debouncedCalc()"></div>
+                    <div class="col"><label>Unit</label><input type="text" id="unit" placeholder="%" oninput="debouncedCalc()"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- INTERFACE LEVEL INPUTS -->
+        <div id="panelInterface" style="display:none;">
             <div class="section-title">Design / Calibration &amp; Operating SG</div>
             <div class="ui-card">
                 <div class="row">
@@ -600,77 +690,6 @@
                     Sync→Range
                 </button>
             </div>
-        </div>
-
-        <div class="error-banner" id="errBanner"></div>
-
-        <div class="section-title">Field Input &amp; NAMUR</div>
-        <div class="sim-box" id="simBox">
-            <div class="sim-lock-banner">INPUT LOCKED — BUKA GEMBOK UNTUK MENGUBAH NILAI</div>
-            <div class="sim-grid">
-                <div class="sim-col">
-                    <label>NAMUR</label>
-                    <div class="namur-pill">
-                        <div class="sim-led normal" id="namurLed"></div>
-                        <span class="namur-txt" id="namurTxt">OK</span>
-                    </div>
-                </div>
-                <div class="sim-col">
-                    <label>TX / HART</label>
-                    <div class="sim-input-wrap">
-                        <input type="text" id="simMA" placeholder="12.000" oninput="simulateFromMA()" inputmode="decimal">
-                        <span class="sim-unit">mA</span>
-                    </div>
-                </div>
-                <div class="sim-col">
-                    <label>DCS READ</label>
-                    <div class="sim-input-wrap">
-                        <input type="text" id="simDCS" placeholder="90.00" oninput="simulateFromDCS()" inputmode="decimal">
-                        <span class="sim-unit" id="simDcsUnit">cm</span>
-                    </div>
-                </div>
-                <div class="sim-col">
-                    <label id="lockLbl">UNLOCK</label>
-                    <button type="button" class="lock-btn" id="lockMA" onclick="toggleLockMA()" title="Kunci / Buka nilai input" aria-label="Kunci input">
-                        <!-- SVG Icon diisi JS -->
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <div class="btn-grid" id="btnGrid">
-            <button type="button" class="btn-pct" onclick="setQuickPct(0,this)">0%</button>
-            <button type="button" class="btn-pct" onclick="setQuickPct(25,this)">25%</button>
-            <button type="button" class="btn-pct" onclick="setQuickPct(50,this)">50%</button>
-            <button type="button" class="btn-pct" onclick="setQuickPct(75,this)">75%</button>
-            <button type="button" class="btn-pct" onclick="setQuickPct(100,this)">100%</button>
-        </div>
-        <div class="quick-hint">Tombol cepat mensimulasikan bacaan mA / DCS (4–20 mA)</div>
-
-        <div class="section-title">Correction Result</div>
-        <div class="res-box" id="resBox">
-            <div class="res-tag" id="resTag">ACTUAL LEVEL (CORRECTED)</div>
-            <div><span id="resMain">—</span></div>
-            <div class="result-sub" id="resSub">Masukkan mA atau DCS reading untuk melihat level aktual</div>
-        </div>
-
-        <div class="action-row">
-            <button type="button" class="btn-action primary" id="btnCopy" onclick="copyResult()">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <span id="copyBtnTxt">Copy Summary</span>
-            </button>
-            <button type="button" class="btn-action danger" onclick="resetDefaults()">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-                Reset Default
-            </button>
-        </div>
-
-        <div class="level-bar"><div class="level-fill" id="levelFill" style="width:50%;"></div></div>
-        <div class="level-label" id="levelLabel"><span>—</span></div>
-
-        <div class="physics-strip" id="physicsStrip">
-            <b>Prinsip Fisika:</b> Displacer mengukur gaya apung, bukan level.<br>
-            Masukkan data untuk melihat analisis koreksi.
         </div>
 
         <div class="section-title">Reference Table
@@ -976,6 +995,7 @@ function onFluidChange() {
     $('betaUpperCol').style.display = fUp === 'custom' ? 'block' : 'none';
     $('betaIfaceRow').style.display = (fLow === 'custom' || fUp === 'custom') ? 'flex' : 'none';
 
+    updateFluidNames();
     saveState();
     calc();
 }
@@ -984,6 +1004,7 @@ function setMode(m) {
     mode = m;
     $('panelSingle').style.display = m === 'single' ? 'block' : 'none';
     $('panelInterface').style.display = m === 'interface' ? 'block' : 'none';
+    $('ifaceViz').style.display = m === 'interface' ? 'block' : 'none';
     $('ptFluidSingleWrap').style.display = m === 'single' ? 'block' : 'none';
     $('ptFluidIfaceWrap').style.display = m === 'interface' ? 'block' : 'none';
     $('tabSingle').classList.toggle('active', m === 'single');
@@ -1165,7 +1186,19 @@ function toggleRefTable() {
     tgl.classList.toggle('toggle-off', !show);
 }
 
+// Nama fluida di diagram mengikuti pilihan Lower / Upper Fluid (kotak P&T)
+const FLUID_NAMES = { water: 'Water / Air', glycerine: 'Glycerine', brine: 'Brine', oil: 'Oil / HC', custom: 'Custom' };
+function updateFluidNames() {
+    const set = (svgId, selId) => {
+        const t = $(svgId), s = $(selId);
+        if (t && s) t.textContent = FLUID_NAMES[s.value] || s.value;
+    };
+    set('svgFluidU', 'ptFluidUpper');
+    set('svgFluidL', 'ptFluidLower');
+}
+
 function updateVesselInterface(pct, sgL, sgU) {
+    updateFluidNames();
     const topDisplacer = 32, hDisplacer = 126;
     const pClamp = clamp(pct, 0, 100);
     const yPos = (topDisplacer + hDisplacer) - (pClamp / 100) * hDisplacer;

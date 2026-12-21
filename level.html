@@ -140,13 +140,8 @@
         }
 
         /* STICKY PV HUD (Smart Single-line badge) */
-        /* Slot = tempat "parkir" HUD di bawah tab (mobile). Tingginya selalu pas dengan HUD,
-           jadi tidak pernah ada ruang kosong. Saat di-scroll, HUD melayang (fixed) di atas layar. */
-        .pv-hud-slot { position: relative; height: 34px; margin-bottom: 10px; }
-        .pv-hud-slot.is-off { display: none; }
-        @media (min-width: 768px) {
-            .pv-hud-slot { height: 0 !important; margin: 0; }
-        }
+        /* HUD selalu melayang (fixed), tidak memakai ruang di layout => tidak ada area kosong.
+           Muncul hanya saat kartu hasil (WR / DCS) sudah tergulir keluar layar. */
         .pv-hud-probe {
             position: fixed;
             top: calc(env(safe-area-inset-top, 0px) + 8px);
@@ -163,14 +158,11 @@
             border-radius: 999px;
             background: var(--card-solid, #101622);
             border: 1px solid var(--border-strong);
-            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 6px 18px rgba(0, 0, 0, 0.38);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.25);
             overflow: hidden;
             cursor: pointer;
             will-change: transform, opacity;
             transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-        }
-        .pv-hud.is-floating {
-            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.25);
         }
         .pv-hud.is-off { display: none !important; }
         .pv-hud.is-hidden {
@@ -239,15 +231,6 @@
             flex-shrink: 0;
             font-family: var(--mono);
             font-variant-numeric: tabular-nums;
-        }
-        .pv-hud-pill {
-            padding: 2px 7px;
-            border-radius: 999px;
-            background: rgba(34, 211, 238, 0.1);
-            border: 1px solid rgba(34, 211, 238, 0.25);
-            color: var(--blue);
-            font-size: 10px;
-            font-weight: 700;
         }
         .pv-hud-st {
             font-size: 9.5px;
@@ -764,6 +747,17 @@
             .grid-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 16px; align-items: start; }
         }
 
+        /* ---- Urutan tampilan di HP: grafik/hasil di atas -> kontrol simulasi -> detail -> setup ----
+           Di desktop tetap dua kolom (kiri: kontrol + setup, kanan: grafik + detail). */
+        @media (max-width: 767.98px) {
+            .grid-2 { display: flex; flex-direction: column; }
+            .col-l, .col-r { display: contents; }
+            #resultCard { order: 1; }
+            #boilerInputs, #capillaryInputs { order: 2; }
+            #detailCard { order: 3; }
+            #boilerSetup, #capillarySetup { order: 4; }
+        }
+
         /* Judul sama dengan header Signal Converter / Verification Log */
         .top-bar, html[data-theme] body .top-bar { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; padding: 14px 12px 13px;
             margin: -2px -4px 14px; border: 0; border-bottom: 2px solid #c9a830; border-radius: 22px 22px 0 0; box-shadow: none; }
@@ -891,7 +885,6 @@
 
     <!-- STICKY PV HUD (Smart Single-line badge) -->
     <div class="pv-hud-probe" id="pvHudProbe" aria-hidden="true"></div>
-    <div class="pv-hud-slot" id="pvHudSlot">
     <div class="pv-hud is-hidden" id="pvHud" data-state="" onclick="scrollToResults()" title="Klik untuk lompat ke detail hasil">
         <div class="pv-hud-row">
             <span class="pv-hud-dot" id="hudDot"></span>
@@ -899,17 +892,15 @@
             <span class="pv-hud-sep"></span>
             <span class="pv-hud-item"><i id="hudLbl2">DCS</i><b class="blue" id="hudVal2">0.0 mm</b></span>
             <span class="pv-hud-right">
-                <span class="pv-hud-pill" id="hudExtraBadge">12.00 mA</span>
                 <span class="pv-hud-st green" id="hudStatusTxt">OK</span>
             </span>
         </div>
         <div class="pv-hud-bar"><div class="pv-hud-fill boiler" id="hudBarFill"></div></div>
     </div>
-    </div>
 
     <div class="grid-2">
         <!-- KOLOM KIRI: INPUT -->
-        <div>
+        <div class="col-l">
             <!-- MODE BOILER -->
             <div id="boilerInputs">
                 <div class="panel-card">
@@ -970,7 +961,10 @@
                         </div>
                     </div>
                 </div>
+            </div>
 
+            <!-- SETUP BOILER (di bawah hasil pada mobile) -->
+            <div id="boilerSetup">
                 <!-- SETUP DRUM GEOMETRY -->
                 <details class="setup-group">
                     <summary>Drum Geometry &amp; SG Override</summary>
@@ -1029,7 +1023,10 @@
                         <div class="col"><div class="col-label">T Max Oil (°C)</div><input type="number" id="tMaxOil" value="300" readonly></div>
                     </div>
                 </div>
+            </div>
 
+            <!-- SETUP CAPILLARY (di bawah hasil pada mobile) -->
+            <div id="capillarySetup" style="display:none;">
                 <details class="setup-group" open>
                     <summary>⚙️ Elevasi Seal &amp; Fill Fluid</summary>
                     <div class="setup-body">
@@ -1065,7 +1062,7 @@
         </div>
 
         <!-- KOLOM KANAN: RESULT -->
-        <div>
+        <div class="col-r">
             <div class="panel-card" id="resultCard">
                 <div class="section-title">Value Level</div>
 
@@ -1161,16 +1158,6 @@
                         <div class="level-bar"><div class="level-fill boiler" id="levelFillBoiler"></div></div>
                         <div class="level-label" id="levelLabelBoiler"><span><i>NR</i>0.0</span><span><i>WR</i>0.0</span><span><i>DCS</i>0.0 mm</span></div>
                     </div>
-
-                    <div class="result-box">
-                        <div class="result-row"><span class="result-lbl">Fasa Fluida Drum</span><span class="result-val gold" id="phaseStatus">🔥 SATURATED</span></div>
-                        <div class="result-row"><span class="result-lbl">Tinggi Air dr Tap Bawah</span><span class="result-val green" id="waterColHeight">300.0 mm</span></div>
-                        <div class="result-row"><span class="result-lbl">Level Swell Corr (NR)</span><span class="result-val violet" id="levelNR">0.0 mm (50.0%)</span></div>
-                        <div class="result-row"><span class="result-lbl">SG Hot / SG Steam</span><span class="result-val gold" id="sgUsed">0.8468 / 0.0106</span></div>
-                        <div class="result-row"><span class="result-lbl">Process Head / Wet Leg</span><span class="result-val green" id="headVsWet">300 / 600 mmH₂O</span></div>
-                        <div class="result-row"><span class="result-lbl">Δ SG Error</span><span class="result-val" id="sgError">+15.3%</span></div>
-                        <div class="result-row"><span class="result-lbl">Status Proses</span><span class="result-val green" id="levelStatus">✅ NORMAL</span></div>
-                    </div>
                 </div>
 
                 <!-- CAPILLARY RESULTS -->
@@ -1246,7 +1233,26 @@
                         <div class="level-bar"><div class="level-fill capillary" id="levelFillCap"></div></div>
                         <div class="level-label" id="levelLabelCap"><span><i>Zero Shift</i>0.00 mmH₂O</span><span><i>Span</i>0.00%</span></div>
                     </div>
+                </div>
+            </div>
 
+            <!-- DETAIL HASIL (di bawah kontrol simulasi pada mobile) -->
+            <div class="panel-card" id="detailCard">
+                <div class="section-title">Detail Hasil</div>
+
+                <div id="boilerDetail">
+                    <div class="result-box">
+                        <div class="result-row"><span class="result-lbl">Fasa Fluida Drum</span><span class="result-val gold" id="phaseStatus">🔥 SATURATED</span></div>
+                        <div class="result-row"><span class="result-lbl">Tinggi Air dr Tap Bawah</span><span class="result-val green" id="waterColHeight">300.0 mm</span></div>
+                        <div class="result-row"><span class="result-lbl">Level Swell Corr (NR)</span><span class="result-val violet" id="levelNR">0.0 mm (50.0%)</span></div>
+                        <div class="result-row"><span class="result-lbl">SG Hot / SG Steam</span><span class="result-val gold" id="sgUsed">0.8468 / 0.0106</span></div>
+                        <div class="result-row"><span class="result-lbl">Process Head / Wet Leg</span><span class="result-val green" id="headVsWet">300 / 600 mmH₂O</span></div>
+                        <div class="result-row"><span class="result-lbl">Δ SG Error</span><span class="result-val" id="sgError">+15.3%</span></div>
+                        <div class="result-row"><span class="result-lbl">Status Proses</span><span class="result-val green" id="levelStatus">✅ NORMAL</span></div>
+                    </div>
+                </div>
+
+                <div id="capillaryDetail" style="display:none;">
                     <div class="result-box">
                         <div class="result-row"><span class="result-lbl">SG at Cal Temp</span><span class="result-val gold" id="sgCal">0.9500</span></div>
                         <div class="result-row"><span class="result-lbl">Drift Status</span><span class="result-val green" id="statusCap">✅ NORMAL</span></div>
@@ -1319,12 +1325,11 @@
     let hudEnabled = true;
     try { hudEnabled = localStorage.getItem('pv_hud_enabled') !== '0'; } catch (e) {}
 
-    // HUD: "parkir" di slot (mobile) selama slot masih terlihat -> tidak ada ruang kosong.
-    // Setelah slot tergulir keluar layar, HUD melayang di atas dan hanya disembunyikan
-    // bila kartu hasil (hero) sudah terlihat.
+    // HUD selalu melayang di atas layar dan tidak memakai ruang di layout (tidak ada area kosong).
+    // Ia hanya muncul saat kartu hasil (WR / DCS) sudah tergulir keluar layar,
+    // jadi nilai yang sama tidak pernah tampil dobel.
     let hudFloatTop = 8;
     let hudFrame = 0;
-    const desktopMQ = window.matchMedia('(min-width: 768px)');
 
     function measureHudFloatTop() {
         const p = $('pvHudProbe');
@@ -1334,46 +1339,26 @@
 
     function layoutHud() {
         hudFrame = 0;
-        const hud = $('pvHud'), slot = $('pvHudSlot');
-        if (!hud || !slot) return;
+        const hud = $('pvHud');
+        if (!hud) return;
         hud.classList.toggle('is-off', !hudEnabled);
-        slot.classList.toggle('is-off', !hudEnabled);
         if (!hudEnabled) return;
 
         const vw = document.documentElement.clientWidth || window.innerWidth;
         const vh = window.innerHeight || document.documentElement.clientHeight;
         const hudH = hud.offsetHeight || 34;
-        const isTwoCol = desktopMQ.matches;
 
         const box = $(currentMode === 'boiler' ? 'boilerResults' : 'capillaryResults');
         const hero = box ? box.querySelector('.hero-grid') : null;
         const r = hero ? hero.getBoundingClientRect() : null;
 
-        let left, width, top, floating, hidden = false;
-
-        if (isTwoCol) {
-            width = Math.min(500, vw - 32);
-            left = (vw - width) / 2;
-            top = hudFloatTop + 2;
-            floating = true;
-            hidden = !r || r.bottom >= 30;
-        } else {
-            slot.style.height = hudH + 'px';
-            const sr = slot.getBoundingClientRect();
-            width = sr.width;
-            left = sr.left;
-            floating = sr.top < hudFloatTop;
-            top = floating ? hudFloatTop : sr.top;
-            if (floating && r) {
-                // sembunyikan hanya saat hero terlihat jelas di bawah HUD
-                hidden = r.top < vh - 60 && r.bottom > hudFloatTop + hudH + 6;
-            }
-        }
+        const width = Math.min(500, vw - 32);
+        // hero masih terlihat di bawah HUD -> sembunyikan HUD
+        const hidden = !!r && r.top < vh - 60 && r.bottom > hudFloatTop + hudH + 6;
 
         hud.style.width = width + 'px';
-        hud.style.left = left + 'px';
-        hud.style.top = top + 'px';
-        hud.classList.toggle('is-floating', floating);
+        hud.style.left = ((vw - width) / 2) + 'px';
+        hud.style.top = hudFloatTop + 'px';
         hud.classList.toggle('is-hidden', hidden);
     }
 
@@ -1395,7 +1380,6 @@
         $('hudLbl2').innerText = o.lbl2;
         $('hudVal2').innerText = o.val2;
         $('hudVal2').className = o.cls2 || 'blue';
-        $('hudExtraBadge').innerText = o.extraBadge;
         $('hudStatusTxt').innerText = o.statusTxt;
         $('hudStatusTxt').className = 'pv-hud-st ' + (o.statusCls || 'green');
         $('hudBarFill').className = 'pv-hud-fill ' + o.barMode;
@@ -1437,10 +1421,10 @@
         currentMode = mode;
         $('tabBoiler').classList.toggle('active', mode === 'boiler');
         $('tabCapillary').classList.toggle('active', mode === 'capillary');
-        $('boilerInputs').style.display = mode === 'boiler' ? 'block' : 'none';
-        $('boilerResults').style.display = mode === 'boiler' ? 'block' : 'none';
-        $('capillaryInputs').style.display = mode === 'capillary' ? 'block' : 'none';
-        $('capillaryResults').style.display = mode === 'capillary' ? 'block' : 'none';
+        ['Inputs', 'Setup', 'Results', 'Detail'].forEach(part => {
+            $('boiler' + part).style.display = mode === 'boiler' ? 'block' : 'none';
+            $('capillary' + part).style.display = mode === 'capillary' ? 'block' : 'none';
+        });
         calc();
     }
 
@@ -1792,7 +1776,7 @@
                 setInfo('critical', '🚨 Span Transmitter atau DCS tidak boleh nol', null, null);
                 updateHUD({
                     state: 'critical',
-                    statusTxt: 'SPAN 0', statusCls: 'warn', extraBadge: `${numVal('simMA', 0).toFixed(2)} mA`,
+                    statusTxt: 'SPAN 0', statusCls: 'warn',
                     lbl1: 'WR', val1: '---', cls1: 'warn',
                     lbl2: 'DCS', val2: '---', cls2: 'warn',
                     barMode: 'boiler', barPct: 0
@@ -1931,7 +1915,6 @@
                 state: cardCls,
                 statusTxt: hudStatus,
                 statusCls,
-                extraBadge: `${currentMA.toFixed(2)} mA`,
                 lbl1: 'WR', val1: `${levelWR.toFixed(1)}${dcsUnit}`, cls1: heroCls,
                 lbl2: 'DCS', val2: `${levelDCS.toFixed(1)}${dcsUnit}`, cls2: 'blue',
                 barMode: 'boiler',
@@ -2022,7 +2005,6 @@
                 state: capState,
                 statusTxt: capHudTxt,
                 statusCls: capHudCls,
-                extraBadge: `${actTemp}°C`,
                 lbl1: 'SHIFT', val1: `${shiftVal.toFixed(2)}${unit}`, cls1: drift > 2 ? 'orange' : 'gold',
                 lbl2: 'SG', val2: densityAct.toFixed(4), cls2: 'blue',
                 barMode: 'capillary',
