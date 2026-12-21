@@ -173,21 +173,9 @@
             position: relative;
             transition: border-color 0.25s, box-shadow 0.25s;
         }
-        .sim-box.is-locked {
-            border-color: rgba(212, 175, 55, 0.55);
-            box-shadow: 0 0 18px rgba(212, 175, 55, 0.08);
-        }
-        .sim-lock-banner {
-            display: none; font-size: 7.5px; font-weight: 800; letter-spacing: 1.2px;
-            color: var(--gold); text-align: center; margin-bottom: 8px;
-            background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25);
-            border-radius: 6px; padding: 3px 6px;
-        }
-        .sim-box.is-locked .sim-lock-banner { display: block; }
-
         .sim-grid {
             display: grid;
-            grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr) 44px;
+            grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr);
             gap: 7px;
             align-items: end;
         }
@@ -222,9 +210,6 @@
             border-color: var(--blue);
             box-shadow: 0 0 0 2.5px rgba(0, 212, 255, 0.18);
         }
-        .sim-box.is-locked .sim-input-wrap {
-            border-color: #2b271c; background: #0d0d0b;
-        }
         .sim-input-wrap input {
             flex: 1; min-width: 0; width: auto; height: 100%;
             margin: 0; border: none !important; border-radius: 0;
@@ -233,7 +218,6 @@
             padding: 0 4px; text-align: center;
             font-variant-numeric: tabular-nums;
         }
-        .sim-input-wrap input:disabled { color: #b79c4c; opacity: 0.9; }
         .sim-unit {
             display: flex; align-items: center; justify-content: center;
             min-width: 28px; max-width: 38px; padding: 0 6px;
@@ -242,23 +226,6 @@
             color: var(--blue); font-weight: 800; font-size: 9px;
             letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             user-select: none;
-        }
-
-        /* Modern SVG Lock Button */
-        .lock-btn {
-            height: 44px; width: 100%;
-            background: linear-gradient(180deg, #1a1f28 0%, #13171f 100%);
-            border: 1px solid #2c3340; border-radius: 11px;
-            color: #98a2b3; cursor: pointer;
-            display: flex; align-items: center; justify-content: center;
-            transition: all 0.22s ease;
-        }
-        .lock-btn:hover { border-color: #475467; color: #fff; }
-        .lock-btn:active { transform: scale(0.94); }
-        .lock-btn.locked {
-            background: linear-gradient(180deg, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.08) 100%);
-            border-color: var(--gold); color: var(--gold);
-            box-shadow: 0 0 14px rgba(212,175,55,0.22);
         }
 
         .btn-grid { display: grid; grid-template-columns: repeat(5,1fr); gap: 6px; margin: 10px 0 4px; }
@@ -403,9 +370,9 @@
         /* ---- Transisi halus ---- */
         @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
         #panelSingle, #panelInterface, #ifaceViz, #ptFluidSingleWrap, #ptFluidIfaceWrap, #betaSingleCol, #betaIfaceRow,
-        #betaLowerCol, #betaUpperCol, #errBanner, .sim-box.is-locked .sim-lock-banner { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+        #betaLowerCol, #betaUpperCol, #errBanner { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
         #refTableBox { display: flow-root; }
-        .namur-txt, #lockLbl { transition: color 0.25s; }
+        .namur-txt { transition: color 0.25s; }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
         }
@@ -517,7 +484,6 @@
 
         <div class="section-title">Field Input &amp; NAMUR</div>
         <div class="sim-box" id="simBox">
-            <div class="sim-lock-banner">INPUT LOCKED — BUKA GEMBOK UNTUK MENGUBAH NILAI</div>
             <div class="sim-grid">
                 <div class="sim-col">
                     <label>NAMUR</label>
@@ -539,12 +505,6 @@
                         <input type="text" id="simDCS" placeholder="90.00" oninput="simulateFromDCS()" inputmode="decimal">
                         <span class="sim-unit" id="simDcsUnit">cm</span>
                     </div>
-                </div>
-                <div class="sim-col">
-                    <label id="lockLbl">UNLOCK</label>
-                    <button type="button" class="lock-btn" id="lockMA" onclick="toggleLockMA()" title="Kunci / Buka nilai input" aria-label="Kunci input">
-                        <!-- SVG Icon diisi JS -->
-                    </button>
                 </div>
             </div>
         </div>
@@ -732,8 +692,6 @@ const FIELD_IDS = [
     'betaSingle', 'betaLower', 'betaUpper'
 ];
 
-const SVG_UNLOCKED = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>`;
-const SVG_LOCKED = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5" fill="rgba(212,175,55,0.22)"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.3" fill="currentColor" stroke="none"/></svg>`;
 
 const RHO_WATER = [[0,0.9998],[20,0.9982],[40,0.9922],[60,0.9832],[80,0.9718],[100,0.9584],[120,0.9431],[132,0.9331],[150,0.9170],[180,0.8869],[200,0.8647],[220,0.8403]];
 const RHO_GLYC  = [[0,1.2730],[20,1.2612],[40,1.2490],[60,1.2360],[80,1.2230],[100,1.2090],[120,1.1945],[132,1.1857],[150,1.1730],[180,1.1500],[200,1.1340],[220,1.1170]];
@@ -843,7 +801,7 @@ function debouncedCalc() {
     calcTimeout = setTimeout(calc, 180);
 }
 
-let mode = 'single', ptEnabled = false, lockMA = false, hasValidParams = true, lastParams = null;
+let mode = 'single', ptEnabled = false, hasValidParams = true, lastParams = null;
 
 // ===== Transisi halus =====
 let motionReady = false; // aktif setelah render pertama, supaya halaman tidak "bergerak" saat dimuat
@@ -949,22 +907,6 @@ function formatMATableCell(mAraw) {
     return `<span class="green">${mAraw.toFixed(3)}</span>`;
 }
 
-function renderLockUI() {
-    $('lockMA').innerHTML = lockMA ? SVG_LOCKED : SVG_UNLOCKED;
-    $('lockMA').classList.toggle('locked', lockMA);
-    $('simBox').classList.toggle('is-locked', lockMA);
-    $('lockLbl').textContent = lockMA ? 'LOCKED' : 'UNLOCK';
-    $('lockLbl').style.color = lockMA ? 'var(--gold)' : 'var(--muted)';
-    $('simMA').disabled = lockMA;
-    $('simDCS').disabled = lockMA;
-    document.querySelectorAll('.btn-pct').forEach(b => b.disabled = lockMA);
-}
-
-function toggleLockMA() {
-    lockMA = !lockMA;
-    renderLockUI();
-}
-
 function togglePT(forceState) {
     ptEnabled = typeof forceState === 'boolean' ? forceState : !ptEnabled;
     $('ptToggle').classList.toggle('toggle-off', !ptEnabled);
@@ -1053,7 +995,6 @@ function clearPctHighlight() {
 }
 
 function simulateFromMA() {
-    if (lockMA) return;
     clearPctHighlight();
     saveState();
     const ma = parseNum($('simMA').value);
@@ -1074,7 +1015,7 @@ function simulateFromMA() {
 }
 
 function simulateFromDCS() {
-    if (lockMA || !lastParams || !hasValidParams) return;
+    if (!lastParams || !hasValidParams) return;
     clearPctHighlight();
     const dcsVal = parseNum($('simDCS').value);
     if (isNaN(dcsVal)) {
@@ -1093,7 +1034,6 @@ function simulateFromDCS() {
 }
 
 function setQuickPct(pct, btn) {
-    if (lockMA) return;
     clearPctHighlight();
     btn.classList.add('active');
     const ma = MA_MIN + (pct / 100) * MA_SPAN;
@@ -1504,7 +1444,6 @@ function loadState() {
 }
 
 function resetDefaults() {
-    if (lockMA) toggleLockMA();
     FIELD_IDS.forEach(id => { if ($(id)) $(id).value = ''; });
     $('ptFluidSingle').value = 'water';
     $('ptFluidLower').value = 'glycerine';
@@ -1518,7 +1457,6 @@ function resetDefaults() {
     setMode('single');
 }
 
-renderLockUI();
 loadState();
 togglePT(ptEnabled);
 onFluidChange();
