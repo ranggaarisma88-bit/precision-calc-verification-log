@@ -140,40 +140,43 @@
         }
 
         /* STICKY PV HUD (Smart Single-line badge) */
+        /* Slot = tempat "parkir" HUD di bawah tab (mobile). Tingginya selalu pas dengan HUD,
+           jadi tidak pernah ada ruang kosong. Saat di-scroll, HUD melayang (fixed) di atas layar. */
+        .pv-hud-slot { position: relative; height: 34px; margin-bottom: 10px; }
+        .pv-hud-slot.is-off { display: none; }
+        @media (min-width: 768px) {
+            .pv-hud-slot { height: 0 !important; margin: 0; }
+        }
+        .pv-hud-probe {
+            position: fixed;
+            top: calc(env(safe-area-inset-top, 0px) + 8px);
+            left: 0; width: 0; height: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
         .pv-hud {
-            position: sticky;
-            top: 8px;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 300px;
             z-index: 30;
-            margin-bottom: 10px;
             border-radius: 999px;
             background: var(--card-solid, #101622);
-            background: color-mix(in srgb, var(--card-solid, #101622) 92%, transparent);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
             border: 1px solid var(--border-strong);
-            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 6px 18px rgba(0, 0, 0, 0.38);
             overflow: hidden;
             cursor: pointer;
-            transition: opacity 0.22s ease, transform 0.22s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+            will-change: transform, opacity;
+            transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .pv-hud.is-floating {
+            box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.25);
         }
         .pv-hud.is-off { display: none !important; }
         .pv-hud.is-hidden {
             opacity: 0;
-            transform: translateY(-10px) scale(0.97);
+            transform: translateY(-14px) scale(0.96);
             pointer-events: none;
-        }
-        @media (min-width: 768px) {
-            .pv-hud {
-                position: fixed;
-                top: 10px;
-                left: 50%;
-                width: min(500px, calc(100% - 32px));
-                margin-bottom: 0;
-                transform: translateX(-50%);
-            }
-            .pv-hud.is-hidden {
-                transform: translateX(-50%) translateY(-10px) scale(0.97);
-            }
         }
         .pv-hud[data-state="warning"] {
             border-color: rgba(255, 159, 10, 0.65);
@@ -187,7 +190,7 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            padding: 7px 12px 6px;
+            padding: 7px 14px 4px;
             white-space: nowrap;
         }
         .pv-hud-dot {
@@ -252,14 +255,18 @@
             letter-spacing: 0.5px;
             text-transform: uppercase;
         }
+        /* Bar inset (tidak menempel ke tepi) supaya tidak terpotong lengkungan pill */
         .pv-hud-bar {
-            height: 2px;
-            width: 100%;
-            background: rgba(255, 255, 255, 0.04);
+            height: 3px;
+            margin: 0 16px 6px;
+            border-radius: 999px;
+            overflow: hidden;
+            background: rgba(255, 255, 255, 0.07);
         }
         .pv-hud-fill {
             height: 100%;
             width: 50%;
+            border-radius: 999px;
             transition: width 0.2s ease;
         }
         .pv-hud-fill.boiler { background: linear-gradient(90deg, #ff453a 0%, #22d3ee 45%, #10e878 85%, #ffffff 100%); }
@@ -802,7 +809,60 @@
         .dg-note { margin-top: 4px; font-size: 8.5px; color: var(--muted); text-align: center; letter-spacing: .3px; }
 
         /* ---- Transisi halus ---- */
-        @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes viewIn { from { opacity: 0; transform: translate(var(--vx, 0px), 6px); } to { opacity: 1; transform: translate(0, 0); } }
+        html, body { overscroll-behavior-x: none; }
+
+        /* ---- Smart swipe arrow: mengikuti arah jari (kanan = →, kiri = ←) ---- */
+        .swipe-hint {
+            position: fixed; top: 0; left: 0; z-index: 60;
+            width: 48px; height: 48px;
+            pointer-events: none; opacity: 0;
+            will-change: transform, opacity;
+        }
+        .swipe-hint.from-right { left: auto; right: 0; }
+        .swipe-hint.is-release { transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
+        .sw-bubble {
+            position: relative; width: 48px; height: 48px; border-radius: 50%;
+            background: rgba(16, 22, 34, 0.94);
+            border: 1px solid var(--border-strong);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+            transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+        }
+        .sw-bubble svg { position: absolute; inset: 0; width: 48px; height: 48px; overflow: visible; }
+        .sw-track { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 2.5; }
+        .sw-prog {
+            fill: none; stroke: var(--gold); stroke-width: 2.5; stroke-linecap: round;
+            stroke-dasharray: 125.66; stroke-dashoffset: 125.66;
+            transform: rotate(-90deg); transform-origin: 24px 24px;
+        }
+        .sw-arrow { fill: none; stroke: var(--text); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; transform-origin: 24px 24px; transition: transform 0.18s ease, stroke 0.18s ease; }
+        .swipe-hint.dir-left .sw-arrow { transform: scaleX(-1); }
+        .swipe-hint.is-ready .sw-bubble {
+            background: linear-gradient(135deg, #f3ca5a, #cfa02c);
+            border-color: #f9db82;
+            box-shadow: 0 8px 26px rgba(229, 184, 66, 0.5);
+        }
+        .swipe-hint.is-ready .sw-arrow { stroke: #090c12; }
+        .swipe-hint.is-ready:not(.dir-left) .sw-arrow { transform: translateX(2px); }
+        .swipe-hint.is-ready.dir-left .sw-arrow { transform: scaleX(-1) translateX(2px); }
+        .swipe-hint.is-ready .sw-prog { stroke: transparent; }
+        .swipe-hint.is-idle .sw-bubble { opacity: 0.55; }
+        .swipe-hint.is-idle .sw-prog { display: none; }
+        .swipe-hint.is-idle .sw-arrow { stroke: var(--dim); }
+        .sw-label {
+            position: absolute; top: 50%; left: 58px;
+            transform: translateY(-50%);
+            padding: 5px 10px; border-radius: 999px; white-space: nowrap;
+            font-size: 10px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase;
+            color: var(--gold);
+            background: rgba(16, 22, 34, 0.94);
+            border: 1px solid rgba(229, 184, 66, 0.35);
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+            opacity: 0; transition: opacity 0.15s ease;
+        }
+        .swipe-hint.from-right .sw-label { left: auto; right: 58px; }
+        .swipe-hint.show-label .sw-label { opacity: 1; }
+        .swipe-hint.is-ready .sw-label { color: #090c12; background: linear-gradient(135deg, #f3ca5a, #cfa02c); border-color: #f9db82; }
         #boilerInputs, #boilerResults, #capillaryInputs, #capillaryResults { animation: viewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
         .info-box { transition: background-color 0.25s, border-color 0.25s, color 0.25s; }
         .hero-val, .result-val, .temp-display, .namur-txt, .pv-hud-st { transition: color 0.25s; }
@@ -830,7 +890,9 @@
     </div>
 
     <!-- STICKY PV HUD (Smart Single-line badge) -->
-    <div class="pv-hud" id="pvHud" data-state="" onclick="scrollToResults()" title="Klik untuk lompat ke detail hasil">
+    <div class="pv-hud-probe" id="pvHudProbe" aria-hidden="true"></div>
+    <div class="pv-hud-slot" id="pvHudSlot">
+    <div class="pv-hud is-hidden" id="pvHud" data-state="" onclick="scrollToResults()" title="Klik untuk lompat ke detail hasil">
         <div class="pv-hud-row">
             <span class="pv-hud-dot" id="hudDot"></span>
             <span class="pv-hud-item"><i id="hudLbl1">WR</i><b class="gold" id="hudVal1">0.0 mm</b></span>
@@ -842,6 +904,7 @@
             </span>
         </div>
         <div class="pv-hud-bar"><div class="pv-hud-fill boiler" id="hudBarFill"></div></div>
+    </div>
     </div>
 
     <div class="grid-2">
@@ -1199,6 +1262,18 @@
     <div class="signature">designed by<span>necessity</span></div>
 </div>
 
+<!-- Smart swipe arrow -->
+<div class="swipe-hint" id="swipeHint" aria-hidden="true">
+    <div class="sw-bubble">
+        <svg viewBox="0 0 48 48">
+            <circle class="sw-track" cx="24" cy="24" r="20"/>
+            <circle class="sw-prog" id="swProg" cx="24" cy="24" r="20"/>
+            <g class="sw-arrow"><path d="M14 24h19"/><path d="M26 16l8 8-8 8"/></g>
+        </svg>
+    </div>
+    <div class="sw-label" id="swLabel"></div>
+</div>
+
 <script>
     let currentMode = 'boiler';
     let steamMode = 'sat'; // 'sat' = Auto P<->T | 'free' = Bebas P & T (Subcooled / Hydrotest)
@@ -1244,28 +1319,66 @@
     let hudEnabled = true;
     try { hudEnabled = localStorage.getItem('pv_hud_enabled') !== '0'; } catch (e) {}
 
-    let hudHidden = false;
-    function updateHudVisibility() {
-        const hud = $('pvHud');
-        if (!hud) return;
+    // HUD: "parkir" di slot (mobile) selama slot masih terlihat -> tidak ada ruang kosong.
+    // Setelah slot tergulir keluar layar, HUD melayang di atas dan hanya disembunyikan
+    // bila kartu hasil (hero) sudah terlihat.
+    let hudFloatTop = 8;
+    let hudFrame = 0;
+    const desktopMQ = window.matchMedia('(min-width: 768px)');
+
+    function measureHudFloatTop() {
+        const p = $('pvHudProbe');
+        const t = p ? p.getBoundingClientRect().top : 8;
+        hudFloatTop = t > 0 ? t : 8;
+    }
+
+    function layoutHud() {
+        hudFrame = 0;
+        const hud = $('pvHud'), slot = $('pvHudSlot');
+        if (!hud || !slot) return;
         hud.classList.toggle('is-off', !hudEnabled);
+        slot.classList.toggle('is-off', !hudEnabled);
         if (!hudEnabled) return;
+
+        const vw = document.documentElement.clientWidth || window.innerWidth;
+        const vh = window.innerHeight || document.documentElement.clientHeight;
+        const hudH = hud.offsetHeight || 34;
+        const isTwoCol = desktopMQ.matches;
 
         const box = $(currentMode === 'boiler' ? 'boilerResults' : 'capillaryResults');
         const hero = box ? box.querySelector('.hero-grid') : null;
-        if (!hero) return;
+        const r = hero ? hero.getBoundingClientRect() : null;
 
-        const r = hero.getBoundingClientRect();
-        const vh = window.innerHeight || document.documentElement.clientHeight;
-        const isTwoCol = window.matchMedia('(min-width: 768px)').matches;
+        let left, width, top, floating, hidden = false;
 
         if (isTwoCol) {
-            hudHidden = r.bottom >= 30;
+            width = Math.min(500, vw - 32);
+            left = (vw - width) / 2;
+            top = hudFloatTop + 2;
+            floating = true;
+            hidden = !r || r.bottom >= 30;
         } else {
-            const heroVisible = r.top < vh - 60 && r.bottom > 56;
-            hudHidden = heroVisible && window.scrollY > 40;
+            slot.style.height = hudH + 'px';
+            const sr = slot.getBoundingClientRect();
+            width = sr.width;
+            left = sr.left;
+            floating = sr.top < hudFloatTop;
+            top = floating ? hudFloatTop : sr.top;
+            if (floating && r) {
+                // sembunyikan hanya saat hero terlihat jelas di bawah HUD
+                hidden = r.top < vh - 60 && r.bottom > hudFloatTop + hudH + 6;
+            }
         }
-        hud.classList.toggle('is-hidden', hudHidden);
+
+        hud.style.width = width + 'px';
+        hud.style.left = left + 'px';
+        hud.style.top = top + 'px';
+        hud.classList.toggle('is-floating', floating);
+        hud.classList.toggle('is-hidden', hidden);
+    }
+
+    function updateHudVisibility() {
+        if (!hudFrame) hudFrame = requestAnimationFrame(layoutHud);
     }
 
     function scrollToResults() {
@@ -1317,6 +1430,10 @@
     const fromMM = (v, u) => v * (fromMMH2OFactor[u.toLowerCase()] || 1);
 
     function setMode(mode) {
+        if (mode !== currentMode) {
+            // konten masuk dari arah tujuan: Capillary = dari kanan, Boiler = dari kiri
+            document.documentElement.style.setProperty('--vx', (mode === 'capillary' ? 24 : -24) + 'px');
+        }
         currentMode = mode;
         $('tabBoiler').classList.toggle('active', mode === 'boiler');
         $('tabCapillary').classList.toggle('active', mode === 'capillary');
@@ -1925,7 +2042,7 @@
     }
 
     window.addEventListener('scroll', updateHudVisibility, { passive: true });
-    window.addEventListener('resize', updateHudVisibility, { passive: true });
+    window.addEventListener('resize', () => { measureHudFloatTop(); updateHudVisibility(); }, { passive: true });
     window.addEventListener('message', e => {
         if (e.data && e.data.type === 'pv-hud-toggle') {
             hudEnabled = !!e.data.enabled;
@@ -1936,24 +2053,100 @@
         d.addEventListener('toggle', () => setTimeout(updateHudVisibility, 20));
     });
 
+    measureHudFloatTop();
     onPressInput(true);
     initSmoothDetails();
     requestAnimationFrame(() => { motionReady = true; });
 
-    // Dipakai di panel geser aplikasi utama: geser ke kanan / ESC untuk menutup.
-    if (window.parent !== window) {
-        let sx = 0, sy = 0, skip = true;
+    // ===== Smart swipe arrow =====
+    // Swipe kanan -> panah ke kanan (→), swipe kiri -> panah ke kiri (←); arah mengikuti jari secara live.
+    //  - Geser kanan : Capillary -> Boiler; di Boiler (dalam panel aplikasi) -> tutup panel
+    //  - Geser kiri  : Boiler -> Capillary
+    (function initSwipeArrow() {
+        const hint = $('swipeHint'), prog = $('swProg'), label = $('swLabel');
+        const inPanel = window.parent !== window;
         const closePanel = () => window.parent.postMessage('lvl-close', '*');
+        const THRESH = 80, CIRC = 125.66;
+        const SKIP = 'input, select, textarea, button.ms-trigger, .ms-list, [data-no-swipe]';
+        let sx = 0, sy = 0, lastTy = 0, lock = '', skip = true, ready = false, active = false, shown = false;
+
+        // tentukan aksi untuk arah tertentu (1 = kanan, -1 = kiri)
+        function actionFor(dir) {
+            if (dir > 0) {
+                if (currentMode === 'capillary') return { name: 'Boiler Drum', run: () => setMode('boiler') };
+                if (inPanel) return { name: 'Tutup', run: closePanel };
+            } else if (currentMode === 'boiler') {
+                return { name: 'Remote Seal', run: () => setMode('capillary') };
+            }
+            return null;
+        }
+
+        function show(dir, dx, y, act) {
+            const v = Math.min(Math.abs(dx) * 0.8, 80), p = Math.min(Math.abs(dx) / THRESH, 1);
+            const vh = window.innerHeight;
+            const ty = Math.max(80, Math.min(vh - 80, y)) - 24;
+            const tx = dir > 0 ? -56 + v : 56 - v;
+            lastTy = ty;
+            hint.classList.remove('is-release');
+            hint.classList.toggle('from-right', dir < 0);
+            hint.classList.toggle('dir-left', dir < 0);
+            hint.classList.toggle('is-idle', !act);
+            hint.classList.toggle('is-ready', !!act && p >= 1);
+            hint.classList.toggle('show-label', !!act && p > 0.3);
+            if (act && label.textContent !== act.name) label.textContent = act.name;
+            prog.style.strokeDashoffset = CIRC * (1 - p);
+            hint.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+            hint.style.opacity = act ? Math.min(1, p * 3 + 0.25) : Math.min(0.9, p * 2);
+            shown = true;
+            const nowReady = !!act && p >= 1;
+            if (nowReady && !ready && navigator.vibrate) { try { navigator.vibrate(8); } catch (e) {} }
+            ready = nowReady;
+        }
+
+        function hide(dir) {
+            if (!shown) return;
+            shown = false; ready = false;
+            hint.classList.add('is-release');
+            hint.style.transform = `translate3d(${dir > 0 ? -56 : 56}px, ${lastTy}px, 0)`;
+            hint.style.opacity = 0;
+        }
+
         document.addEventListener('touchstart', e => {
-            skip = !!e.target.closest('input, select, button.ms-trigger, .ms-list');
+            active = e.touches.length === 1;
+            skip = !active || !!e.target.closest(SKIP);
+            lock = ''; ready = false;
             sx = e.touches[0].clientX; sy = e.touches[0].clientY;
         }, { passive: true });
-        document.addEventListener('touchend', e => {
-            const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-            if (!skip && dx > 80 && Math.abs(dx) > Math.abs(dy) * 2) closePanel();
+
+        document.addEventListener('touchmove', e => {
+            if (skip || !active) return;
+            if (e.touches.length > 1) { active = false; hide(1); return; }
+            const dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+            if (!lock) {
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+                lock = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'h' : 'v';
+            }
+            if (lock !== 'h') return;
+            const dir = dx >= 0 ? 1 : -1;
+            show(dir, dx, e.touches[0].clientY, actionFor(dir));
         }, { passive: true });
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
-    }
+
+        function finish(e, cancelled) {
+            if (!active) return;
+            active = false;
+            if (skip || lock !== 'h') { hide(1); return; }
+            const t = e.changedTouches && e.changedTouches[0];
+            const dx = t ? t.clientX - sx : 0, dir = dx >= 0 ? 1 : -1;
+            const act = actionFor(dir);
+            const fire = !cancelled && act && Math.abs(dx) >= THRESH;
+            hide(dir);
+            if (fire) act.run();
+        }
+        document.addEventListener('touchend', e => finish(e, false), { passive: true });
+        document.addEventListener('touchcancel', e => finish(e, true), { passive: true });
+
+        if (inPanel) document.addEventListener('keydown', e => { if (e.key === 'Escape') closePanel(); });
+    })();
 </script>
 </body>
 </html>
