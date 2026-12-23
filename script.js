@@ -2428,7 +2428,9 @@ ATURAN SAAT UPGRADE
     adcEl.innerHTML = `${adcValue.toLocaleString()}<span style="display:block;font-size:10px;opacity:0.8;font-weight:700;margin-top:2px;">${adcPctText}</span>`;
     if (mcuSubEl) mcuSubEl.innerText = targetValue.toFixed(2) + ' °C';
     
-    const adcFlowLine = `ADC: ${adcValue.toLocaleString()} ÷ ${ADC_MAX.toLocaleString()} = ${adcPctText}${adcClampTag} (${effRaw.toFixed(3)} ${lim.unit})`;
+    const minStr = minExact < 0 ? `(${minExact.toFixed(3)})` : minExact.toFixed(3);
+  const maxStr = maxExact.toFixed(3);
+  const adcFlowLine = `ADC: (${effRaw.toFixed(3)} - ${minStr}) ÷ (${maxStr} - ${minStr}) ${lim.unit} × ${ADC_MAX.toLocaleString()} = ${adcValue.toLocaleString()} (${adcPctText})${adcClampTag}`;
     const lrv = calcToNum(calc$('lrv').value);
     const urv = calcToNum(calc$('urv').value);
     
@@ -2459,7 +2461,7 @@ ATURAN SAAT UPGRADE
           if (isLinearMode(fmMode)) {
             const rawSpanPct = ((targetValue - lrv) / span) * 100;
             const mcuClampNote = Math.abs(rawSpanPct - spanPct) > 0.01 ? ` (clamp ${maPctText})` : '';
-            mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
+            mcuFlowLine = `MCU: (${targetValue.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}) × 100% = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
           } else if (fmMode === 'gs' && isEjxMvActive()) {
             mcuFlowLine = `MCU (EJX-MV): ${targetValue.toFixed(2)} ${escapeHtml(calcActiveFlowUnit())} → ${maPctText}`;
           } else if (isGlobalDpActive()) {
@@ -2478,7 +2480,7 @@ ATURAN SAAT UPGRADE
             mcuFlowLine = `MCU: ${signStr}((${baseFlow.toFixed(2)} - ${lrvStr}) ÷ (${urv} - ${lrvStr}))² = ${rawSpanPct.toFixed(2)}%${mcuClampNote}`;
           }
           dacFlowLine =
-            `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} = ${dacPctText}${dacClampTag}` +
+            `DAC: ${dacValue.toLocaleString()} ÷ ${DAC_MAX.toLocaleString()} × 100% = ${dacPctText}${dacClampTag}` +
             `<br>LOOP: 4 + (${maPctText} × ${CALC_MA_SPAN}) = 4 ${fmtSignedTerm(dacMa - CALC_MA_MIN, 3)} = ${dacMa.toFixed(3)} mA`;
         }
         flowEl.innerHTML = `${adcFlowLine}<br>${mcuFlowLine}<br>${dacFlowLine}`;
