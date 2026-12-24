@@ -8,7 +8,7 @@
     // [jenis, teks]  S = judul bagian · I = butir · U = sub-butir · F = rumus
     const SPECS = {
         level: {
-            title: 'Technical Specifications (v1.0.0)',
+            title: 'Technical Specifications',
             rows: [
                 ['S', 'Boiler Drum Level – Wet Leg (DP)'],
                 ['I', 'Level dari DP transmitter dengan reference (wet) leg di Condensing Pot'],
@@ -54,7 +54,7 @@
             ]
         },
         displacer: {
-            title: 'Technical Specifications (v2.3)',
+            title: 'Technical Specifications',
             rows: [
                 ['S', 'Displacer Level – Single Fluid'],
                 ['I', 'Gaya apung (Archimedes) pada displacer/torque tube: error sebanding rasio SG'],
