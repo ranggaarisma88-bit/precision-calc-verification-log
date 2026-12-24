@@ -2430,7 +2430,20 @@ ATURAN SAAT UPGRADE
     
     const minStr = minExact < 0 ? `(${minExact.toFixed(3)})` : minExact.toFixed(3);
   const maxStr = maxExact.toFixed(3);
-  const adcFlowLine = `ADC: (${effRaw.toFixed(3)} - ${minStr}) ÷ (${maxStr} - ${minStr}) ${lim.unit} × ${ADC_MAX.toLocaleString()} = ${adcValue.toLocaleString()} (${adcPctText})${adcClampTag}`;
+  
+  window._lastLinActual = {
+    mode: mode,
+    raw: effRaw,
+    unit: lim.unit,
+    temp: targetValue,
+    minExact: minExact,
+    maxExact: maxExact
+  };
+  if (typeof window.refreshInlineCvdCalc === 'function') {
+    window.refreshInlineCvdCalc();
+  }
+
+  const adcFlowLine = `ADC: (${effRaw.toFixed(3)} - ${minStr}) ÷ (${maxStr} - ${minStr}) ${lim.unit} × ${ADC_MAX.toLocaleString()} = ${adcValue.toLocaleString()} (${adcPctText} Sensor)${adcClampTag}<br>LIN: ${effRaw.toFixed(3)} ${lim.unit} ──[Kurva Sensor]──▶ ${targetValue.toFixed(2)} °C`;
     const lrv = calcToNum(calc$('lrv').value);
     const urv = calcToNum(calc$('urv').value);
     
@@ -3395,4 +3408,97 @@ ATURAN SAAT UPGRADE
   initFlowStepsSwitch();
   initFlowPopup();
   requestAnimationFrame(() => { uiReady = true; });
+})();
+
+
+
+
+
+// === INLINE ACTUAL CALCULATION PANEL FOR ALUR KONVERSI ===
+(function () {
+  if (window._inlineCvdInstalled) return;
+  window._inlineCvdInstalled = true;
+
+  window.refreshInlineCvdCalc = function () {
+    const panel = document.getElementById('inlineCvdActualPanel');
+    if (!panel || panel.style.display === 'none') return;
+
+    const d = window._lastLinActual;
+    if (!d) return;
+
+    const isRtd = d.mode === 'pt' || String(d.unit).includes('Ω');
+    const T = Number(d.temp) || 0;
+    const R = Number(d.raw) || 0;
+
+    if (isRtd) {
+      const r0 = d.minExact > 100 ? 1000 : 100;
+      const A = 3.9083e-3;
+      const B = -5.775e-7;
+      const C = -4.183e-12;
+      const termA = A * T;
+      const termB = B * T * T;
+      const termC = T < 0 ? C * (T - 100) * Math.pow(T, 3) : 0;
+      const rCalc = r0 * (1 + termA + termB + termC);
+
+      panel.innerHTML = `
+        <div style="font-weight:700;color:#38bdf8;margin-bottom:4px;font-size:11px;letter-spacing:0.04em;">
+          FISIKA KURVA SENSOR: CALLENDAR–VAN DUSEN (IEC 60751)
+        </div>
+        <div style="font-family:monospace;font-size:11px;line-height:1.55;color:#e2e8f0;">
+          <div style="color:#94a3b8;font-family:inherit;font-size:10.5px;margin-bottom:4px;">Getaran kisi atom platina menghambat aliran elektron secara non-linear terhadap suhu:</div><div>R(T) = R₀ × (1 + A·T + B·T²${T < 0 ? ' + C·(T-100)·T³' : ''})</div>
+          <div>R(${T.toFixed(2)}) = ${r0} × (1 + ${termA.toFixed(5)} ${termB >= 0 ? '+ ' + termB.toFixed(5) : '- ' + Math.abs(termB).toFixed(5)}${T < 0 ? ' + ' + termC.toFixed(5) : ''})</div>
+          <div style="color:#38bdf8;font-weight:700;">= ${rCalc.toFixed(3)} Ω  ⇄  ADC Baca: ${R.toFixed(3)} Ω</div>
+        </div>
+      `;
+    } else {
+      panel.innerHTML = `
+        <div style="font-weight:700;color:#38bdf8;margin-bottom:4px;font-size:11px;letter-spacing:0.04em;">
+          FISIKA KURVA SENSOR: EFEK SEEBECK (NIST ITS-90)
+        </div>
+        <div style="font-family:monospace;font-size:11px;line-height:1.55;color:#e2e8f0;">
+          <div style="color:#94a3b8;font-family:inherit;font-size:10.5px;margin-bottom:4px;">Beda suhu dua logam berbeda memicu difusi elektron & tegangan termoelektrik (Seebeck):</div><div>E_ukur = ${R.toFixed(3)} ${d.unit}  →  T = Σ dₙ·Eⁿ</div>
+          <div style="color:#38bdf8;font-weight:700;">Hasil Linearisasi Suhu = ${T.toFixed(2)} °C</div>
+        </div>
+      `;
+    }
+  };
+
+  function attachInfoBtn() {
+    const box = document.getElementById('adcDacInfoBox');
+    if (!box || !box.parentElement) return;
+    const parent = box.parentElement;
+    if (parent.querySelector('#btnToggleCvdCalc')) return;
+
+    const titleEl = Array.from(parent.querySelectorAll('div, span, h3, h4, label')).find(el =>
+      el !== box && el.children.length === 0 && /ALUR KONVERSI|SIGNAL CHAIN/i.test(el.textContent || '')
+    );
+
+    const btn = document.createElement('button');
+    btn.id = 'btnToggleCvdCalc';
+    btn.type = 'button';
+    btn.textContent = '!';
+    btn.title = 'Lihat Perhitungan Aktual Kurva Sensor';
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:50%;border:1px solid rgba(56,189,248,0.45);background:rgba(56,189,248,0.12);color:#38bdf8;font-size:11px;font-weight:700;cursor:pointer;vertical-align:middle;padding:0;line-height:1;';
+
+    const panel = document.createElement('div');
+    panel.id = 'inlineCvdActualPanel';
+    panel.style.cssText = 'display:none;margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(2,6,23,0.55);border:1px solid rgba(56,189,248,0.22);text-align:left;';
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const isHidden = panel.style.display === 'none';
+      panel.style.display = isHidden ? 'block' : 'none';
+      if (isHidden) window.refreshInlineCvdCalc();
+    });
+
+    if (titleEl) {
+      titleEl.appendChild(btn);
+    } else {
+      parent.insertBefore(btn, box);
+    }
+    box.insertAdjacentElement('afterend', panel);
+  }
+
+  window.addEventListener('DOMContentLoaded', attachInfoBtn);
+  setTimeout(attachInfoBtn, 300);
 })();
